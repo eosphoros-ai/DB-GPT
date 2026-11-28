@@ -2,6 +2,7 @@ from dbgpt.core import Chunk
 from dbgpt.rag.text_splitter.text_splitter import (
     CharacterTextSplitter,
     MarkdownHeaderTextSplitter,
+    SeparatorTextSplitter,
 )
 
 
@@ -82,3 +83,14 @@ def test_character_text_splitter_empty_doc() -> None:
     output = splitter.split_text(text)
     expected_output = ["db", "gpt"]
     assert output == expected_output
+
+
+def test_separator_text_splitter_defaults_to_no_merge() -> None:
+    """enable_merge is optional and defaults to False (see the docs)."""
+    splitter = SeparatorTextSplitter(separator="|")
+    assert splitter.split_text("a|b|c") == ["a", "b", "c"]
+
+
+def test_separator_text_splitter_with_merge_enabled() -> None:
+    splitter = SeparatorTextSplitter(separator="|", enable_merge=True)
+    assert splitter.split_text("a|b|c") == ["a|b|c"]
