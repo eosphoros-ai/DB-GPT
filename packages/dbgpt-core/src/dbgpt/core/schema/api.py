@@ -7,7 +7,11 @@ from typing import Any, Dict, Generic, List, Literal, Optional, TypeVar, Union
 
 from dbgpt._private.pydantic import BaseModel, Field, model_to_dict
 
-from .types import ChatCompletionMessageParam
+from .types import (
+    ChatCompletionMessageParam,
+    ChatCompletionMessageToolCallParam,
+    ChatCompletionToolCallDelta,
+)
 
 # The values chat/completions allows; a proxied model may stop for a tool call or
 # a content filter, not only for "stop" or "length".
@@ -108,6 +112,7 @@ class DeltaMessage(BaseModel):
     role: Optional[str] = None
     content: Optional[str] = None
     reasoning_content: Optional[str] = None
+    tool_calls: Optional[List[ChatCompletionToolCallDelta]] = None
 
 
 class ChatCompletionResponseStreamChoice(BaseModel):
@@ -140,6 +145,7 @@ class ChatMessage(BaseModel):
     role: str = Field(..., description="Role of the message")
     content: str = Field(..., description="Content of the message")
     reasoning_content: Optional[str] = Field(None, description="Reasoning content")
+    tool_calls: Optional[List[ChatCompletionMessageToolCallParam]] = None
 
 
 class ChatCompletionResponseChoice(BaseModel):
