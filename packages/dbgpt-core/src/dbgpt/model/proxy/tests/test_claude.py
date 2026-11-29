@@ -1,9 +1,16 @@
 """Tests for the Claude proxy LLM client."""
 
+from importlib.util import find_spec
+from unittest.mock import patch
+
 import pytest
 
 from dbgpt.core import ModelRequest
 from dbgpt.model.proxy.llms.claude import ClaudeLLMClient
+
+pytestmark = pytest.mark.skipif(
+    find_spec("anthropic") is None, reason="requires the optional Anthropic SDK"
+)
 
 
 @pytest.fixture
@@ -18,11 +25,31 @@ def test_constructor_sets_api_base_from_argument_or_default(monkeypatch):
     assert custom._api_base == "https://claude.example.com"
 
 
-def test_client_builds_with_and_without_proxy():
+def test_client_builds_without_proxy():
     plain = ClaudeLLMClient(api_key="k").client
     assert plain.api_key == "k"
-    proxied = ClaudeLLMClient(api_key="k", proxies="http://127.0.0.1:8080").client
-    assert proxied.api_key == "k"
+
+
+def test_client_configures_proxy_transport():
+    import anthropic
+
+    proxy_url = "http://127.0.0.1:8080"
+    with patch.object(
+        anthropic, "DefaultAsyncHttpxClient", wraps=anthropic.DefaultAsyncHttpxClient
+    ) as transport:
+        ClaudeLLMClient(api_key="k", proxies=proxy_url).client
+    transport.assert_called_once_with(proxy=proxy_url)
+
+
+def test_client_rejects_proxy_mappings():
+    with pytest.raises(ValueError, match="single proxy URL"):
+        ClaudeLLMClient(
+            api_key="k",
+            proxies={
+                "http://": "http://127.0.0.1:8080",
+                "https://": "http://127.0.0.1:8081",
+            },
+        ).client
 
 
 @pytest.mark.parametrize("stop, expected", [("END", ["END"]), (["a", "b"], ["a", "b"])])

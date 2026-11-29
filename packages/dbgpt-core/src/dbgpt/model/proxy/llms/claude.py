@@ -1,5 +1,6 @@
 import logging
 import os
+from collections.abc import Mapping
 from concurrent.futures import Executor
 from dataclasses import dataclass, field
 from typing import (
@@ -82,6 +83,12 @@ async def claude_generate_stream(
 
 
 class ClaudeLLMClient(ProxyLLMClient):
+    """Claude client with optional proxy support.
+
+    For SDKs backed by httpx, the supported baseline for explicit proxies is
+    anthropic 0.49.0 with httpx 0.28.1. Configure a single proxy URL.
+    """
+
     def __init__(
         self,
         api_key: Optional[str] = None,
@@ -161,17 +168,17 @@ class ClaudeLLMClient(ProxyLLMClient):
 
         if self._client is None:
             kwargs: Dict[str, Any] = {}
+            if isinstance(self._proxies, Mapping):
+                raise ValueError(
+                    "Claude proxy mappings are unsupported. Configure a single "
+                    "proxy URL instead."
+                )
             if self._proxies:
                 # Recent anthropic SDKs no longer accept ``proxies=``; the proxy
                 # is configured on the underlying httpx client instead.
                 from anthropic import DefaultAsyncHttpxClient
 
-                proxy = self._proxies
-                if isinstance(proxy, dict):
-                    # A mapping of patterns to proxies: use the catch-all entry,
-                    # or the first one.
-                    proxy = proxy.get("all://") or next(iter(proxy.values()))
-                kwargs["http_client"] = DefaultAsyncHttpxClient(proxy=proxy)
+                kwargs["http_client"] = DefaultAsyncHttpxClient(proxy=self._proxies)
             self._client = AsyncAnthropic(
                 api_key=self._api_key,
                 base_url=self._api_base,
