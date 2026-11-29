@@ -1,5 +1,6 @@
 """Tests for the Gemini proxy LLM client."""
 
+import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -9,19 +10,25 @@ from dbgpt.model.proxy.llms.gemini import GeminiLLMClient
 
 
 def _generation_config(request: ModelRequest) -> dict:
-    import google.generativeai as genai
-
-    client = GeminiLLMClient(model="gemini-2.0-flash", api_key="test-key")
+    # google-generativeai is not installed by any extra, so stand in for the SDK
+    # modules the client imports.
+    google = MagicMock()
+    genai = google.generativeai
     chunk = MagicMock()
     chunk.text = "ok"
-    chat = MagicMock()
+    chat = genai.GenerativeModel.return_value.start_chat.return_value
     chat.send_message.return_value = [chunk]
-    model_cls = MagicMock()
-    model_cls.return_value.start_chat.return_value = chat
-    with patch.object(genai, "GenerativeModel", model_cls):
+    modules = {
+        "google": google,
+        "google.generativeai": genai,
+        "google.api_core": google.api_core,
+        "google.api_core.client_options": google.api_core.client_options,
+    }
+    with patch.dict(sys.modules, modules):
+        client = GeminiLLMClient(model="gemini-2.0-flash", api_key="test-key")
         outputs = list(client.sync_generate_stream(request))
     assert outputs[-1].error_code == 0, outputs[-1].text
-    return model_cls.call_args.kwargs["generation_config"]
+    return genai.GenerativeModel.call_args.kwargs["generation_config"]
 
 
 def _request(**kwargs) -> ModelRequest:
