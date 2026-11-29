@@ -1,3 +1,5 @@
+import pytest
+
 from dbgpt.core import Chunk
 from dbgpt.rag.text_splitter.text_splitter import (
     CharacterTextSplitter,
@@ -109,6 +111,50 @@ def test_md_header_text_splitter_code_fence_closes_only_on_matching_fence() -> N
         {"Header1": "Writing docs"},
         {"Header1": "Writing docs", "Header2": "Next"},
     ]
+
+
+@pytest.mark.parametrize(
+    "markdown_document, expected_metadata",
+    [
+        # A fence indented four or more spaces is indented code, not a fence
+        (
+            "# A\n    ~~~\n## B\nbody",
+            [{"Header1": "A"}, {"Header1": "A", "Header2": "B"}],
+        ),
+        (
+            "# A\nintro\n\n    ~~~\n\n# B\nbody",
+            [{"Header1": "A"}, {"Header1": "B"}],
+        ),
+        # ... and doesn't close a code block
+        (
+            "# A\n```\n    ````\n# comment\n```\n# B\nbody",
+            [{"Header1": "A"}, {"Header1": "B"}],
+        ),
+        ("# A\n````\nx\n    ````\n# literal\n````", [{"Header1": "A"}]),
+        # A backtick fence can't have a backtick in its info string
+        (
+            "# A\n```` ``` ````\n```sh\n# comment\n```\n# B\nbody",
+            [{"Header1": "A"}, {"Header1": "B"}],
+        ),
+        # A fence in a list item closes at the item's indentation
+        (
+            "# A\n- step\n- ~~~sh\n  # comment\n  ~~~\n# B\nbody",
+            [{"Header1": "A"}, {"Header1": "B"}],
+        ),
+        # A fence indented as code still hides the "#" lines after it, as before
+        (
+            "# A\n- Install:\n\n"
+            "      ```bash\n      # comment\n      ```\n\n## B\nbody",
+            [{"Header1": "A"}, {"Header1": "A", "Header2": "B"}],
+        ),
+    ],
+)
+def test_md_header_text_splitter_code_fence_indentation(
+    markdown_document: str, expected_metadata: list
+) -> None:
+    """Code fences follow the CommonMark indentation rules."""
+    output = MarkdownHeaderTextSplitter().split_text(markdown_document)
+    assert [chunk.metadata for chunk in output] == expected_metadata
 
 
 def test_character_text_splitter() -> None:
