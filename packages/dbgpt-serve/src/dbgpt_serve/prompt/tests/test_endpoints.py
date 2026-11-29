@@ -1,15 +1,15 @@
 import pytest
+import pytest_asyncio
 from fastapi import FastAPI
-from httpx import AsyncClient
+from httpx import ASGITransport, AsyncClient
 
 from dbgpt.component import SystemApp
 from dbgpt.storage.metadata import db
 from dbgpt.util import PaginationResult
-from dbgpt_serve.core import BaseServeConfig
-from dbgpt_serve.core.tests.conftest import asystem_app, client, config  # noqa: F401
 
-from ..api.endpoints import init_endpoints, router
 from ..api.schemas import ServerResponse
+from ..config import ServeConfig
+from ..serve import Serve
 
 
 @pytest.fixture(autouse=True)
@@ -20,9 +20,21 @@ def setup_and_teardown():
     yield
 
 
-def client_init_caller(app: FastAPI, system_app: SystemApp, config: BaseServeConfig):
-    app.include_router(router)
-    init_endpoints(system_app, config)
+def _prompt_client(prefix: str, api_keys: str | None = None) -> AsyncClient:
+    app = FastAPI()
+    config = ServeConfig(
+        api_keys=api_keys, default_user="dbgpt", default_sys_code="dbgpt"
+    )
+    SystemApp(app).register(Serve, api_prefix=prefix, config=config)
+    return AsyncClient(
+        transport=ASGITransport(app=app), base_url=f"http://test{prefix}/"
+    )
+
+
+@pytest_asyncio.fixture(name="client")
+async def default_client():
+    async with _prompt_client("/prompt") as client:
+        yield client
 
 
 async def _create_and_validate(
@@ -43,17 +55,11 @@ async def _create_and_validate(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "client", [{"app_caller": client_init_caller}], indirect=["client"]
-)
 async def test_api_create(client: AsyncClient):
     await _create_and_validate(client, "test", "test")
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "client", [{"app_caller": client_init_caller}], indirect=["client"]
-)
 async def test_api_update(client: AsyncClient):
     await _create_and_validate(client, "test", "test")
 
@@ -70,9 +76,6 @@ async def test_api_update(client: AsyncClient):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "client", [{"app_caller": client_init_caller}], indirect=["client"]
-)
 async def test_api_query(client: AsyncClient):
     for i in range(10):
         await _create_and_validate(
@@ -92,9 +95,6 @@ async def test_api_query(client: AsyncClient):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "client", [{"app_caller": client_init_caller}], indirect=["client"]
-)
 async def test_api_query_by_page(client: AsyncClient):
     for i in range(10):
         await _create_and_validate(
@@ -114,3 +114,38 @@ async def test_api_query_by_page(client: AsyncClient):
     assert page_result.page == 1
     assert page_result.page_size == 5
     assert len(page_result.items) == 5
+
+
+@pytest.mark.asyncio
+async def test_configured_keys_protect_management_and_debug():
+    async with _prompt_client("/prompt", "first-key, second-key") as client:
+        health = await client.get("health")
+        assert health.status_code == 200
+        assert health.json() == {"status": "ok"}
+
+        missing = await client.post("add", json={"content": "must not be saved"})
+        assert missing.status_code == 401
+        wrong = await client.post(
+            "template/debug",
+            json={"user_input": "hello"},
+            headers={"Authorization": "Bearer wrong-key"},
+        )
+        assert wrong.status_code == 401
+
+        client.headers["Authorization"] = "Bearer first-key"
+        await _create_and_validate(client, "test", "permitted", prompt_name="example")
+        client.headers["Authorization"] = "Bearer second-key"
+        prompts = await client.post("list", json={})
+        assert prompts.status_code == 200
+        assert [row["content"] for row in prompts.json()["data"]] == ["permitted"]
+
+
+@pytest.mark.asyncio
+async def test_legacy_v1_client_does_not_need_a_prompt_key():
+    async with _prompt_client("/api/v1/serve/prompt", "service-key") as client:
+        await _create_and_validate(client, "test", "legacy", prompt_name="example")
+        # Legacy clients may already use Authorization for their upstream gateway.
+        client.headers["Authorization"] = "Bearer upstream-credential"
+        prompts = await client.post("list", json={})
+        assert prompts.status_code == 200
+        assert [row["content"] for row in prompts.json()["data"]] == ["legacy"]
