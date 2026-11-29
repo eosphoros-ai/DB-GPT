@@ -66,6 +66,51 @@ def test_md_header_text_splitter_ignores_headers_in_bare_code_fence() -> None:
     assert [chunk.metadata for chunk in output] == [{"Header1": "Install"}]
 
 
+def test_md_header_text_splitter_ignores_headers_in_tilde_code_fence() -> None:
+    """A "#" line inside a "~~~" fence is not a header."""
+    markdown_document = (
+        "# Install\n"
+        "Run the following:\n"
+        "~~~\n"
+        "# create a virtual env\n"
+        "python -m venv .venv\n"
+        "```\n"
+        "~~~\n"
+        "Done."
+    )
+    output = MarkdownHeaderTextSplitter().split_text(markdown_document)
+    assert [chunk.content for chunk in output] == [
+        '"Install": Run the following:\n~~~\n# create a virtual env\n'
+        "python -m venv .venv\n```\n~~~\nDone."
+    ]
+    assert [chunk.metadata for chunk in output] == [{"Header1": "Install"}]
+
+
+def test_md_header_text_splitter_code_fence_closes_only_on_matching_fence() -> None:
+    """A shorter fence inside a longer one does not close the code block."""
+    markdown_document = (
+        "# Writing docs\n"
+        "Show a code block like this:\n"
+        "````markdown\n"
+        "```\n"
+        "# not a header\n"
+        "```\n"
+        "````\n"
+        "## Next\n"
+        "That's all."
+    )
+    output = MarkdownHeaderTextSplitter().split_text(markdown_document)
+    assert [chunk.content for chunk in output] == [
+        '"Writing docs": Show a code block like this:\n````markdown\n```\n'
+        "# not a header\n```\n````",
+        '"Writing docs-Next": That\'s all.',
+    ]
+    assert [chunk.metadata for chunk in output] == [
+        {"Header1": "Writing docs"},
+        {"Header1": "Writing docs", "Header2": "Next"},
+    ]
+
+
 def test_character_text_splitter() -> None:
     """Test splitting by character count."""
     text = "foo bar baz 123"

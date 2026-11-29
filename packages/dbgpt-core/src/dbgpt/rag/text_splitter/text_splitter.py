@@ -2,6 +2,7 @@
 
 import copy
 import logging
+import re
 from abc import ABC, abstractmethod
 from typing import Any, Callable, Dict, Iterable, List, Optional, TypedDict, Union, cast
 
@@ -583,12 +584,18 @@ class MarkdownHeaderTextSplitter(TextSplitter):
         initial_metadata: Dict[str, str] = {}
         # Determine whether a line is within a markdown code block.
         in_code_block = False
+        # The fence that opened the current code block, e.g. "```" or "~~~~"
+        fence = ""
         for line in lines:
             stripped_line = line.strip()
-            # A code frame starts with "```", with or without a language tag
-            opens_code_block = (not in_code_block) and stripped_line.startswith("```")
-            if opens_code_block:
-                in_code_block = True
+            # A code frame starts with three or more "`" or "~", with or without
+            # a language tag
+            opens_code_block = False
+            if not in_code_block:
+                fence_match = re.match(r"`{3,}|~{3,}", stripped_line)
+                if fence_match:
+                    fence = fence_match.group()
+                    opens_code_block = in_code_block = True
             # Check each line against each of the header types (e.g., #, ##)
             for sep, name in self.headers_to_split_on:
                 # Check if line starts with a header that we intend to split on
@@ -653,8 +660,14 @@ class MarkdownHeaderTextSplitter(TextSplitter):
                     )
                     current_content.clear()
 
-            # Code block ends
-            if in_code_block and not opens_code_block and stripped_line == "```":
+            # Code block ends on a line of the same fence character, at least as
+            # long as the opening fence
+            if (
+                in_code_block
+                and not opens_code_block
+                and stripped_line.startswith(fence)
+                and stripped_line == fence[0] * len(stripped_line)
+            ):
                 in_code_block = False
 
             current_metadata = initial_metadata.copy()
