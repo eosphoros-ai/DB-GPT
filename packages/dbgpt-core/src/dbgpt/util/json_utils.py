@@ -66,13 +66,13 @@ def find_json_objects(text: str):
             inside_string = not inside_string
 
         # Escape raw line breaks and tabs inside strings.
-        if inside_string:
-            if char == "\n":
-                modified_text[i] = "\\n"
-            elif char == "\r":
-                modified_text[i] = "\\r"
-            elif char == "\t":
-                modified_text[i] = "\\t"
+        # A break that already follows a backslash is not raw. Keep that
+        # backslash as a literal and still encode the break, otherwise
+        # backslash + CR + LF becomes backslash + the letter "r" + LF.
+        if inside_string and char in ("\n", "\r", "\t"):
+            if escape_character and i > 0:
+                modified_text[i - 1] = "\\\\"
+            modified_text[i] = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}[char]
 
         # Handle opening brackets
         if char in "{[" and not inside_string:
