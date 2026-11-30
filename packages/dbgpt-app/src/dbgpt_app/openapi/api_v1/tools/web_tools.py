@@ -343,10 +343,10 @@ def _search_context(query: str, num: int) -> List[Dict[str, str]]:
 
     raw = bytearray()
     failure = ""
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + 30
     try:
         with httpx.Client(
-            timeout=15.0,
+            timeout=30.0,
             follow_redirects=False,
             headers={"Authorization": f"Bearer {key}", "User-Agent": _UA},
         ) as client:

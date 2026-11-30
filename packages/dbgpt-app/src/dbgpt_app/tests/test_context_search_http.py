@@ -64,10 +64,10 @@ def provider_http(monkeypatch):
             if state["mode"] == "stall":
                 self.wfile.write(raw[:1])
                 self.wfile.flush()
-                release.wait(25)
+                release.wait(45)
             elif state["mode"] == "trickle":
                 start = time.monotonic()
-                while time.monotonic() - start < 25 and not release.wait(0.1):
+                while time.monotonic() - start < 45 and not release.wait(0.1):
                     try:
                         self.wfile.write(b" ")
                         self.wfile.flush()
@@ -284,7 +284,7 @@ def test_stalled_body_obeys_native_network_timeout(provider_http, caplog):
     start = time.monotonic()
     envelope = invoke(query=QUERY)
     elapsed = time.monotonic() - start
-    assert 10 <= elapsed < 20
+    assert 25 <= elapsed < 35
     assert "Context.dev" in text(envelope) and "timed out" in text(envelope)
     assert_private_error_safe(envelope, caplog)
     assert not provider_http["fallbacks"]
@@ -295,7 +295,7 @@ def test_trickling_body_cannot_extend_the_read_budget(provider_http, caplog):
     start = time.monotonic()
     envelope = invoke(query=QUERY)
     elapsed = time.monotonic() - start
-    assert 10 <= elapsed < 20
+    assert 25 <= elapsed < 35
     assert "Context.dev" in text(envelope) and "timed out" in text(envelope)
     assert_private_error_safe(envelope, caplog)
     assert not provider_http["fallbacks"]
