@@ -79,7 +79,7 @@ def provider_http(monkeypatch: pytest.MonkeyPatch) -> Iterator[Dict[str, Any]]:
                 return
             elif state["mode"] == "gate":
                 state["request_received"].set()
-                release.wait(5)
+                release.wait(45)
             try:
                 self.wfile.write(raw)
             except (BrokenPipeError, ConnectionResetError):
