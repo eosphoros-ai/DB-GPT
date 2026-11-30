@@ -25,7 +25,7 @@ Embedding and reranker requests paid for with free-plan credits may be stored fo
 # Expose the port for the web server, if you want to run it directly from the Dockerfile
 EXPOSE 5670
 
-# Just uncomment the following line in the `Dockerfile` to use AssetFeed:
+# Replace the default CMD in docker/base/Dockerfile with this line, then rebuild the image:
 CMD ["dbgpt", "start", "webserver", "--config", "configs/dbgpt-proxy-assetfeed.toml"]
 ```
 
