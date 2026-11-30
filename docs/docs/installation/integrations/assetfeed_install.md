@@ -32,5 +32,5 @@ CMD ["dbgpt", "start", "webserver", "--config", "configs/dbgpt-proxy-assetfeed.t
 Pass the key in at run time rather than baking it into the image with `ENV`:
 
 ```bash
-docker run -it --rm -e ASSETFEED_API_KEY="your-key" -e OPENAI_API_KEY="your-openai-key" -p 5670:5670 dbgpt:latest
+docker run -it --rm -e ASSETFEED_API_KEY="your-key" -e OPENAI_API_KEY="your-openai-key" -p 127.0.0.1:5670:5670 dbgpt:latest
 ```
