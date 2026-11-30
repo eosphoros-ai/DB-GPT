@@ -527,6 +527,21 @@ class TestMetadataFiltering:
         for r in results:
             assert r.metadata.get("source") == "news"
 
+    def test_filter_by_numeric_in_and_nin(self, store_with_data):
+        """Test filtering a numeric field with IN and NIN."""
+
+        def chunk_ids(operator, value):
+            filters = MetadataFilters(
+                filters=[MetadataFilter(key="page", operator=operator, value=value)]
+            )
+            results = store_with_data.similar_search(
+                "programming", topk=5, filters=filters
+            )
+            return sorted(r.chunk_id for r in results)
+
+        assert chunk_ids(FilterOperator.IN, [2, 3]) == ["ft2"]
+        assert chunk_ids(FilterOperator.NIN, [2, 3]) == ["ft1", "ft3"]
+
 
 # ---------------------------------------------------------------------------
 # Tests: FLAT index type

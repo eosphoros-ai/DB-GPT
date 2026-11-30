@@ -727,16 +727,17 @@ class ValkeyStore(VectorStoreBase):
                 return f"-@{key}:[{val} {val}]"
             else:
                 return f"-@{key}:{{{_escape_tag_value(str(val))}}}"
-        elif op == FilterOperator.IN:
-            if isinstance(val, list):
+        elif op in (FilterOperator.IN, FilterOperator.NIN):
+            if not isinstance(val, list):
+                return None
+            if val and all(isinstance(v, (int, float)) for v in val):
+                # Numbers are stored in NUMERIC fields, which have no tag syntax, so
+                # match each one as a range, as EQ does
+                expr = "(" + " | ".join(f"@{key}:[{v} {v}]" for v in val) + ")"
+            else:
                 escaped = "|".join(_escape_tag_value(str(v)) for v in val)
-                return f"@{key}:{{{escaped}}}"
-            return None
-        elif op == FilterOperator.NIN:
-            if isinstance(val, list):
-                escaped = "|".join(_escape_tag_value(str(v)) for v in val)
-                return f"-@{key}:{{{escaped}}}"
-            return None
+                expr = f"@{key}:{{{escaped}}}"
+            return expr if op == FilterOperator.IN else f"-{expr}"
         else:
             logger.warning(f"Unsupported filter operator for Valkey: {op}")
             return None
