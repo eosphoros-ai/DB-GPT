@@ -2,7 +2,7 @@
 id: runtime
 title: Sandbox Runtime Configuration
 sidebar_position: 1
-description: Configure LocalRuntime and container-backed runtimes for DB-GPT agent execution.
+description: Configure local, container, and MicroVM runtimes for DB-GPT agent execution.
 ---
 
 # Sandbox Runtime Configuration
@@ -28,6 +28,8 @@ The selection order is:
 | SANDBOX_RUNTIME=docker and Docker is reachable | DockerRuntime |
 | SANDBOX_RUNTIME=podman and Podman is available | PodmanRuntime |
 | SANDBOX_RUNTIME=nerdctl and Nerdctl is available | NerdctlRuntime |
+| SANDBOX_RUNTIME=k8s | KubernetesRuntime |
+| SANDBOX_RUNTIME=cubesandbox | CubeSandboxRuntime |
 | Configured container backend or session cannot be initialized | Error; no local execution |
 | Unknown runtime name | Configuration error |
 
@@ -95,17 +97,60 @@ Minimal images such as python:3.11-slim can run basic Python and Shell code,
 but do not include pandas, numpy, matplotlib, Excel libraries, or arbitrary
 system commands required by every agent workflow.
 
+## KubernetesRuntime
+
+Install `kubectl` on the DB-GPT server. Give its cluster identity permission to
+create, get, list, watch, and delete Pods and to use the `pods/exec` subresource
+in a dedicated namespace.
+
+~~~bash
+export SANDBOX_RUNTIME=k8s
+export SANDBOX_K8S_NAMESPACE=dbgpt-sandbox
+export SANDBOX_K8S_IMAGE=registry.example.com/dbgpt/agent:latest
+# Optional. Otherwise kubectl uses its current context.
+export SANDBOX_K8S_CONTEXT=production
+~~~
+
+The agent image needs `python3`, Bash, GNU `timeout`, and `sleep`. The Pod runs
+as UID 1000, uses a private `emptyDir` workspace, and has no service-account token
+mounted. Configure sandbox egress through Kubernetes NetworkPolicy. If
+`SANDBOX_K8S_IMAGE` is unset, the runtime uses the session image or
+`SANDBOX_AGENT_IMAGE`.
+
+## CubeSandboxRuntime
+
+Install the optional SDK in the DB-GPT server environment and select a template
+with `envd`, Python, Bash, GNU `timeout`, and your agent's Python dependencies.
+
+~~~bash
+uv pip install -e 'packages/dbgpt-sandbox[cubesandbox]'
+export SANDBOX_RUNTIME=cubesandbox
+export CUBE_API_URL=https://cube-api.example.com
+export CUBE_API_KEY=your-api-key
+export CUBE_TEMPLATE_ID=your-template-id
+~~~
+
+The DB-GPT server must reach CubeAPI and the private CubeProxy data plane. Use
+sandbox-domain DNS or configure `CUBE_PROXY_NODE_IP` and `CUBE_PROXY_PORT_HTTP`
+for the SDK. Each MicroVM requires a private traffic token, and its CPU and
+memory are determined by the chosen template.
+
+Both remote providers support Python and Shell. `SANDBOX_SESSION_TIMEOUT`
+sets the maximum remote lifetime in seconds and defaults to 3600. Agent tools
+normally delete the Pod or MicroVM when the call ends. Configure the cluster to
+prune terminal Pods left behind if the DB-GPT server stops before cleanup.
+
 ## Execution lifecycle
 
 The current application-side Agent integration uses a short-lived execution
 session for each Python or Shell tool call:
 
 1. Select a runtime.
-2. Create a session and, for Docker, start a container.
+2. Create a session in the configured runtime.
 3. Transfer the working directory and explicit input files when needed.
 4. Execute the code or Shell command.
 5. Copy ordinary output files and generated artifacts back to the host.
-6. Destroy the session and remove the container.
+6. Destroy the session and remove its execution environment.
 
 The container is therefore expected to disappear after the tool call. Files in
 the host working directory can remain available to later calls, but packages
@@ -130,8 +175,11 @@ execution starts is also not replayed on another runtime.
 ## Files and workspaces
 
 The application executor keeps the host conversation work directory under the
-configured DB-GPT temporary path. In Docker mode it transfers the workspace and
-explicit input files into the container, then collects ordinary files back.
+configured DB-GPT temporary path. Docker, Kubernetes, and CubeSandbox transfer
+the workspace and explicit inputs, then collect ordinary files back. The remote
+providers use `/workspace`, remap execution environment paths and `FILES_JSON`,
+and limit each returned artifact to 50 MiB. Access inputs via the provided
+environment variables or the current working directory.
 
 The following values are passed to the child execution environment when present:
 
@@ -155,6 +203,14 @@ After building the agent image, run the live Docker tests:
 ~~~bash
 DBGPT_TEST_DOCKER_IMAGE=dbgpt-sandbox-agent:latest .venv/bin/python -m pytest packages/dbgpt-app/src/dbgpt_app/openapi/api_v1/tools/tests/test_execution_docker_integration.py -q
 ~~~
+
+Run the live remote tests with the corresponding provider configured:
+
+~~~bash
+DBGPT_TEST_REMOTE_RUNTIME=k8s .venv/bin/python -m pytest packages/dbgpt-app/src/dbgpt_app/openapi/api_v1/tools/tests/test_execution_remote_integration.py -q
+~~~
+
+Set `DBGPT_TEST_REMOTE_RUNTIME=cubesandbox` to run the same checks against CubeSandbox.
 
 ## Troubleshooting
 

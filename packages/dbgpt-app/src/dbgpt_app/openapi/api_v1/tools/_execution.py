@@ -21,8 +21,9 @@ logger = logging.getLogger(__name__)
 
 def _input_paths(env: Dict[str, str], extra: Iterable[str]) -> list[str]:
     paths = list(extra)
-    if env.get("FILE_PATH"):
-        paths.append(env["FILE_PATH"])
+    for key in ("FILE_PATH", "REPORT_CALCULATION_INPUTS"):
+        if env.get(key):
+            paths.append(env[key])
     if env.get("FILES_JSON"):
         paths.append(env["FILES_JSON"])
         mapping = json.loads(Path(env["FILES_JSON"]).read_text(encoding="utf-8"))

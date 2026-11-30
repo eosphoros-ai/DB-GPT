@@ -27,6 +27,8 @@ Agent 共用以下执行入口：
 | SANDBOX_RUNTIME=docker 且 Docker 可连接 | DockerRuntime |
 | SANDBOX_RUNTIME=podman 且 Podman 可用 | PodmanRuntime |
 | SANDBOX_RUNTIME=nerdctl 且 Nerdctl 可用 | NerdctlRuntime |
+| SANDBOX_RUNTIME=k8s | KubernetesRuntime |
+| SANDBOX_RUNTIME=cubesandbox | CubeSandboxRuntime |
 | 配置的容器运行时或会话无法初始化 | 报错，不在本地执行 |
 | 未知的运行时名称 | 配置错误 |
 
@@ -87,16 +89,55 @@ export SANDBOX_AGENT_IMAGE=registry.example.com/dbgpt/agent:2026-09
 python:3.11-slim 这类基础镜像可以运行基础 Python 和 Shell，但默认不包含 pandas、
 numpy、matplotlib、Excel 依赖以及所有 Agent 工作流可能需要的系统命令。
 
+## KubernetesRuntime
+
+在 DB-GPT 服务端安装 `kubectl`，并授权服务端身份在专用命名空间内创建、查询、
+列出、监听、删除 Pod 以及访问 `pods/exec`。
+
+~~~bash
+export SANDBOX_RUNTIME=k8s
+export SANDBOX_K8S_NAMESPACE=dbgpt-sandbox
+export SANDBOX_K8S_IMAGE=registry.example.com/dbgpt/agent:latest
+export SANDBOX_K8S_CONTEXT=production
+~~~
+
+镜像需要提供 Python 3、Bash、GNU `timeout` 和 `sleep`。Pod 使用 UID 1000、
+独立 `emptyDir` 工作区，并关闭服务账号令牌挂载。使用 Kubernetes NetworkPolicy
+管理出站访问。`SANDBOX_K8S_CONTEXT` 默认沿用 kubectl 当前配置，未设置
+`SANDBOX_K8S_IMAGE` 时使用会话镜像或 `SANDBOX_AGENT_IMAGE`。
+
+## CubeSandboxRuntime
+
+安装可选的 CubeSandbox SDK。模板需要提供 `envd`、Python、Bash、GNU `timeout`
+以及 Agent 需要的依赖。
+
+~~~bash
+uv pip install -e 'packages/dbgpt-sandbox[cubesandbox]'
+export SANDBOX_RUNTIME=cubesandbox
+export CUBE_API_URL=https://cube-api.example.com
+export CUBE_API_KEY=your-api-key
+export CUBE_TEMPLATE_ID=your-template-id
+~~~
+
+服务端需要能访问 CubeAPI 和私有 CubeProxy。可以配置沙箱域名 DNS，或者设置
+`CUBE_PROXY_NODE_IP` 和 `CUBE_PROXY_PORT_HTTP`。每个 MicroVM 使用私有访问令牌，
+CPU 和内存由模板决定。
+
+两个远端后端均支持 Python 和 Shell，使用 `/workspace` 和环境变量访问传入的文件，
+单个回传文件最大 50 MiB。`SANDBOX_SESSION_TIMEOUT` 控制远端资源的最长存活时间，
+默认 3600 秒。工具调用结束后会销毁 Pod 或 MicroVM。集群应清理服务中途停止后
+遗留的终止状态 Pod。
+
 ## 执行生命周期
 
 当前应用侧 Agent 集成为每次 Python 或 Shell 工具调用创建一个短生命周期执行 session：
 
 1. 选择运行时。
-2. 创建 session；Docker 模式下同时启动容器。
-3. 按需把工作目录和显式输入文件传入容器。
+2. 在选定的运行时创建 session。
+3. 按需把工作目录和显式输入文件传入沙箱。
 4. 执行 Python 代码或 Shell 命令。
 5. 把普通输出文件和生成的产物回收到宿主机。
-6. 销毁 session 并删除容器。
+6. 销毁 session 并删除对应执行环境。
 
 因此，Agent 工具调用结束后看不到容器是正常现象。宿主机工作目录中的文件可以在后续
 调用中继续使用，但短生命周期容器中安装的依赖不会跨调用保留。需要长期存在的依赖应
