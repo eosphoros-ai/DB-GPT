@@ -1,9 +1,12 @@
+import time
+
 import pytest
 
 from dbgpt.core import Chunk
 from dbgpt.rag.text_splitter.text_splitter import (
     CharacterTextSplitter,
     MarkdownHeaderTextSplitter,
+    _markdown_code_lines,
 )
 
 
@@ -147,6 +150,11 @@ def test_md_header_text_splitter_code_fence_closes_only_on_matching_fence() -> N
             "      ```bash\n      # comment\n      ```\n\n## B\nbody",
             [{"Header1": "A"}, {"Header1": "A", "Header2": "B"}],
         ),
+        # A block quote ends the list item, so the fence after it is top level
+        (
+            "# A\n- item\n> quote\n  ```\n# comment\n  ```\n# B\nbody",
+            [{"Header1": "A"}, {"Header1": "B"}],
+        ),
     ],
 )
 def test_md_header_text_splitter_code_fence_indentation(
@@ -155,6 +163,18 @@ def test_md_header_text_splitter_code_fence_indentation(
     """Code fences follow the CommonMark indentation rules."""
     output = MarkdownHeaderTextSplitter().split_text(markdown_document)
     assert [chunk.metadata for chunk in output] == expected_metadata
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["`" * 100_000 + " info with a ` backtick", "- " * 20_000 + "item"],
+)
+def test_markdown_code_lines_long_line_is_fast(line: str) -> None:
+    """Fence and list detection take linear time on a long line."""
+    start = time.perf_counter()
+    code_lines = _markdown_code_lines(["# A", line, "# B"])
+    assert time.perf_counter() - start < 0.5
+    assert code_lines == [False, False, False]
 
 
 def test_character_text_splitter() -> None:

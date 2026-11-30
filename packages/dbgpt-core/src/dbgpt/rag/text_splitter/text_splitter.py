@@ -1,5 +1,6 @@
 """Text splitter module for splitting text into chunks."""
 
+import bisect
 import copy
 import logging
 import re
@@ -411,9 +412,39 @@ class LineType(TypedDict):
 _LIST_MARKER_RE = re.compile(r"([-+*]|\d{1,9}[.)])( *)")
 _THEMATIC_BREAK_RE = re.compile(r"([-*_])( *\1){2,} *$")
 _ATX_HEADING_RE = re.compile(r"#{1,6}( |$)")
-# A backtick fence's info string can't contain a backtick, so a line like
-# "```` ``` ````" is inline code, not a fence
-_CODE_FENCE_RE = re.compile(r"`{3,}(?!.*`)|~{3,}")
+_CODE_FENCE_RE = re.compile(r"`{3,}|~{3,}")
+
+
+def _match_code_fence(text: str) -> Optional[str]:
+    """Return the code fence that opens on this text, if any."""
+    fence_match = _CODE_FENCE_RE.match(text)
+    if not fence_match:
+        return None
+    fence = fence_match.group()
+    # A backtick fence's info string can't contain a backtick, so a line like
+    # "```` ``` ````" is inline code, not a fence
+    if fence[0] == "`" and "`" in text[len(fence) :]:
+        return None
+    return fence
+
+
+def _is_quote_paragraph(text: str) -> bool:
+    """Whether a block quote line holds paragraph text, which can continue."""
+    while text.startswith(">"):
+        text = text[1:]
+        content = text.lstrip(" ")
+        if len(text) - len(content) >= 5:
+            # Indented code in the quote
+            return False
+        text = content
+    marker = _LIST_MARKER_RE.match(text)
+    if marker and (marker.group(2) or marker.end() == len(text)):
+        text = text[marker.end() :]
+    return bool(text) and not (
+        _match_code_fence(text)
+        or _ATX_HEADING_RE.match(text)
+        or _THEMATIC_BREAK_RE.match(text)
+    )
 
 
 def _markdown_code_lines(lines: List[str]) -> List[bool]:
@@ -431,6 +462,8 @@ def _markdown_code_lines(lines: List[str]) -> List[bool]:
     # Character, length and list item column of the open code fence
     fence: Optional[Tuple[str, int, int]] = None
     in_paragraph = False
+    # The paragraph is in a block quote, where any list item ends it
+    quote_paragraph = False
     # In an indented block, after a fence
     indented_fence = False
     for raw_line in lines:
@@ -455,14 +488,18 @@ def _markdown_code_lines(lines: List[str]) -> List[bool]:
             # A line left of the list item ends the item and its code block
             fence = None
 
-        # List items this line is indented enough to stay in
-        kept = len(list_items)
-        while kept and indent < list_items[kept - 1]:
-            kept -= 1
+        # List items this line is indented enough to stay in (their content
+        # columns increase with nesting)
+        kept = bisect.bisect_right(list_items, indent)
         base = list_items[kept - 1] if kept else 0
         pos = indent
         new_items: List[int] = []
-        while pos - base < 4 and not _THEMATIC_BREAK_RE.match(line, pos):
+        # A thematic break can only start where the rest of the line is "-",
+        # "*", "_" and spaces
+        thematic_start = len(line.rstrip(" -*_"))
+        while pos - base < 4 and not (
+            pos >= thematic_start and _THEMATIC_BREAK_RE.match(line, pos)
+        ):
             marker = _LIST_MARKER_RE.match(line, pos)
             if not marker or (marker.end() < len(line) and not marker.group(2)):
                 break
@@ -471,6 +508,7 @@ def _markdown_code_lines(lines: List[str]) -> List[bool]:
             # interrupt a paragraph in the same list item
             if (
                 in_paragraph
+                and not quote_paragraph
                 and kept == len(list_items)
                 and not new_items
                 and (empty or marker.group(1)[:-1] not in ("", "1"))
@@ -493,23 +531,31 @@ def _markdown_code_lines(lines: List[str]) -> List[bool]:
         paragraph_indent = pos - (list_items[-1] if list_items else 0)
         if in_paragraph and not new_items:
             if paragraph_indent >= 4 or not (
-                _CODE_FENCE_RE.match(rest)
+                _match_code_fence(rest)
                 or _ATX_HEADING_RE.match(rest)
                 or _THEMATIC_BREAK_RE.match(rest)
+                or rest.startswith(">")
             ):
                 # Paragraph continuation, which keeps its list items open
                 in_code.append(indented_fence)
                 continue
         del list_items[kept:]
         list_items.extend(new_items)
+        quote_paragraph = False
         if not rest or rel_indent >= 4:
             # Empty list item, or indented code, which can't open a fence
             in_code.append(indented_fence)
             in_paragraph = False
-        elif fence_match := _CODE_FENCE_RE.match(rest):
-            fence = (rest[0], len(fence_match.group()), base)
+        elif code_fence := _match_code_fence(rest):
+            fence = (code_fence[0], len(code_fence), base)
             in_code.append(True)
             in_paragraph = False
+        elif rest.startswith(">"):
+            # A block quote, which ends the list items it isn't indented into.
+            # Its own lines start with ">", so they are never headers here, but
+            # a paragraph in it can continue on the next lines.
+            in_code.append(False)
+            in_paragraph = quote_paragraph = _is_quote_paragraph(rest)
         else:
             in_code.append(False)
             in_paragraph = not (
