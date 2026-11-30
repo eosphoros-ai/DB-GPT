@@ -291,6 +291,19 @@ class TestValkeyStoreFilters:
         result = valkey_store._build_filter_expression(filters)
         assert result == "-(@meta_score:[0.5 0.5] | @meta_score:[1.5 1.5])"
 
+    def test_in_numbers_on_tag_field_filter(self, valkey_store):
+        """Test IN and NIN with numbers on a tag field, which match them as tags."""
+        for operator, expected in (
+            (FilterOperator.IN, "@meta_category:{1|2}"),
+            (FilterOperator.NIN, "-@meta_category:{1|2}"),
+        ):
+            filters = MetadataFilters(
+                filters=[
+                    MetadataFilter(key="category", operator=operator, value=[1, 2])
+                ]
+            )
+            assert valkey_store._build_filter_expression(filters) == expected
+
     def test_ne_string_filter(self, valkey_store):
         """Test not-equal filter for strings."""
         filters = MetadataFilters(

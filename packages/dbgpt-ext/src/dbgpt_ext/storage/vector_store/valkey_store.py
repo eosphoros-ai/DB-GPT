@@ -730,9 +730,10 @@ class ValkeyStore(VectorStoreBase):
         elif op in (FilterOperator.IN, FilterOperator.NIN):
             if not isinstance(val, list):
                 return None
-            if val and all(isinstance(v, (int, float)) for v in val):
-                # Numbers are stored in NUMERIC fields, which have no tag syntax, so
-                # match each one as a range, as EQ does
+            schema = self._vector_store_config.metadata_schema or {}
+            numeric_field = str(schema.get(f.key, "")).lower() == "numeric"
+            if numeric_field and val and all(isinstance(v, (int, float)) for v in val):
+                # A NUMERIC field has no tag syntax, so match each number as a range
                 expr = "(" + " | ".join(f"@{key}:[{v} {v}]" for v in val) + ")"
             else:
                 escaped = "|".join(_escape_tag_value(str(v)) for v in val)
