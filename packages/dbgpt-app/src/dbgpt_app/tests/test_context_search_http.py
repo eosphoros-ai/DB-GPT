@@ -7,6 +7,7 @@ import threading
 import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Callable, Dict, Iterator, NoReturn, Tuple
 
 import httpx
 import pytest
@@ -26,7 +27,7 @@ ROW = {
 
 
 @pytest.fixture
-def provider_http(monkeypatch):
+def provider_http(monkeypatch: pytest.MonkeyPatch) -> Iterator[Dict[str, Any]]:
     state = {
         "status": 200,
         "body": {"results": [ROW, ROW, ROW]},
@@ -38,7 +39,7 @@ def provider_http(monkeypatch):
     release = threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
-        def do_POST(self):
+        def do_POST(self) -> None:
             raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
             state["requests"].append(
                 {
@@ -81,7 +82,7 @@ def provider_http(monkeypatch):
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
-        def log_message(self, *_args):
+        def log_message(self, *_args: Any) -> None:
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -91,7 +92,9 @@ def provider_http(monkeypatch):
     original_client = httpx.Client
 
     class LocalContextClient(original_client):
-        def build_request(self, method, url, *args, **kwargs):
+        def build_request(
+            self, method: str, url: httpx.URL | str, *args: Any, **kwargs: Any
+        ) -> httpx.Request:
             state["origins"].append(str(url))
             assert str(url) == "https://api.context.dev/v1/web/search"
             return super().build_request(
@@ -101,8 +104,8 @@ def provider_http(monkeypatch):
                 **kwargs,
             )
 
-    def forbidden_fallback(name):
-        def fail(_query, _count):
+    def forbidden_fallback(name: str) -> Callable[[str, int], NoReturn]:
+        def fail(_query: str, _count: int) -> NoReturn:
             state["fallbacks"].append(name)
             raise AssertionError("Selected Context must not dispatch another backend")
 
@@ -122,16 +125,18 @@ def provider_http(monkeypatch):
         thread.join(timeout=2)
 
 
-def invoke(**arguments):
+def invoke(**arguments: Any) -> Dict[str, Any]:
     pack = ToolPack([web_tools.make_web_search()])
     return json.loads(pack.execute(resource_name="web_search", **arguments))
 
 
-def text(envelope):
+def text(envelope: Dict[str, Any]) -> str:
     return envelope["chunks"][0]["content"]
 
 
-def assert_private_error_safe(envelope, caplog):
+def assert_private_error_safe(
+    envelope: Dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
     errors = [
         value
         for record in caplog.records
@@ -348,7 +353,7 @@ def test_unicode_query_uses_codepoints(provider_http):
 def test_async_native_toolpack_preserves_event_loop_progress(provider_http):
     provider_http["mode"] = "delay"
 
-    async def run():
+    async def run() -> Tuple[Dict[str, Any], int]:
         pack = ToolPack([web_tools.make_web_search()])
         task = asyncio.create_task(
             pack.async_execute(resource_name="web_search", query=QUERY, max_results=1)
