@@ -6,8 +6,8 @@ fetch tool that *retrieves* one page as normalized markdown. This
 module implements both server-side so every engine (dbgpt ReAct and
 the pi harness bridge) shares one contained implementation:
 
-- ``web_search``: pluggable keyless-first providers — duckduckgo
-  (default, HTML lite), baidu (CN fallback), searxng (self-hosted);
+- ``web_search``: pluggable providers — bing (default), duckduckgo,
+  context (Context.dev), baidu, searxng (self-hosted), and serply;
   results return as a numbered text chunk plus a structured
   ``search_results`` chunk for UI citation chips.
 - ``web_fetch``: httpx GET with timeout/redirect/size caps, HTTP→HTTPS
@@ -15,8 +15,8 @@ the pi harness bridge) shares one contained implementation:
   public), bs4+lxml main-text→markdown extraction and a char cap.
 
 Configuration is environment driven (no toml section required):
-``DBGPT_WEB_SEARCH_PROVIDER`` (duckduckgo|baidu|searxng),
-``DBGPT_WEB_SEARXNG_URL``, ``DBGPT_WEB_FETCH_MAX_CHARS``.
+``DBGPT_WEB_SEARCH_PROVIDER`` (bing|duckduckgo|context|baidu|searxng|serply),
+``CONTEXT_DEV_API_KEY``, ``DBGPT_WEB_SEARXNG_URL``, ``DBGPT_WEB_FETCH_MAX_CHARS``.
 """
 
 import ipaddress
@@ -25,6 +25,7 @@ import logging
 import os
 import re
 import socket
+import time
 from typing import Any, Dict, List, Tuple
 from urllib.parse import urlparse
 
@@ -329,9 +330,125 @@ def _search_serply(query: str, num: int) -> List[Dict[str, str]]:
         ]
 
 
+def _search_context(query: str, num: int) -> List[Dict[str, str]]:
+    key = os.getenv("CONTEXT_DEV_API_KEY", "")
+    if not key or any(ord(char) < 33 or ord(char) > 126 for char in key):
+        raise ValueError(
+            "A valid CONTEXT_DEV_API_KEY is required for Context.dev search."
+        )
+    if not isinstance(query, str) or not query.strip() or len(query.strip()) > 500:
+        raise ValueError("Context.dev search query is invalid; use 1–500 characters.")
+    if num < 1 or num > 100:
+        raise ValueError("Context.dev search result count is invalid; use 1–100.")
+
+    raw = bytearray()
+    failure = ""
+    deadline = time.monotonic() + 15
+    try:
+        with httpx.Client(
+            timeout=15.0,
+            follow_redirects=False,
+            headers={"Authorization": f"Bearer {key}", "User-Agent": _UA},
+        ) as client:
+            with client.stream(
+                "POST",
+                "https://api.context.dev/v1/web/search",
+                json={
+                    "query": query.strip(),
+                    "numResults": num,
+                    "highlightsOptions": {"enabled": True},
+                },
+            ) as response:
+                status = response.status_code
+                if status != 200:
+                    advice = {
+                        401: "Check CONTEXT_DEV_API_KEY and account access.",
+                        402: "Check the Context.dev account credit balance.",
+                        403: "Check CONTEXT_DEV_API_KEY and account access.",
+                        429: "Wait before retrying the search.",
+                    }.get(status, "Check Context.dev availability.")
+                    failure = f"Context.dev search returned HTTP {status}. {advice}"
+                else:
+                    for chunk in response.iter_bytes():
+                        if time.monotonic() >= deadline:
+                            failure = "Context.dev search timed out. Retry the search."
+                            break
+                        if len(raw) + len(chunk) > _MAX_FETCH_BYTES:
+                            failure = "Context.dev returned an invalid search response."
+                            break
+                        raw.extend(chunk)
+    except httpx.TimeoutException:
+        failure = "Context.dev search timed out. Retry the search."
+    except Exception:
+        failure = "Context.dev search request failed. Check network access."
+    if failure:
+        # Keep transport errors and response payloads out of framework tracebacks.
+        raise ValueError(failure)
+
+    data = None
+    try:
+        data = json.loads(raw)
+    except (ValueError, UnicodeError):
+        pass
+    if (
+        not isinstance(data, dict)
+        or not isinstance(data.get("results"), list)
+        or data.get("partial", False) is not False
+    ):
+        raise ValueError("Context.dev returned an invalid or partial search response.")
+
+    results = []
+    for item in data["results"][:num]:
+        if not isinstance(item, dict):
+            raise ValueError("Context.dev returned an invalid search result.")
+        title, url = item.get("title", ""), item.get("url")
+        valid_url = False
+        if isinstance(url, str) and not any(ord(char) <= 32 for char in url):
+            try:
+                parsed = urlparse(url)
+                valid_url = (
+                    parsed.scheme in ("http", "https")
+                    and bool(parsed.hostname)
+                    and parsed.username is None
+                    and parsed.password is None
+                )
+            except ValueError:
+                pass
+        if not isinstance(title, str) or not valid_url:
+            raise ValueError("Context.dev returned an invalid search result.")
+        description = item.get("description")
+        if description is not None and not isinstance(description, str):
+            raise ValueError("Context.dev returned an invalid search description.")
+        snippet = ""
+        highlights = item.get("highlights")
+        if highlights is not None:
+            if not isinstance(highlights, dict) or not isinstance(
+                highlights.get("code"), str
+            ):
+                raise ValueError("Context.dev returned an invalid Highlights status.")
+            passages = highlights.get("highlights")
+            if highlights["code"] == "SUCCESS" and passages is not None:
+                if not isinstance(passages, list) or not all(
+                    isinstance(passage, str) for passage in passages
+                ):
+                    raise ValueError(
+                        "Context.dev returned invalid Highlights passages."
+                    )
+                snippet = "\n".join(
+                    passage.strip() for passage in passages if passage.strip()
+                )
+        if not snippet:
+            snippet = "[Highlights unavailable; search description only.] " + (
+                description or ""
+            )
+        results.append({"title": title, "url": url, "snippet": snippet[:300]})
+    return results
+
+
 _PROVIDERS = {
     "bing": _search_bing,
     "duckduckgo": _search_duckduckgo,
+    "context": _search_context,
     "baidu": _search_baidu,
     "searxng": _search_searxng,
     "serply": _search_serply,
@@ -409,7 +526,9 @@ def make_web_search() -> Any:
             )
         num = min(int(max_results or 8), 10)
         chain = [provider] + [p for p in _PROVIDER_CHAIN if p != provider]
-        if provider == "searxng":
+        if provider == "context":
+            chain = ["context"]
+        elif provider == "searxng":
             chain = ["searxng"] + list(_PROVIDER_CHAIN)
         items: List[Dict[str, str]] = []
         used = ""
