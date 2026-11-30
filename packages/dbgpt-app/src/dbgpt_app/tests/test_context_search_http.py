@@ -37,6 +37,8 @@ def provider_http(monkeypatch: pytest.MonkeyPatch) -> Iterator[Dict[str, Any]]:
         "mode": "normal",
     }
     release = threading.Event()
+    state["request_received"] = threading.Event()
+    state["release_response"] = release
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
@@ -75,8 +77,9 @@ def provider_http(monkeypatch: pytest.MonkeyPatch) -> Iterator[Dict[str, Any]]:
                     except (BrokenPipeError, ConnectionResetError):
                         return
                 return
-            elif state["mode"] == "delay":
-                release.wait(0.2)
+            elif state["mode"] == "gate":
+                state["request_received"].set()
+                release.wait(5)
             try:
                 self.wfile.write(raw)
             except (BrokenPipeError, ConnectionResetError):
@@ -89,20 +92,24 @@ def provider_http(monkeypatch: pytest.MonkeyPatch) -> Iterator[Dict[str, Any]]:
     server.daemon_threads = True
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    original_client = httpx.Client
+    original_build_request = httpx.Client.build_request
 
-    class LocalContextClient(original_client):
-        def build_request(
-            self, method: str, url: httpx.URL | str, *args: Any, **kwargs: Any
-        ) -> httpx.Request:
-            state["origins"].append(str(url))
-            assert str(url) == "https://api.context.dev/v1/web/search"
-            return super().build_request(
-                method,
-                f"http://127.0.0.1:{server.server_port}/v1/web/search",
-                *args,
-                **kwargs,
-            )
+    def local_build_request(
+        client: httpx.Client | httpx.AsyncClient,
+        method: str,
+        url: httpx.URL | str,
+        *args: Any,
+        **kwargs: Any,
+    ) -> httpx.Request:
+        state["origins"].append(str(url))
+        assert str(url) == "https://api.context.dev/v1/web/search"
+        return original_build_request(
+            client,
+            method,
+            f"http://127.0.0.1:{server.server_port}/v1/web/search",
+            *args,
+            **kwargs,
+        )
 
     def forbidden_fallback(name: str) -> Callable[[str, int], NoReturn]:
         def fail(_query: str, _count: int) -> NoReturn:
@@ -111,7 +118,8 @@ def provider_http(monkeypatch: pytest.MonkeyPatch) -> Iterator[Dict[str, Any]]:
 
         return fail
 
-    monkeypatch.setattr(web_tools.httpx, "Client", LocalContextClient)
+    monkeypatch.setattr(httpx.Client, "build_request", local_build_request)
+    monkeypatch.setattr(httpx.AsyncClient, "build_request", local_build_request)
     monkeypatch.setenv("DBGPT_WEB_SEARCH_PROVIDER", "context")
     monkeypatch.setenv("CONTEXT_DEV_API_KEY", KEY)
     for name in ("bing", "duckduckgo", "baidu"):
@@ -351,20 +359,29 @@ def test_unicode_query_uses_codepoints(provider_http):
 
 
 def test_async_native_toolpack_preserves_event_loop_progress(provider_http):
-    provider_http["mode"] = "delay"
+    provider_http["mode"] = "gate"
 
-    async def run() -> Tuple[Dict[str, Any], int]:
+    async def run() -> Tuple[Dict[str, Any], bool]:
         pack = ToolPack([web_tools.make_web_search()])
         task = asyncio.create_task(
             pack.async_execute(resource_name="web_search", query=QUERY, max_results=1)
         )
-        ticks = 0
-        while not task.done():
-            ticks += 1
-            await asyncio.sleep(0.02)
-        return json.loads(await task), ticks
+        try:
+            received = await asyncio.wait_for(
+                asyncio.to_thread(provider_http["request_received"].wait, 5),
+                timeout=6,
+            )
+            assert received
 
-    envelope, ticks = asyncio.run(run())
-    assert ticks >= 3
+            async def observe_pending_request() -> bool:
+                return not task.done()
+
+            progressed = await asyncio.create_task(observe_pending_request())
+        finally:
+            provider_http["release_response"].set()
+        return json.loads(await asyncio.wait_for(task, timeout=5)), progressed
+
+    envelope, progressed = asyncio.run(run())
+    assert progressed
     assert envelope["chunks"][1]["items"][0]["snippet"] == "Verified passage"
     assert not provider_http["fallbacks"]
