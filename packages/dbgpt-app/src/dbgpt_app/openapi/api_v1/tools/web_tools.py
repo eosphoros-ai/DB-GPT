@@ -19,13 +19,14 @@ Configuration is environment driven (no toml section required):
 ``CONTEXT_DEV_API_KEY``, ``DBGPT_WEB_SEARXNG_URL``, ``DBGPT_WEB_FETCH_MAX_CHARS``.
 """
 
+import asyncio
 import ipaddress
 import json
 import logging
 import os
 import re
 import socket
-import time
+from contextvars import copy_context
 from typing import Any, Dict, List, Tuple
 from urllib.parse import urlparse
 
@@ -33,6 +34,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from dbgpt.agent.resource.tool.base import tool
+from dbgpt.util.chat_util import run_tasks
 
 logger = logging.getLogger(__name__)
 
@@ -341,16 +343,14 @@ def _search_context(query: str, num: int) -> List[Dict[str, str]]:
     if num < 1 or num > 100:
         raise ValueError("Context.dev search result count is invalid; use 1–100.")
 
-    raw = bytearray()
-    failure = ""
-    deadline = time.monotonic() + 30
-    try:
-        with httpx.Client(
+    async def request() -> Tuple[bytes, str]:
+        raw = bytearray()
+        async with httpx.AsyncClient(
             timeout=30.0,
             follow_redirects=False,
             headers={"Authorization": f"Bearer {key}", "User-Agent": _UA},
         ) as client:
-            with client.stream(
+            async with client.stream(
                 "POST",
                 "https://api.context.dev/v1/web/search",
                 json={
@@ -367,17 +367,33 @@ def _search_context(query: str, num: int) -> List[Dict[str, str]]:
                         403: "Check CONTEXT_DEV_API_KEY and account access.",
                         429: "Wait before retrying the search.",
                     }.get(status, "Check Context.dev availability.")
-                    failure = f"Context.dev search returned HTTP {status}. {advice}"
-                else:
-                    for chunk in response.iter_bytes():
-                        if time.monotonic() >= deadline:
-                            failure = "Context.dev search timed out. Retry the search."
-                            break
-                        if len(raw) + len(chunk) > _MAX_FETCH_BYTES:
-                            failure = "Context.dev returned an invalid search response."
-                            break
-                        raw.extend(chunk)
-    except httpx.TimeoutException:
+                    return b"", f"Context.dev search returned HTTP {status}. {advice}"
+                async for chunk in response.aiter_bytes():
+                    if len(raw) + len(chunk) > _MAX_FETCH_BYTES:
+                        return b"", "Context.dev returned an invalid search response."
+                    raw.extend(chunk)
+        return bytes(raw), ""
+
+    def run_request() -> Tuple[bytes, str]:
+        return asyncio.run(asyncio.wait_for(request(), timeout=30))
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        loop_running = False
+    else:
+        loop_running = True
+
+    failure = ""
+    try:
+        if loop_running:
+            context = copy_context()
+            raw, failure = run_tasks(
+                [lambda: context.run(run_request)], concurrency_limit=1
+            )[0]
+        else:
+            raw, failure = run_request()
+    except (asyncio.TimeoutError, httpx.TimeoutException):
         failure = "Context.dev search timed out. Retry the search."
     except Exception:
         failure = "Context.dev search request failed. Check network access."
