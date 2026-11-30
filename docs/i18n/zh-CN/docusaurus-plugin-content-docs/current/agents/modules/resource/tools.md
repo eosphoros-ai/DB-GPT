@@ -22,6 +22,18 @@ Source of truth:
 - [sql_query](./tools/sql-query.md)
 - [html_interpreter](./tools/html-interpreter.md)
 
+## 网络搜索
+
+Agentic Data API 智能体和子智能体共享 `web_search` 与 `web_fetch`。
+如需选择可选的 Context.dev 搜索后端，请为后端进程设置
+`DBGPT_WEB_SEARCH_PROVIDER=context` 和 `CONTEXT_DEV_API_KEY`。
+需要 [Context.dev 账户及额度](https://www.context.dev/pricing)，原有默认搜索提供商不变。
+
+Context 搜索默认请求与查询相关的 Highlights，并通过现有工具输出返回来源 URL 和摘要。
+Highlights 不可用时会明确标注为搜索描述。原生结果数量默认为 8，最多为 10。
+无效或不完整的响应会明确失败；选择 Context 后，错误或空结果不会静默回退到其他提供商。
+`web_fetch` 继续使用现有网页读取器。
+
 ## Recommended execution order
 
 ### Skill-driven workflow
