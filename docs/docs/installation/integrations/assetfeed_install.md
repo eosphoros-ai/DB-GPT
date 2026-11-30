@@ -4,7 +4,7 @@
 
 ### This section describes how to use the AssetFeed embedding and reranker models with DB-GPT.
 
-1. Create an API key at [https://assetfeed.com/api-keys](https://assetfeed.com/api-keys). The free plan includes 100 credits a month. See [pricing](https://assetfeed.com/pricing).
+1. Create an API key at [https://assetfeed.com/api-keys](https://assetfeed.com/api-keys).
 2. Set the environment variable `ASSETFEED_API_KEY` with your key.
 3. Use the `configs/dbgpt-proxy-assetfeed.toml` configuration when starting DB-GPT.
 
