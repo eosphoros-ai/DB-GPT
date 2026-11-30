@@ -108,8 +108,9 @@ async def run_code(
             try:
                 await collect_artifacts()
             except Exception as exc:
-                # Keep stdout, but don't claim the output files were saved.
-                result.status = ExecutionStatus.ERROR
+                # Preserve an existing timeout or resource-limit result.
+                if result.status == ExecutionStatus.SUCCESS:
+                    result.status = ExecutionStatus.ERROR
                 result.exit_code = result.exit_code or 1
                 result.error += f"\nFailed to collect sandbox artifacts: {exc}"
         return result

@@ -101,7 +101,8 @@ system commands required by every agent workflow.
 
 Install `kubectl` on the DB-GPT server. Give its cluster identity permission to
 create, get, list, watch, and delete Pods and to use the `pods/exec` subresource
-in a dedicated namespace.
+in a dedicated namespace. It also needs permission to get the
+`dbgpt-sandbox-deny-egress` NetworkPolicy in that namespace.
 
 ~~~bash
 export SANDBOX_RUNTIME=k8s
@@ -117,13 +118,37 @@ mounted. Configure sandbox egress through Kubernetes NetworkPolicy. If
 `SANDBOX_K8S_IMAGE` is unset, the runtime uses the session image or
 `SANDBOX_AGENT_IMAGE`.
 
+Before starting sessions, install the following policy in the sandbox
+namespace. The cluster's network plugin must enforce NetworkPolicy, and other
+policies must not allow egress for these Pods. The runtime refuses to create
+a Pod if the required policy is missing or does not deny egress.
+
+~~~yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dbgpt-sandbox-deny-egress
+  namespace: dbgpt-sandbox
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/managed-by: dbgpt-sandbox
+  policyTypes: [Egress]
+  egress: []
+~~~
+
+The workspace defaults to 1024 MiB and the container ephemeral storage limit
+defaults to 2048 MiB. Set positive integer values in MiB with
+`SANDBOX_K8S_WORKSPACE_LIMIT_MIB` and `SANDBOX_K8S_EPHEMERAL_STORAGE_LIMIT_MIB`.
+
 ## CubeSandboxRuntime
 
-Install the optional SDK in the DB-GPT server environment and select a template
-with `envd`, Python, Bash, GNU `timeout`, and your agent's Python dependencies.
+From the repository root, sync the optional SDK into the DB-GPT server
+environment using the workspace lockfile. Select a template with `envd`,
+Python, Bash, GNU `timeout`, and your agent's Python dependencies.
 
 ~~~bash
-uv pip install -e 'packages/dbgpt-sandbox[cubesandbox]'
+uv sync --frozen --inexact --package dbgpt-sandbox --extra cubesandbox
 export SANDBOX_RUNTIME=cubesandbox
 export CUBE_API_URL=https://cube-api.example.com
 export CUBE_API_KEY=your-api-key
@@ -134,6 +159,10 @@ The DB-GPT server must reach CubeAPI and the private CubeProxy data plane. Use
 sandbox-domain DNS or configure `CUBE_PROXY_NODE_IP` and `CUBE_PROXY_PORT_HTTP`
 for the SDK. Each MicroVM requires a private traffic token, and its CPU and
 memory are determined by the chosen template.
+
+Internet access from CubeSandbox sessions is disabled by default. Set
+`SANDBOX_CUBE_ALLOW_INTERNET=1` to allow it for sessions that do not request
+`network_disabled`.
 
 Both remote providers support Python and Shell. `SANDBOX_SESSION_TIMEOUT`
 sets the maximum remote lifetime in seconds and defaults to 3600. Agent tools
@@ -178,8 +207,10 @@ The application executor keeps the host conversation work directory under the
 configured DB-GPT temporary path. Docker, Kubernetes, and CubeSandbox transfer
 the workspace and explicit inputs, then collect ordinary files back. The remote
 providers use `/workspace`, remap execution environment paths and `FILES_JSON`,
-and limit each returned artifact to 50 MiB. Access inputs via the provided
-environment variables or the current working directory.
+and cap command output at 1 MiB across stdout and stderr. Each call returns
+up to 1000 changed artifacts, with limits of 50 MiB per file and 256 MiB total.
+Access inputs via the provided environment variables or the current working
+directory.
 
 The following values are passed to the child execution environment when present:
 

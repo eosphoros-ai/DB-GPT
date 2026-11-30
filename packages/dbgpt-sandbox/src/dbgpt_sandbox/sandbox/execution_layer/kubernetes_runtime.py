@@ -8,21 +8,20 @@ import time
 import uuid
 
 from ..config import SANDBOX_AGENT_IMAGE, WORKING_DIR
-from .base import ExecutionResult, ExecutionStatus
-from .remote_runtime import CHECK_FILE, RemoteSandboxRuntime, RemoteSandboxSession
-
-_READ = (
-    CHECK_FILE
-    + """
-if not path.is_file():
-    raise ValueError("Expected a regular file")
-with path.open("rb") as source:
-    data = source.read(int(sys.argv[3]) + 1)
-if len(data) > int(sys.argv[3]):
-    raise ValueError("Sandbox file exceeds size limit")
-sys.stdout.buffer.write(data)
-"""
+from .base import ExecutionResult
+from .remote_runtime import (
+    CHECK_FILE,
+    COMMAND_OUTPUT_LIMIT,
+    READ_FILE,
+    RemoteSandboxRuntime,
+    RemoteSandboxSession,
+    command_args,
+    command_result,
+    transfer_timeout,
 )
+
+_SANDBOX_LABELS = {"app.kubernetes.io/managed-by": "dbgpt-sandbox"}
+_EGRESS_POLICY = "dbgpt-sandbox-deny-egress"
 
 _WRITE = (
     CHECK_FILE
@@ -35,6 +34,42 @@ with path.open("wb") as target:
 )
 
 
+class _OutputLimitExceeded(RuntimeError):
+    pass
+
+
+async def _read_output(stream: asyncio.StreamReader, limit: int) -> bytes:
+    data = bytearray()
+    while chunk := await stream.read(min(65536, limit - len(data) + 1)):
+        if len(data) + len(chunk) > limit:
+            raise _OutputLimitExceeded("kubectl exceeded the output limit")
+        data.extend(chunk)
+    return bytes(data)
+
+
+async def _discard_output(stream: asyncio.StreamReader) -> None:
+    while await stream.read(65536):
+        pass
+
+
+async def _send_input(stream: asyncio.StreamWriter, data: bytes) -> None:
+    try:
+        for start in range(0, len(data), 65536):
+            stream.write(data[start : start + 65536])
+            await stream.drain()
+    except (BrokenPipeError, ConnectionResetError):
+        pass
+    finally:
+        stream.close()
+
+
+def _storage_limit(variable: str, default_mib: int) -> str:
+    size = int(os.environ.get(variable, str(default_mib)))
+    if size <= 0:
+        raise ValueError(f"{variable} must be a positive number of MiB")
+    return f"{size}Mi"
+
+
 class KubernetesSandboxSession(RemoteSandboxSession):
     def __init__(self, session_id, config, runtime):
         super().__init__(session_id, config, runtime)
@@ -42,14 +77,13 @@ class KubernetesSandboxSession(RemoteSandboxSession):
         self._create_attempted = False
 
     async def start(self) -> bool:
-        if self.config.network_disabled:
-            raise ValueError("Use Kubernetes NetworkPolicy to restrict sandbox egress")
+        await self.runtime.check_egress_policy()
         pod = {
             "apiVersion": "v1",
             "kind": "Pod",
             "metadata": {
                 "name": self.pod_name,
-                "labels": {"app.kubernetes.io/managed-by": "dbgpt-sandbox"},
+                "labels": _SANDBOX_LABELS,
             },
             "spec": {
                 "restartPolicy": "Never",
@@ -63,7 +97,12 @@ class KubernetesSandboxSession(RemoteSandboxSession):
                     "fsGroup": 1000,
                     "seccompProfile": {"type": "RuntimeDefault"},
                 },
-                "volumes": [{"name": "workspace", "emptyDir": {}}],
+                "volumes": [
+                    {
+                        "name": "workspace",
+                        "emptyDir": {"sizeLimit": self.runtime.workspace_size},
+                    }
+                ],
                 "containers": [
                     {
                         "name": "sandbox",
@@ -80,6 +119,7 @@ class KubernetesSandboxSession(RemoteSandboxSession):
                             "limits": {
                                 "cpu": str(self.config.max_cpus),
                                 "memory": str(self.config.max_memory),
+                                "ephemeral-storage": self.runtime.ephemeral_storage,
                             }
                         },
                         "securityContext": {
@@ -126,7 +166,9 @@ class KubernetesSandboxSession(RemoteSandboxSession):
             "phase": json.loads(status)["status"]["phase"],
         }
 
-    async def _exec(self, argv, timeout, env=None, data=None):
+    async def _exec(
+        self, argv, timeout, env=None, data=None, stdout_limit=COMMAND_OUTPUT_LIMIT
+    ):
         command = ["exec", self.pod_name, "-c", "sandbox"]
         if data is not None:
             command.append("-i")
@@ -138,45 +180,58 @@ class KubernetesSandboxSession(RemoteSandboxSession):
                 "2",
                 str(timeout),
                 "env",
+                "--",
                 *(f"{key}={value}" for key, value in (env or {}).items()),
                 *argv,
             ]
         )
-        return await self.runtime.kubectl(*command, timeout=timeout + 5, data=data)
+        return await self.runtime.kubectl(
+            *command, timeout=timeout + 5, data=data, stdout_limit=stdout_limit
+        )
 
     async def run_command(self, argv, timeout, env=None) -> ExecutionResult:
         started = time.monotonic()
         try:
-            code, stdout, stderr = await self._exec(argv, timeout, env)
-        except asyncio.TimeoutError:
-            return ExecutionResult(
-                ExecutionStatus.TIMEOUT,
-                error="Kubernetes command timed out",
-                exit_code=124,
+            code, stdout, stderr = await self._exec(
+                command_args(argv, timeout), timeout + 3, env
             )
-        status = ExecutionStatus.SUCCESS if code == 0 else ExecutionStatus.ERROR
-        if code == 124:
-            status = ExecutionStatus.TIMEOUT
-        return ExecutionResult(
-            status,
+        except asyncio.TimeoutError:
+            return command_result(124, "", "Kubernetes command timed out", started)
+        except _OutputLimitExceeded as exc:
+            return command_result(125, "", str(exc), started)
+        return command_result(
+            code,
             stdout.decode("utf-8", errors="replace"),
             stderr.decode("utf-8", errors="replace"),
-            execution_time=time.monotonic() - started,
-            exit_code=code,
+            started,
         )
 
     async def read_file(self, path: str, max_bytes: int) -> bytes:
-        code, data, error = await self._exec(
-            ["python3", "-c", _READ, path, WORKING_DIR, str(max_bytes)], 30
-        )
+        try:
+            code, data, error = await self._exec(
+                ["python3", "-c", READ_FILE, path, WORKING_DIR, str(max_bytes), "raw"],
+                transfer_timeout(max_bytes),
+                stdout_limit=max_bytes,
+            )
+        except asyncio.TimeoutError as exc:
+            raise RuntimeError("Kubernetes file read timed out") from exc
+        if code == 124:
+            raise RuntimeError("Kubernetes file read timed out")
         if code:
             raise RuntimeError(error.decode("utf-8", errors="replace"))
         return data
 
     async def write_file(self, path: str, content: bytes) -> None:
-        code, _, error = await self._exec(
-            ["python3", "-c", _WRITE, path, WORKING_DIR], 30, data=content
-        )
+        try:
+            code, _, error = await self._exec(
+                ["python3", "-c", _WRITE, path, WORKING_DIR],
+                transfer_timeout(len(content)),
+                data=content,
+            )
+        except asyncio.TimeoutError as exc:
+            raise RuntimeError("Kubernetes file write timed out") from exc
+        if code == 124:
+            raise RuntimeError("Kubernetes file write timed out")
         if code:
             raise RuntimeError(error.decode("utf-8", errors="replace"))
 
@@ -188,6 +243,10 @@ class KubernetesRuntime(RemoteSandboxRuntime):
         if kubectl is None:
             raise RuntimeError("Kubernetes sandbox requires kubectl on PATH")
         self.image = os.environ.get("SANDBOX_K8S_IMAGE")
+        self.workspace_size = _storage_limit("SANDBOX_K8S_WORKSPACE_LIMIT_MIB", 1024)
+        self.ephemeral_storage = _storage_limit(
+            "SANDBOX_K8S_EPHEMERAL_STORAGE_LIMIT_MIB", 2048
+        )
         self.command = [
             kubectl,
             "--namespace",
@@ -196,7 +255,28 @@ class KubernetesRuntime(RemoteSandboxRuntime):
         if context := os.environ.get("SANDBOX_K8S_CONTEXT"):
             self.command.extend(["--context", context])
 
-    async def kubectl(self, *args, timeout=15, data=None):
+    async def check_egress_policy(self) -> None:
+        try:
+            policy = await self.checked(
+                "get", "networkpolicy", _EGRESS_POLICY, "-o", "json"
+            )
+        except RuntimeError as exc:
+            raise RuntimeError(
+                f"Kubernetes sandbox requires NetworkPolicy {_EGRESS_POLICY}: {exc}"
+            ) from exc
+        spec = json.loads(policy)["spec"]
+        if (
+            spec.get("podSelector") != {"matchLabels": _SANDBOX_LABELS}
+            or "Egress" not in spec.get("policyTypes", [])
+            or spec.get("egress")
+        ):
+            raise RuntimeError(
+                f"NetworkPolicy {_EGRESS_POLICY} must deny sandbox pod egress"
+            )
+
+    async def kubectl(
+        self, *args, timeout=15, data=None, stdout_limit=COMMAND_OUTPUT_LIMIT
+    ):
         process = await asyncio.create_subprocess_exec(
             *self.command,
             *args,
@@ -208,17 +288,31 @@ class KubernetesRuntime(RemoteSandboxRuntime):
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
+        stdout_task = asyncio.create_task(_read_output(process.stdout, stdout_limit))
+        stderr_task = asyncio.create_task(
+            _read_output(process.stderr, COMMAND_OUTPUT_LIMIT)
+        )
+        tasks = [stdout_task, stderr_task, asyncio.create_task(process.wait())]
+        if data is not None:
+            tasks.append(asyncio.create_task(_send_input(process.stdin, data)))
         try:
-            stdout, stderr = await asyncio.wait_for(process.communicate(data), timeout)
-        except (asyncio.TimeoutError, asyncio.CancelledError):
+            await asyncio.wait_for(asyncio.gather(*tasks), timeout)
+        except (Exception, asyncio.CancelledError):
             if process.returncode is None:
                 try:
                     process.kill()
                 except ProcessLookupError:
                     pass
-            await process.communicate()
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await asyncio.gather(
+                _discard_output(process.stdout),
+                _discard_output(process.stderr),
+                process.wait(),
+            )
             raise
-        return process.returncode, stdout, stderr
+        return process.returncode, stdout_task.result(), stderr_task.result()
 
     async def checked(self, *args, timeout=15, data=None):
         code, stdout, stderr = await self.kubectl(*args, timeout=timeout, data=data)

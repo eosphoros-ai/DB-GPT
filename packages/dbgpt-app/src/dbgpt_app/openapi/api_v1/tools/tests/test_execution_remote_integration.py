@@ -102,6 +102,7 @@ async def test_cancellation_stops_the_remote_session():
     session = await runtime.create_session(
         session_id, SessionConfig(language="bash", timeout=30)
     )
+    sandbox = session.sandbox if RUNTIME == "cubesandbox" else None
     try:
         execution = asyncio.create_task(session.execute("touch started; sleep 30"))
         try:
@@ -115,6 +116,20 @@ async def test_cancellation_stops_the_remote_session():
             with pytest.raises(asyncio.CancelledError):
                 await execution
             assert not session.is_active
+            if RUNTIME == "k8s":
+                await runtime.checked(
+                    "wait",
+                    "--for=delete",
+                    "--timeout=30s",
+                    f"pod/{session.pod_name}",
+                    timeout=35,
+                )
+            else:
+                try:
+                    with pytest.raises(runtime.not_found_error):
+                        await asyncio.to_thread(sandbox.get_info)
+                finally:
+                    await asyncio.to_thread(sandbox.close)
         finally:
             if not execution.done():
                 execution.cancel()

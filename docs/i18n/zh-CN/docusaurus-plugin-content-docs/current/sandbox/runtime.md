@@ -92,7 +92,8 @@ numpy、matplotlib、Excel 依赖以及所有 Agent 工作流可能需要的系�
 ## KubernetesRuntime
 
 在 DB-GPT 服务端安装 `kubectl`，并授权服务端身份在专用命名空间内创建、查询、
-列出、监听、删除 Pod 以及访问 `pods/exec`。
+列出、监听、删除 Pod，访问 `pods/exec`，以及查询该命名空间下的
+`dbgpt-sandbox-deny-egress` NetworkPolicy。
 
 ~~~bash
 export SANDBOX_RUNTIME=k8s
@@ -106,13 +107,35 @@ export SANDBOX_K8S_CONTEXT=production
 管理出站访问。`SANDBOX_K8S_CONTEXT` 默认沿用 kubectl 当前配置，未设置
 `SANDBOX_K8S_IMAGE` 时使用会话镜像或 `SANDBOX_AGENT_IMAGE`。
 
+启动会话前，在沙箱命名空间中安装以下策略。集群的网络插件必须支持并执行
+NetworkPolicy，其他策略也不得允许这些 Pod 的出站流量。如果缺少以下策略，
+或策略未配置为拒绝出站，运行时会拒绝创建 Pod。
+
+~~~yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dbgpt-sandbox-deny-egress
+  namespace: dbgpt-sandbox
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/managed-by: dbgpt-sandbox
+  policyTypes: [Egress]
+  egress: []
+~~~
+
+工作区默认上限为 1024 MiB，容器临时存储默认上限为 2048 MiB。可以通过
+`SANDBOX_K8S_WORKSPACE_LIMIT_MIB` 和 `SANDBOX_K8S_EPHEMERAL_STORAGE_LIMIT_MIB`
+设置，以 MiB 为单位，取正整数。
+
 ## CubeSandboxRuntime
 
-安装可选的 CubeSandbox SDK。模板需要提供 `envd`、Python、Bash、GNU `timeout`
-以及 Agent 需要的依赖。
+在仓库根目录使用 workspace 锁文件安装可选的 CubeSandbox SDK。模板需要提供
+`envd`、Python、Bash、GNU `timeout` 以及 Agent 需要的依赖。
 
 ~~~bash
-uv pip install -e 'packages/dbgpt-sandbox[cubesandbox]'
+uv sync --frozen --inexact --package dbgpt-sandbox --extra cubesandbox
 export SANDBOX_RUNTIME=cubesandbox
 export CUBE_API_URL=https://cube-api.example.com
 export CUBE_API_KEY=your-api-key
@@ -123,8 +146,12 @@ export CUBE_TEMPLATE_ID=your-template-id
 `CUBE_PROXY_NODE_IP` 和 `CUBE_PROXY_PORT_HTTP`。每个 MicroVM 使用私有访问令牌，
 CPU 和内存由模板决定。
 
+CubeSandbox 会话默认禁止访问外网。设置 `SANDBOX_CUBE_ALLOW_INTERNET=1` 后，
+未请求禁网的会话可以访问外网。
+
 两个远端后端均支持 Python 和 Shell，使用 `/workspace` 和环境变量访问传入的文件，
-单个回传文件最大 50 MiB。`SANDBOX_SESSION_TIMEOUT` 控制远端资源的最长存活时间，
+标准输出和标准错误合计上限为 1 MiB。每次调用最多回传 1000 个变更产物，
+单文件上限为 50 MiB，总计上限为 256 MiB。`SANDBOX_SESSION_TIMEOUT` 控制远端资源的最长存活时间，
 默认 3600 秒。工具调用结束后会销毁 Pod 或 MicroVM。集群应清理服务中途停止后
 遗留的终止状态 Pod。
 
