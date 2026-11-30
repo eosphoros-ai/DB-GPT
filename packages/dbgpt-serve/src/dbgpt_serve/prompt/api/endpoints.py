@@ -2,7 +2,7 @@ import logging
 from functools import cache
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.security.http import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.responses import StreamingResponse
 
@@ -57,24 +57,27 @@ async def check_api_key(
     request: Request = None,
     service: Service = Depends(get_service),
 ) -> Optional[str]:
-    """Check the api key
-
-    If the api key is not set, allow all.
-
-    Your can pass the token in you request header like this:
-
-    .. code-block:: python
-
-        import requests
-
-        client_api_key = "your_api_key"
-        headers = {"Authorization": "Bearer " + client_api_key}
-        res = requests.get("http://test/hello", headers=headers)
-        assert res.status_code == 200
-
-    """
+    """Check the configured service key, preserving the legacy v1 behavior."""
     if request.url.path.startswith("/api/v1"):
         return None
+
+    api_keys = service.config.api_keys
+    if not api_keys:
+        return None
+    if auth is None or auth.credentials not in _parse_api_keys(api_keys):
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "error": {
+                    "message": "Invalid API key",
+                    "type": "invalid_request_error",
+                    "param": None,
+                    "code": "invalid_api_key",
+                }
+            },
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return auth.credentials
 
 
 @router.get("/health")
