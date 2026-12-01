@@ -101,9 +101,7 @@ class AtlaraLLMClient(OpenAILLMClient):
         openai_kwargs: Optional[Dict[str, Any]] = None,
         **kwargs,
     ):
-        api_base = (
-            api_base or os.getenv("ATLARA_API_BASE") or _ATLARA_DEFAULT_API_BASE
-        )
+        api_base = api_base or os.getenv("ATLARA_API_BASE") or _ATLARA_DEFAULT_API_BASE
         api_key = api_key or os.getenv("ATLARA_API_KEY")
         model = model or _ATLARA_DEFAULT_MODEL
         if not context_length:
