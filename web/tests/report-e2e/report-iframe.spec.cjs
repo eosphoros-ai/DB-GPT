@@ -30,7 +30,7 @@ async function build() {
             '@': WEB,
             '@babel/runtime': path.join(WEB, 'node_modules/next/dist/compiled/@babel/runtime'),
             '@berryv/g2-react$': path.join(WEB, 'node_modules/@berryv/g2-react/es/index.js'),
-            '@antv/gpt-vis$': path.join(WEB, 'node_modules/@antv/gpt-vis/dist/esm/index.js'),
+            '@antv/gpt-vis-legacy$': path.join(WEB, 'node_modules/@antv/gpt-vis-legacy/dist/esm/index.js'),
           },
           fallback: { fs: false },
         },

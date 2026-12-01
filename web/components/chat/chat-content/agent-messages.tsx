@@ -1,6 +1,6 @@
 import ModelIcon from '@/new-components/chat/content/ModelIcon';
 import { SwapRightOutlined } from '@ant-design/icons';
-import { GPTVis } from '@antv/gpt-vis';
+import { GPTVis } from '@antv/gpt-vis-legacy';
 import ReferencesContent from './ReferencesContent';
 import markdownComponents, { markdownPlugins, preprocessLaTeX } from './config';
 

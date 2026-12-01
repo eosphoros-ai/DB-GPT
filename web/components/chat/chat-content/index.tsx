@@ -9,7 +9,7 @@ import {
   RobotOutlined,
   UserOutlined,
 } from '@ant-design/icons';
-import { GPTVis } from '@antv/gpt-vis';
+import { GPTVis } from '@antv/gpt-vis-legacy';
 import { Tag } from 'antd';
 import classNames from 'classnames';
 import { PropsWithChildren, ReactNode, memo, useContext, useMemo } from 'react';

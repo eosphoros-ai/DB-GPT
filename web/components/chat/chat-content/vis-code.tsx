@@ -1,4 +1,4 @@
-import { GPTVis } from '@antv/gpt-vis';
+import { GPTVis } from '@antv/gpt-vis-legacy';
 import CheckOutlined from '@mui/icons-material/CheckOutlined';
 import CloseOutlined from '@mui/icons-material/CloseOutlined';
 import classNames from 'classnames';

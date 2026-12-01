@@ -3,7 +3,7 @@ import { getStandaloneReportRun } from '@/client/api/report/standalone';
 import type { BackEndChartType } from '@/components/chart/autoChart/helpers';
 import ChartView from '@/components/chat/chat-content/chart-view';
 import type { EvidenceReference, ReportArtifact, ReportBlock, ReportRun } from '@/types/report';
-import type { Datum } from '@antv/ava';
+import type { Datum } from '@antv/ava-legacy';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { format as formatSql } from 'sql-formatter';

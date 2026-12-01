@@ -1,5 +1,5 @@
 import { BackEndChartType } from '@/components/chart';
-import { Datum } from '@antv/ava';
+import { Datum } from '@antv/ava-legacy';
 import ChartView from './chart-view';
 
 interface Props {

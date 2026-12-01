@@ -112,7 +112,7 @@
   dependencies:
     async "^3.1.1"
 
-"@antv/ava@3.5.0-alpha.4":
+"@antv/ava-legacy@npm:@antv/ava@3.5.0-alpha.4":
   version "3.5.0-alpha.4"
   resolved "https://registry.npmjs.org/@antv/ava/-/ava-3.5.0-alpha.4.tgz"
   integrity sha512-gbJ+qz8gZwpVZSnR92LedOZ9Ky+Cu5tnm82QK55kaqJ1uSt9lcnlFQg67UngN8hoo8p4/ghTPj3M8Dn7AW1TLQ==
@@ -520,7 +520,7 @@
     "@antv/g-lite" "2.0.8"
     "@antv/g-web-animations-api" "2.0.9"
 
-"@antv/gpt-vis@^0.0.5":
+"@antv/gpt-vis-legacy@npm:@antv/gpt-vis@0.0.5":
   version "0.0.5"
   resolved "https://registry.npmjs.org/@antv/gpt-vis/-/gpt-vis-0.0.5.tgz"
   integrity sha512-+kqRf7Lu8l8Ar417MA+VjXaaMr1BQg5HDsiNF+Sop22BmCIs6/1EPagmNy8bR0M2mP+shKxd4JspA1+i3PwN4g==

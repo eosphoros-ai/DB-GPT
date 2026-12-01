@@ -1,7 +1,7 @@
 import { ChatContext } from '@/app/chat-context';
 import i18n, { I18nKeys } from '@/app/i18n';
 import { DownloadOutlined } from '@ant-design/icons';
-import { Advice, Advisor, Datum } from '@antv/ava';
+import { Advice, Advisor, Datum } from '@antv/ava-legacy';
 import { Chart, ChartRef } from '@berryv/g2-react';
 import { Button, Col, Empty, Row, Select, Space, Tooltip } from 'antd';
 import { compact, concat, uniq } from 'lodash';

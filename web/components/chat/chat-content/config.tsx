@@ -1,8 +1,8 @@
 import { AutoChart, BackEndChartType, getChartType } from '@/components/chart';
 import { formatSql } from '@/utils';
 import { LinkOutlined, ReadOutlined, SyncOutlined } from '@ant-design/icons';
-import { Datum } from '@antv/ava';
-import { GPTVis, withDefaultChartCode } from '@antv/gpt-vis';
+import { Datum } from '@antv/ava-legacy';
+import { GPTVis, withDefaultChartCode } from '@antv/gpt-vis-legacy';
 import { Image, Table, Tabs, TabsProps, Tag } from 'antd';
 import 'katex/dist/katex.min.css';
 import rehypeKatex from 'rehype-katex';

@@ -1,4 +1,4 @@
-import { ChartId } from '@antv/ava';
+import { ChartId } from '@antv/ava-legacy';
 import { CustomChartsType } from '../charts';
 
 export type BackEndChartType =

@@ -1,6 +1,6 @@
 import { AutoChart, BackEndChartType, getChartType } from '@/components/chart/autoChart';
 import { formatSql } from '@/utils';
-import { Datum } from '@antv/ava';
+import { Datum } from '@antv/ava-legacy';
 import { Table, Tabs, TabsProps } from 'antd';
 import { CodePreview } from './code-preview';
 

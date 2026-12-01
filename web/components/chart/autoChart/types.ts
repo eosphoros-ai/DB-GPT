@@ -1,4 +1,4 @@
-import { Advice, AdvisorConfig, ChartId, Datum, FieldInfo, PureChartKnowledge } from '@antv/ava';
+import { Advice, AdvisorConfig, ChartId, Datum, FieldInfo, PureChartKnowledge } from '@antv/ava-legacy';
 
 export type ChartType = ChartId | string;
 

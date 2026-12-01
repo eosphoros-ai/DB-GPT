@@ -1,6 +1,6 @@
 import { ChatContext } from '@/app/chat-context';
 import { IChatDialogueMessageSchema } from '@/types/chat';
-import { GPTVis } from '@antv/gpt-vis';
+import { GPTVis } from '@antv/gpt-vis-legacy';
 import classNames from 'classnames';
 import { memo, useContext } from 'react';
 import markdownComponents, { markdownPlugins, preprocessLaTeX } from './chat-content/config';

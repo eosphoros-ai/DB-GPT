@@ -24,13 +24,13 @@ const nextConfig = {
   // Next has had the same capability built in since 13.1.
   transpilePackages: [
     "@ant-design/plots",
-    "@antv/ava",
+    "@antv/ava-legacy",
     "@berryv/g2-react",
     "@antv/g2",
     "react-syntax-highlighter",
     "@antv/g6",
     "@antv/graphin",
-    "@antv/gpt-vis",
+    "@antv/gpt-vis-legacy",
   ],
   ...(staticExport ? { output: "export" } : {}),
   // Rewrites are not supported in static export mode.
@@ -94,7 +94,7 @@ const nextConfig = {
     config.resolve.alias = {
       ...config.resolve.alias,
       '@berryv/g2-react$': path.join(__dirname, 'node_modules/@berryv/g2-react/es/index.js'),
-      '@antv/gpt-vis$': path.join(__dirname, 'node_modules/@antv/gpt-vis/dist/esm/index.js'),
+      '@antv/gpt-vis-legacy$': path.join(__dirname, 'node_modules/@antv/gpt-vis-legacy/dist/esm/index.js'),
       '@antv/g6$': path.join(__dirname, 'node_modules/@antv/g6/esm/index.js'),
       'react-syntax-highlighter$': path.join(__dirname, 'node_modules/react-syntax-highlighter/dist/esm/index.js'),
     };

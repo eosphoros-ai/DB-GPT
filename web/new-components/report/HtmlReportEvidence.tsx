@@ -2,7 +2,7 @@ import i18n from '@/app/i18n';
 import { getRenderObservations, getStandaloneReportRun, saveRenderObservation } from '@/client/api/report/standalone';
 import { AutoChart, BackEndChartType, getChartType } from '@/components/chart';
 import type { BrowserRenderObservation, ReportArtifact, ReportRun } from '@/types/report';
-import type { Datum } from '@antv/ava';
+import type { Datum } from '@antv/ava-legacy';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
