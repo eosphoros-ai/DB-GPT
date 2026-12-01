@@ -86,9 +86,9 @@ let server,
 test.beforeAll(async () => {
   await build();
   server = http.createServer((req, res) => {
-    if (req.url === '/browser.js') {
+    if (/^\/[\w.-]+\.js$/.test(req.url) && fs.existsSync(path.join(OUT, path.basename(req.url)))) {
       res.setHeader('Content-Type', 'application/javascript');
-      fs.createReadStream(path.join(OUT, 'browser.js')).pipe(res);
+      fs.createReadStream(path.join(OUT, path.basename(req.url))).pipe(res);
       return;
     }
     if (req.url.includes('/render-observations')) {

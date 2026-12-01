@@ -1,5 +1,4 @@
-import { BackEndChartType } from '@/components/chart';
-import { Datum } from '@antv/ava-legacy';
+import type { Datum } from '@antv/ava-legacy';
 import ChartView from './chart-view';
 
 interface Props {
@@ -7,7 +6,7 @@ interface Props {
     data: Datum[];
     describe: string;
     title: string;
-    type: BackEndChartType;
+    type: string;
     sql: string;
   };
 }
@@ -16,7 +15,8 @@ function VisChart({ data }: Props) {
   if (!data) {
     return null;
   }
-  return <ChartView data={data?.data} type={data?.type} sql={data?.sql} />;
+  const { type, sql, data: rows = [] } = data;
+  return <ChartView data={rows} type={type} sql={sql} />;
 }
 
 export default VisChart;

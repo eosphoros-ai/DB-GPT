@@ -1,6 +1,6 @@
 import i18n from '@/app/i18n';
 import { getRenderObservations, getStandaloneReportRun, saveRenderObservation } from '@/client/api/report/standalone';
-import { AutoChart, BackEndChartType, getChartType } from '@/components/chart';
+import { AutoChart, getChartType } from '@/components/chart';
 import type { BrowserRenderObservation, ReportArtifact, ReportRun } from '@/types/report';
 import type { Datum } from '@antv/ava-legacy';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -24,21 +24,6 @@ type Props = {
 
 type NativeChartSpec = { renderer?: string; type?: string; data?: unknown };
 type NativeChartMount = { artifact: ReportArtifact; spec: NativeChartSpec; host: HTMLElement };
-type ReportChartTypes = Parameters<typeof AutoChart>[0]['chartType'];
-
-/**
- * Report-only compatibility for native protocols that DB-GPT's older
- * VisChart prompts can emit but its current frontend helper does not name.
- * Keep this mapping outside the shared AutoChart so stock chat behaviour is
- * unchanged.
- */
-const reportChartTypes = (type: string | undefined): ReportChartTypes => {
-  if (type === 'response_donut_chart') return ['donut_chart'] as ReportChartTypes;
-  if (type === 'response_bubble_chart') return ['bubble_chart'] as ReportChartTypes;
-  if (type === 'response_heatmap') return getChartType('response_heatmap_chart');
-  return getChartType((type || 'response_table') as BackEndChartType);
-};
-
 const tabularRows = (artifact?: ReportArtifact): Datum[] => {
   const inline = artifact?.result?.inline;
   if (Array.isArray(inline) && inline.every(row => row && typeof row === 'object' && !Array.isArray(row)))
@@ -153,7 +138,7 @@ const NativeReportChart: React.FC<{
       onObserved(artifactId, observation),
     [artifactId, onObserved],
   );
-  const chartTypes = useMemo(() => reportChartTypes(spec.type), [spec.type]);
+  const chartTypes = useMemo(() => getChartType(spec.type ?? 'response_table'), [spec.type]);
   const startedAt = useRef(performance.now());
   useEffect(() => {
     if (spec.type === 'response_table')

@@ -8,7 +8,7 @@ import {
   searchObservabilityTraces,
   type TraceSummary,
 } from '@/client/api';
-import { Chart } from '@berryv/g2-react';
+import { GPTVisChart } from '@/new-components/charts/gpt-vis/gpt-vis-chart';
 import { useRequest } from 'ahooks';
 import { Card, Empty, Spin, Table, Tag } from 'antd';
 import moment from 'moment';
@@ -62,7 +62,7 @@ export default function ObservabilityOverviewPage() {
   );
   const metrics = metricsTuple?.[1];
   const chartData = (metrics?.points || []).map(p => ({
-    name: moment(p.timestamp).format('HH:mm'),
+    time: moment(p.timestamp).format('HH:mm'),
     value: p.value,
   }));
 
@@ -94,7 +94,7 @@ export default function ObservabilityOverviewPage() {
   const latencyPoints = latencyTuple?.[1]?.points || [];
   const maxLatency = latencyPoints.reduce((m, p) => Math.max(m, p.value), 0);
   const latencyChartData = latencyPoints.map(p => ({
-    name: moment(p.timestamp).format('HH:mm'),
+    time: moment(p.timestamp).format('HH:mm'),
     value: Math.round(p.value),
   }));
 
@@ -247,17 +247,7 @@ export default function ObservabilityOverviewPage() {
                 <Empty />
               ) : (
                 <div className='h-[280px]'>
-                  <Chart
-                    style={{ height: '100%' }}
-                    options={{
-                      autoFit: true,
-                      theme: mode,
-                      type: 'line',
-                      data: chartData,
-                      encode: { x: 'name', y: 'value', shape: 'smooth' },
-                      axis: { x: { labelAutoRotate: false, title: false }, y: { title: false } },
-                    }}
-                  />
+                  <GPTVisChart config={{ type: 'line', data: chartData }} height={280} theme={mode} />
                 </div>
               )}
             </Spin>
@@ -268,20 +258,7 @@ export default function ObservabilityOverviewPage() {
                 <Empty />
               ) : (
                 <div className='h-[280px]'>
-                  <Chart
-                    style={{ height: '100%' }}
-                    options={{
-                      autoFit: true,
-                      theme: mode,
-                      type: 'line',
-                      data: latencyChartData,
-                      encode: { x: 'name', y: 'value', shape: 'smooth' },
-                      axis: {
-                        x: { labelAutoRotate: false, title: false },
-                        y: { title: false },
-                      },
-                    }}
-                  />
+                  <GPTVisChart config={{ type: 'line', data: latencyChartData }} height={280} theme={mode} />
                 </div>
               )}
             </Spin>

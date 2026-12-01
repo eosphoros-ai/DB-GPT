@@ -12,7 +12,7 @@ export type BackEndChartType =
 
 type ChartType = ChartId | CustomChartsType;
 
-export const getChartType = (backendChartType: BackEndChartType): ChartType[] => {
+export const getChartType = (backendChartType: string): ChartType[] => {
   if (backendChartType === 'response_line_chart') {
     return ['multi_line_chart', 'multi_measure_line_chart'];
   }
@@ -28,7 +28,13 @@ export const getChartType = (backendChartType: BackEndChartType): ChartType[] =>
   if (backendChartType === 'response_area_chart') {
     return ['area_chart'];
   }
-  if (backendChartType === 'response_heatmap_chart') {
+  if (backendChartType === 'response_donut_chart') {
+    return ['donut_chart'];
+  }
+  if (backendChartType === 'response_bubble_chart') {
+    return ['bubble_chart'];
+  }
+  if (backendChartType === 'response_heatmap_chart' || backendChartType === 'response_heatmap') {
     return ['heatmap'];
   }
   return [];

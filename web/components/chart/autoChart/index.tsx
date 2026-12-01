@@ -1,69 +1,19 @@
 import { ChatContext } from '@/app/chat-context';
 import i18n, { I18nKeys } from '@/app/i18n';
+import { GPTVisChart } from '@/new-components/charts/gpt-vis/gpt-vis-chart';
+import { prepareSQLChart } from '@/new-components/charts/gpt-vis/util';
 import { DownloadOutlined } from '@ant-design/icons';
 import { Advice, Advisor, Datum } from '@antv/ava-legacy';
-import { Chart, ChartRef } from '@berryv/g2-react';
 import { Button, Col, Empty, Row, Select, Space, Tooltip } from 'antd';
 import { compact, concat, uniq } from 'lodash';
-import { MutableRefObject, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { downloadImage } from '../helpers/downloadChartImage';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { downloadChartCanvas } from '../helpers/downloadChartImage';
 import { customizeAdvisor, getVisAdvices } from './advisor/pipeline';
 import { defaultAdvicesFilter } from './advisor/utils';
 import { customCharts } from './charts';
 import { processNilData, sortData } from './charts/util';
 import { AutoChartProps, ChartType, CustomAdvisorConfig, CustomChart, Specification } from './types';
 const { Option } = Select;
-
-/** Observe the existing G2 render promise; do not replace its renderer. */
-const ObservedChart = ({
-  options,
-  chartRef,
-  onObservation,
-}: {
-  options: Specification;
-  chartRef: MutableRefObject<ChartRef | undefined>;
-  onObservation: NonNullable<AutoChartProps['onRenderObservation']>;
-}) => {
-  const [ready, setReady] = useState(false);
-  const callback = useRef(onObservation);
-  callback.current = onObservation;
-  const onInit = useCallback(() => {
-    const chart = chartRef.current;
-    if (!chart) return;
-    const original = chart.render.bind(chart);
-    chart.render = (...args: Parameters<typeof original>) => {
-      const started = performance.now();
-      const finish = (error?: unknown) => {
-        let runtimeOptions: Record<string, unknown> | undefined;
-        try {
-          runtimeOptions = JSON.parse(JSON.stringify(chart.options()));
-        } catch {
-          /* Functions cannot be serialized. */
-        }
-        callback.current({
-          renderer: 'g2',
-          state: error ? 'failed' : 'rendered',
-          duration_ms: Math.max(0, Math.round(performance.now() - started)),
-          options: runtimeOptions,
-          ...(error ? { error: String(error).slice(0, 2000) } : {}),
-        });
-      };
-      try {
-        const result = original(...args);
-        void Promise.resolve(result).then(
-          () => finish(),
-          error => finish(error),
-        );
-        return result;
-      } catch (error) {
-        finish(error);
-        throw error;
-      }
-    };
-    setReady(true);
-  }, [chartRef]);
-  return <Chart ref={chartRef} onInit={onInit} options={ready ? options : undefined} />;
-};
 
 export const AutoChart = (props: AutoChartProps) => {
   const { data: originalData, chartType, scopeOfCharts, ruleConfig, showControls = true, onRenderObservation } = props;
@@ -74,7 +24,7 @@ export const AutoChart = (props: AutoChartProps) => {
   const [advisor, setAdvisor] = useState<Advisor>();
   const [advices, setAdvices] = useState<Advice[]>([]);
   const [renderChartType, setRenderChartType] = useState<ChartType>();
-  const chartRef = useRef<ChartRef>();
+  const chartContainer = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const input_charts: CustomChart[] = customCharts;
@@ -169,25 +119,20 @@ export const AutoChart = (props: AutoChartProps) => {
           spec.tooltip = { title: { field: spec.encode.color } };
         }
         const options = { ...spec, autoFit: true, theme: mode, height: 300 };
-        if (onRenderObservation)
-          return (
-            <ObservedChart
-              key={chartTypeInput}
-              options={options}
-              chartRef={chartRef}
-              onObservation={onRenderObservation}
-            />
-          );
+        // Report evidence needs the G2 render promise and its runtime options.
+        const { config, g2Options } = onRenderObservation
+          ? { config: null, g2Options: options }
+          : prepareSQLChart(chartTypeInput, options);
         return (
-          <Chart
+          <GPTVisChart
             key={chartTypeInput}
-            options={{
-              ...spec,
-              autoFit: true,
-              theme: mode,
-              height: 300,
-            }}
-            ref={chartRef}
+            config={config}
+            g2Options={g2Options}
+            onG2Observation={onRenderObservation}
+            fallback={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description='暂无合适的可视化视图' />}
+            height={options.height}
+            theme={mode}
+            className='w-full min-w-0'
           />
         );
       }
@@ -225,14 +170,21 @@ export const AutoChart = (props: AutoChartProps) => {
           <Col>
             <Tooltip title={i18n.t('Download')}>
               <Button
-                onClick={() => downloadImage(chartRef.current, i18n.t(renderChartType as I18nKeys))}
+                onClick={() =>
+                  downloadChartCanvas(
+                    chartContainer.current?.querySelector('canvas'),
+                    i18n.t(renderChartType as I18nKeys),
+                  )
+                }
                 icon={<DownloadOutlined />}
                 type='text'
               />
             </Tooltip>
           </Col>
         </Row>
-        <div className='flex'>{visComponent}</div>
+        <div ref={chartContainer} className='flex'>
+          {visComponent}
+        </div>
       </div>
     );
   }
