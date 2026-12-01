@@ -41,7 +41,7 @@
     "@antv/ava-legacy": "npm:@antv/ava@3.5.0-alpha.4",
     "@antv/g2": "^5.1.8",
     "@antv/g6": "^5.0.17",
-    "@antv/gpt-vis-legacy": "npm:@antv/gpt-vis@0.0.5",
+    "@antv/gpt-vis": "1.0.2",
     "@antv/graphin": "^3.0.2",
     "@antv/s2": "^1.51.2",
     "@berryv/g2-react": "^0.1.0",

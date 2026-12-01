@@ -9,7 +9,7 @@ import {
   CopyOutlined,
   LoadingOutlined,
 } from '@ant-design/icons';
-import { GPTVis } from '@antv/gpt-vis-legacy';
+import { GPTVis } from '@/new-components/charts/gpt-vis';
 import { message } from 'antd';
 import classNames from 'classnames';
 import Image from 'next/image';

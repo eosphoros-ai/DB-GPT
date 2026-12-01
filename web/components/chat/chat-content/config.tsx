@@ -2,7 +2,7 @@ import { AutoChart, BackEndChartType, getChartType } from '@/components/chart';
 import { formatSql } from '@/utils';
 import { LinkOutlined, ReadOutlined, SyncOutlined } from '@ant-design/icons';
 import { Datum } from '@antv/ava-legacy';
-import { GPTVis, withDefaultChartCode } from '@antv/gpt-vis-legacy';
+import { createGPTVisCodeRenderer, GPTVis } from '@/new-components/charts/gpt-vis';
 import { Image, Table, Tabs, TabsProps, Tag } from 'antd';
 import 'katex/dist/katex.min.css';
 import rehypeKatex from 'rehype-katex';
@@ -91,9 +91,9 @@ const codeComponents = {
   /**
    * @description
    * Custom code block rendering, which can be used to render custom components in the code block.
-   * Is it defined in gpt-vis, and the default rendering contains `vis-chart`.
+   * The local GPTVis component also handles historical `vis-chart` blocks.
    */
-  code: withDefaultChartCode({
+  code: createGPTVisCodeRenderer({
     languageRenderers: {
       'agent-plans': ({ className, children }) => {
         const content = String(children);

@@ -1,5 +1,5 @@
 import { CheckOutlined, ClockCircleOutlined, CloseOutlined, LoadingOutlined } from '@ant-design/icons';
-import { GPTVis } from '@antv/gpt-vis-legacy';
+import { GPTVis } from '@/new-components/charts/gpt-vis';
 import classNames from 'classnames';
 import { ReactNode } from 'react';
 import rehypeRaw from 'rehype-raw';

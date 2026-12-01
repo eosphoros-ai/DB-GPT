@@ -1,7 +1,7 @@
 import markdownComponents, { markdownPlugins, preprocessLaTeX } from '@/components/chat/chat-content/config';
 import FinancialCitationLink from '@/new-components/financial-analysis/FinancialCitationLink';
 import { cleanFinancialAnswerText, type FinancialCitation } from '@/new-components/financial-analysis/report-citations';
-import { GPTVis } from '@antv/gpt-vis-legacy';
+import { GPTVis } from '@/new-components/charts/gpt-vis';
 import React from 'react';
 
 const MarkDownContext: React.FC<{
