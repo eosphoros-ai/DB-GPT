@@ -19,6 +19,6 @@ EXPOSE 5670
 # Set the environment variable for the Morse API key
 ENV MORSE_API_KEY="***"
 
-# Just uncomment the following line in the `Dockerfile` to use Morse:
+# Replace the existing CMD line at the end of the `Dockerfile` with this one to use Morse:
 CMD ["dbgpt", "start", "webserver", "--config", "configs/dbgpt-proxy-morse.toml"]
 ```
