@@ -70,6 +70,31 @@ def _storage_limit(variable: str, default_mib: int) -> str:
     return f"{size}Mi"
 
 
+def _selects_sandbox_pod(selector: dict) -> bool:
+    if any(
+        _SANDBOX_LABELS.get(key) != value
+        for key, value in selector.get("matchLabels", {}).items()
+    ):
+        return False
+    for expression in selector.get("matchExpressions", ()):
+        value = _SANDBOX_LABELS.get(expression["key"])
+        operator = expression["operator"]
+        match operator:
+            case "In":
+                matches = value in expression["values"]
+            case "NotIn":
+                matches = value not in expression["values"]
+            case "Exists":
+                matches = value is not None
+            case "DoesNotExist":
+                matches = value is None
+            case _:
+                raise RuntimeError(f"Unsupported NetworkPolicy selector: {operator}")
+        if not matches:
+            return False
+    return True
+
+
 class KubernetesSandboxSession(RemoteSandboxSession):
     def __init__(self, session_id, config, runtime):
         super().__init__(session_id, config, runtime)
@@ -257,22 +282,33 @@ class KubernetesRuntime(RemoteSandboxRuntime):
 
     async def check_egress_policy(self) -> None:
         try:
-            policy = await self.checked(
-                "get", "networkpolicy", _EGRESS_POLICY, "-o", "json"
-            )
-        except RuntimeError as exc:
+            policy_list = await self.checked("get", "networkpolicies", "-o", "json")
+        except (OSError, RuntimeError, asyncio.TimeoutError) as exc:
             raise RuntimeError(
-                f"Kubernetes sandbox requires NetworkPolicy {_EGRESS_POLICY}: {exc}"
+                f"Could not list Kubernetes sandbox NetworkPolicy resources: {exc}"
             ) from exc
-        spec = json.loads(policy)["spec"]
+        policies = {
+            item["metadata"]["name"]: item["spec"]
+            for item in json.loads(policy_list)["items"]
+        }
+        deny_policy = policies.get(_EGRESS_POLICY)
         if (
-            spec.get("podSelector") != {"matchLabels": _SANDBOX_LABELS}
-            or "Egress" not in spec.get("policyTypes", [])
-            or spec.get("egress")
+            deny_policy is None
+            or not _selects_sandbox_pod(deny_policy["podSelector"])
+            or "Egress" not in deny_policy.get("policyTypes", ())
+            or deny_policy.get("egress")
         ):
             raise RuntimeError(
-                f"NetworkPolicy {_EGRESS_POLICY} must deny sandbox pod egress"
+                f"Required NetworkPolicy {_EGRESS_POLICY} must deny sandbox pod egress"
             )
+        for name, spec in policies.items():
+            # An omitted policyTypes includes Egress when egress rules are present.
+            if (
+                spec.get("egress")
+                and "Egress" in (spec.get("policyTypes") or ["Egress"])
+                and _selects_sandbox_pod(spec["podSelector"])
+            ):
+                raise RuntimeError(f"NetworkPolicy {name} allows sandbox pod egress")
 
     async def kubectl(
         self, *args, timeout=15, data=None, stdout_limit=COMMAND_OUTPUT_LIMIT

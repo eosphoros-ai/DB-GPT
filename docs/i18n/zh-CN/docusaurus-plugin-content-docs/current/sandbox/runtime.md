@@ -92,8 +92,8 @@ numpy、matplotlib、Excel 依赖以及所有 Agent 工作流可能需要的系�
 ## KubernetesRuntime
 
 在 DB-GPT 服务端安装 `kubectl`，并授权服务端身份在专用命名空间内创建、查询、
-列出、监听、删除 Pod，访问 `pods/exec`，以及查询该命名空间下的
-`dbgpt-sandbox-deny-egress` NetworkPolicy。
+列出、监听、删除 Pod，并访问 `pods/exec`。服务端还需要在该命名空间内对
+`networking.k8s.io` API 组的 `networkpolicies` 资源拥有 `list` 权限。
 
 ~~~bash
 export SANDBOX_RUNTIME=k8s
@@ -107,9 +107,10 @@ export SANDBOX_K8S_CONTEXT=production
 管理出站访问。`SANDBOX_K8S_CONTEXT` 默认沿用 kubectl 当前配置，未设置
 `SANDBOX_K8S_IMAGE` 时使用会话镜像或 `SANDBOX_AGENT_IMAGE`。
 
-启动会话前，在沙箱命名空间中安装以下策略。集群的网络插件必须支持并执行
-NetworkPolicy，其他策略也不得允许这些 Pod 的出站流量。如果缺少以下策略，
-或策略未配置为拒绝出站，运行时会拒绝创建 Pod。
+启动会话前，在沙箱命名空间中安装以下策略。运行时会在创建 Pod 前列出该
+命名空间的策略。如果无法读取策略、所需的拒绝策略不适用，或其他策略允许
+沙箱 Pod 出站，运行时会拒绝启动。集群的网络插件必须执行 NetworkPolicy。
+请使用专用命名空间，并避免后续策略或 Pod 标签变更放开沙箱出站访问。
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1

@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from pathlib import PurePosixPath
@@ -134,13 +135,20 @@ async def test_shell_skill_paths_use_the_uploaded_directory(tmp_path):
     await session.start()
     await session.prepare_workspace()
     link_command, _ = session.commands[-1]
-    await session.execute(f'python3 "{skills}/demo.py"; python3 skills/demo.py')
+    await session.execute(
+        f"cd \"{skills}\"; cd '{skills}'; cd {skills}; cd {skills}/\n"
+        f'python3 "{skills}/demo.py"; python3 skills/demo.py\n'
+        f'printf "%s\\n" "{skills}-other" "{skills}"-other {skills}-other'
+    )
     command, env = session.commands[-1]
     remote_skills = env["SKILLS_DIR"]
     assert link_command[-2:] == [remote_skills, "/workspace/skills"]
     assert session.files[f"{remote_skills}/demo.py"] == b"print(42)"
     assert session.files[command[-1]].decode() == (
-        f'python3 "{remote_skills}/demo.py"; python3 skills/demo.py'
+        f"cd \"{remote_skills}\"; cd '{remote_skills}'; cd {remote_skills}; "
+        f"cd {remote_skills}/\n"
+        f'python3 "{remote_skills}/demo.py"; python3 skills/demo.py\n'
+        f'printf "%s\\n" "{skills}-other" "{skills}"-other {skills}-other'
     )
 
 
@@ -220,6 +228,27 @@ def test_remote_command_sets_deadline_and_bounds_output(
     assert len(result.stdout) + len(result.stderr) <= limit
 
 
+def test_supervisor_isolated_from_workspace_but_user_imports_still_work(tmp_path):
+    (tmp_path / "selectors.py").write_text("VALUE = 42", encoding="utf-8")
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    user_script = staging / "code.py"
+    user_script.write_text(
+        "from selectors import VALUE\nprint(VALUE)", encoding="utf-8"
+    )
+    argv = command_args([sys.executable, str(user_script)], 5)
+    result = subprocess.run(
+        [sys.executable, *argv[1:]],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(tmp_path)},
+        capture_output=True,
+        timeout=6,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == b"42\n"
+
+
 def test_remote_file_reader_uses_a_bounded_regular_file(tmp_path):
     source = tmp_path / "binary"
     source.write_bytes(b"\x00\xff")
@@ -259,26 +288,88 @@ def k8s(monkeypatch):
     return KubernetesRuntime()
 
 
-def policy_response(egress=()):
-    return json.dumps(
-        {
-            "spec": {
-                "podSelector": {"matchLabels": kubernetes_runtime._SANDBOX_LABELS},
-                "policyTypes": ["Egress"],
-                "egress": egress,
-            }
-        }
-    ).encode()
+def network_policy(name, selector, egress=(), policy_types=("Egress",)):
+    return {
+        "metadata": {"name": name},
+        "spec": {
+            "podSelector": selector,
+            "policyTypes": policy_types,
+            "egress": egress,
+        },
+    }
+
+
+def policy_response(*additional, deny_egress=()):
+    deny = network_policy(
+        kubernetes_runtime._EGRESS_POLICY,
+        {"matchLabels": kubernetes_runtime._SANDBOX_LABELS},
+        deny_egress,
+    )
+    return json.dumps({"items": [deny, *additional]}).encode()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("response", [RuntimeError("not found"), policy_response([{}])])
+@pytest.mark.parametrize(
+    "response",
+    [RuntimeError("forbidden"), b'{"items": []}', policy_response(deny_egress=[{}])],
+)
 async def test_k8s_refuses_to_create_pod_without_deny_policy(k8s, response):
     k8s.checked = AsyncMock(side_effect=[response])
     with pytest.raises(RuntimeError, match="NetworkPolicy"):
         await k8s.create_session("session", SessionConfig())
-    assert [call.args[0] for call in k8s.checked.await_args_list] == ["get"]
+    k8s.checked.assert_awaited_once_with("get", "networkpolicies", "-o", "json")
     assert await k8s.list_sessions() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "selector",
+    [
+        {},
+        {"matchLabels": kubernetes_runtime._SANDBOX_LABELS},
+        {
+            "matchExpressions": [
+                {
+                    "key": "app.kubernetes.io/managed-by",
+                    "operator": "In",
+                    "values": ["dbgpt-sandbox"],
+                }
+            ]
+        },
+        {"matchExpressions": [{"key": "tier", "operator": "NotIn", "values": ["job"]}]},
+        {
+            "matchExpressions": [
+                {"key": "app.kubernetes.io/managed-by", "operator": "Exists"}
+            ]
+        },
+        {"matchExpressions": [{"key": "tier", "operator": "DoesNotExist"}]},
+    ],
+)
+async def test_k8s_refuses_pod_if_another_policy_allows_egress(k8s, selector):
+    allowing = network_policy("allow-other-egress", selector, egress=[{}])
+    k8s.checked = AsyncMock(return_value=policy_response(allowing))
+    with pytest.raises(
+        RuntimeError, match="allow-other-egress allows sandbox pod egress"
+    ):
+        await k8s.create_session("session", SessionConfig())
+    k8s.checked.assert_awaited_once_with("get", "networkpolicies", "-o", "json")
+    assert await k8s.list_sessions() == []
+
+
+@pytest.mark.asyncio
+async def test_k8s_accepts_policies_that_do_not_allow_sandbox_egress(k8s):
+    other_pods = network_policy(
+        "other-pods",
+        {
+            "matchLabels": kubernetes_runtime._SANDBOX_LABELS,
+            "matchExpressions": [{"key": "tier", "operator": "Exists"}],
+        },
+        egress=[{}],
+    )
+    ingress_only = network_policy("ingress-only", {}, policy_types=["Ingress"])
+    k8s.checked = AsyncMock(return_value=policy_response(other_pods, ingress_only))
+    await k8s.check_egress_policy()
+    k8s.checked.assert_awaited_once_with("get", "networkpolicies", "-o", "json")
 
 
 @pytest.mark.asyncio

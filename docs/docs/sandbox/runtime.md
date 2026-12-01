@@ -101,8 +101,8 @@ system commands required by every agent workflow.
 
 Install `kubectl` on the DB-GPT server. Give its cluster identity permission to
 create, get, list, watch, and delete Pods and to use the `pods/exec` subresource
-in a dedicated namespace. It also needs permission to get the
-`dbgpt-sandbox-deny-egress` NetworkPolicy in that namespace.
+in a dedicated namespace. It also needs the `list` permission on
+`networkpolicies` in the `networking.k8s.io` API group in that namespace.
 
 ~~~bash
 export SANDBOX_RUNTIME=k8s
@@ -119,9 +119,11 @@ mounted. Configure sandbox egress through Kubernetes NetworkPolicy. If
 `SANDBOX_AGENT_IMAGE`.
 
 Before starting sessions, install the following policy in the sandbox
-namespace. The cluster's network plugin must enforce NetworkPolicy, and other
-policies must not allow egress for these Pods. The runtime refuses to create
-a Pod if the required policy is missing or does not deny egress.
+namespace. The runtime lists the namespace's policies before creating a Pod.
+It refuses to start if it cannot list them, the required deny policy does not
+apply, or another policy allows egress for the sandbox Pod. The cluster's
+network plugin must enforce NetworkPolicy. Keep the namespace dedicated and
+prevent later policy or Pod label changes from allowing sandbox egress.
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1

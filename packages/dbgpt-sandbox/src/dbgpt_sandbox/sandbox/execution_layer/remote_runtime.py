@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import tempfile
 import time
 import uuid
@@ -76,6 +77,7 @@ sys.exit(128 - code if code < 0 else code)
 def command_args(argv, timeout: int) -> list[str]:
     return [
         "python3",
+        "-I",
         "-c",
         _RUN_COMMAND,
         str(timeout),
@@ -181,6 +183,16 @@ def _validate_artifact_path(relative: PurePosixPath) -> None:
         raise ValueError("Invalid sandbox artifact path")
     if any("\\" in part or ":" in part for part in relative.parts):
         raise ValueError("Invalid sandbox artifact name")
+
+
+def _map_shell_skills_path(code: str, skills: str, mapped_skills: str) -> str:
+    separators = r"\s;|&()<>"
+    # Match a literal path at a word boundary, preserving the surrounding quotes.
+    pattern = (
+        rf"(?<![^{separators}=])(?P<quote>['\"])?{re.escape(skills)}"
+        rf"(?=/|(?(quote)(?P=quote))(?=[/{separators}]|$))"
+    )
+    return re.sub(pattern, lambda match: (match["quote"] or "") + mapped_skills, code)
 
 
 def _atomic_write(root: Path, relative: PurePosixPath, data: bytes) -> None:
@@ -343,7 +355,7 @@ class RemoteSandboxSession(SandboxSession):
             elif (skills := self.config.environment_vars.get("SKILLS_DIR")) and (
                 mapped_skills := environment.get("SKILLS_DIR")
             ) != skills:
-                code = code.replace(skills + "/", mapped_skills + "/")
+                code = _map_shell_skills_path(code, skills, mapped_skills)
             await self.write_file(source, code.encode("utf-8"))
             result = await self.run_command(
                 [executable, source], self.config.timeout, environment
