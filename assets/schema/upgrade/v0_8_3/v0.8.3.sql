@@ -389,6 +389,19 @@ CREATE TABLE `dbgpt_serve_model` (
   UNIQUE KEY `uk_model_provider_type` (`model`, `provider`, `worker_type`)
 ) ENGINE=InnoDB AUTO_INCREMENT=1 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Model persistence table';
 
+CREATE TABLE IF NOT EXISTS `dbgpt_serve_model_provider_config` (
+  `id` int NOT NULL AUTO_INCREMENT COMMENT 'Auto increment id',
+  `provider` varchar(255) NOT NULL COMMENT 'The provider id',
+  `label` varchar(255) DEFAULT NULL COMMENT 'The display name',
+  `api_key` text DEFAULT NULL COMMENT 'The API key of the provider',
+  `api_base` varchar(512) DEFAULT NULL COMMENT 'The API base url',
+  `enabled_models` text DEFAULT NULL COMMENT 'JSON encoded list of enabled model names',
+  `gmt_created` datetime DEFAULT CURRENT_TIMESTAMP COMMENT 'Record creation time',
+  `gmt_modified` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT 'Record update time',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_provider_config_provider` (`provider`)
+) ENGINE=InnoDB AUTO_INCREMENT=1 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Model provider configuration table';
+
 -- dbgpt.gpts_app definition
 CREATE TABLE `gpts_app` (
   `id` int NOT NULL AUTO_INCREMENT COMMENT 'autoincrement id',

@@ -319,6 +319,8 @@ CREATE TABLE IF NOT EXISTS `dbgpt_report_evidence` (
   KEY `idx_report_evidence_artifact` (`run_id`,`artifact_id`)
 ) ENGINE=InnoDB AUTO_INCREMENT=1 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Report block evidence bindings';
 
+-- Databases already on v0.8.3 can run the remaining CREATE TABLE statements
+-- in the dbgpt database to add the missing tables.
 -- v0.8.3: LLM wiki index for knowledge spaces
 CREATE TABLE IF NOT EXISTS `knowledge_wiki_page` (
   `id` int NOT NULL AUTO_INCREMENT COMMENT 'Auto increment id',
@@ -431,3 +433,16 @@ CREATE TABLE IF NOT EXISTS `knowledge_source_sync_log` (
   KEY `ix_knowledge_source_sync_log_source_id` (`source_id`),
   KEY `ix_knowledge_source_sync_log_space_id` (`space_id`)
 ) ENGINE=InnoDB AUTO_INCREMENT=1 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Knowledge source sync log table';
+
+CREATE TABLE IF NOT EXISTS `dbgpt_serve_model_provider_config` (
+  `id` int NOT NULL AUTO_INCREMENT COMMENT 'Auto increment id',
+  `provider` varchar(255) NOT NULL COMMENT 'The provider id',
+  `label` varchar(255) DEFAULT NULL COMMENT 'The display name',
+  `api_key` text DEFAULT NULL COMMENT 'The API key of the provider',
+  `api_base` varchar(512) DEFAULT NULL COMMENT 'The API base url',
+  `enabled_models` text DEFAULT NULL COMMENT 'JSON encoded list of enabled model names',
+  `gmt_created` datetime DEFAULT CURRENT_TIMESTAMP COMMENT 'Record creation time',
+  `gmt_modified` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT 'Record update time',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_provider_config_provider` (`provider`)
+) ENGINE=InnoDB AUTO_INCREMENT=1 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Model provider configuration table';
