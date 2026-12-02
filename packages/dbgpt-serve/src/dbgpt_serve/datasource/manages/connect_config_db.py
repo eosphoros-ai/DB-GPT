@@ -90,10 +90,6 @@ class ConnectConfigDao(BaseDao):
             comment: comment
         """
         try:
-            session = self.get_raw_session()
-
-            from sqlalchemy import text
-
             insert_statement = text(
                 """
                 INSERT INTO connect_config (
@@ -115,11 +111,11 @@ class ConnectConfigDao(BaseDao):
                 "comment": comment if comment else "",
                 "user_id": user_id if user_id else "",
             }
-            session.execute(insert_statement, params)
-            session.commit()
-            session.close()
-        except Exception as e:
-            logger.warning("add db connect info error！" + str(e))
+            with self.session() as session:
+                session.execute(insert_statement, params)
+        except Exception:
+            # Database errors can include credentials in their bound parameters.
+            raise RuntimeError("Could not save datasource configuration.") from None
 
     def add_file_db(
         self,
@@ -131,7 +127,6 @@ class ConnectConfigDao(BaseDao):
     ):
         """Add file db connect info."""
         try:
-            session = self.get_raw_session()
             insert_statement = text(
                 """
                 INSERT INTO connect_config(
@@ -154,12 +149,10 @@ class ConnectConfigDao(BaseDao):
                 "user_id": user_id if user_id else "",
             }
 
-            session.execute(insert_statement, params)
-
-            session.commit()
-            session.close()
-        except Exception as e:
-            logger.warning("add db connect info error！" + str(e))
+            with self.session() as session:
+                session.execute(insert_statement, params)
+        except Exception:
+            raise RuntimeError("Could not save datasource configuration.") from None
 
     def update_db_info(
         self,

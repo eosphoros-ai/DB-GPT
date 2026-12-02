@@ -25,11 +25,16 @@ from dbgpt_serve.datasource.manages.connect_config_db import (
 
 
 @pytest.fixture()
-def dao(tmp_path):
+def empty_dao(tmp_path):
     dbm = DatabaseManager()
     dbm.init_db(f"sqlite:///{tmp_path}/meta.db")
     ConnectConfigEntity.__table__.create(dbm.engine)
-    dao = ConnectConfigDao(db_manager=dbm)
+    return ConnectConfigDao(db_manager=dbm)
+
+
+@pytest.fixture()
+def dao(empty_dao):
+    dao = empty_dao
     session = dao.get_raw_session()
     session.add_all(
         [
@@ -108,3 +113,37 @@ def test_write_failure_propagates(dao, monkeypatch):
     with pytest.raises(OperationalError):
         dao.update_db_info("poc_target", "mysql", "", "2.2.2.2", 3306, "u", "p", "c")
     assert dao.get_db_list(db_name="poc_target")[0]["db_host"] == "10.0.0.9"
+
+
+def test_duplicate_file_add_preserves_first_row(empty_dao):
+    empty_dao.add_file_db("reports", "sqlite", "first.db", user_id="alice")
+    with pytest.raises(RuntimeError) as error:
+        empty_dao.add_file_db(
+            "reports", "sqlite", "file://user:url-marker@host/second.db", user_id="bob"
+        )
+
+    assert "url-marker" not in str(error.value)
+    assert "reports" not in str(error.value)
+    (row,) = empty_dao.get_db_list()
+    assert (row["db_path"], row["user_id"]) == ("first.db", "alice")
+
+
+def test_duplicate_url_add_preserves_first_row(empty_dao):
+    empty_dao.add_url_db(
+        "reports", "mysql", "first", 3306, "reader", "", user_id="alice"
+    )
+    with pytest.raises(RuntimeError) as error:
+        empty_dao.add_url_db(
+            "reports",
+            "mysql",
+            "second",
+            3306,
+            "reader",
+            "password-marker",
+            user_id="bob",
+        )
+
+    assert "password-marker" not in str(error.value)
+    assert "reports" not in str(error.value)
+    (row,) = empty_dao.get_db_list()
+    assert (row["db_host"], row["user_id"]) == ("first", "alice")
