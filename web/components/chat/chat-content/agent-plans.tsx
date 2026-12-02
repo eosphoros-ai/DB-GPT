@@ -1,5 +1,5 @@
 import { CaretRightOutlined, CheckOutlined, ClockCircleOutlined } from '@ant-design/icons';
-import { GPTVis } from '@antv/gpt-vis';
+import { GPTVis } from '@/new-components/charts/gpt-vis';
 import { Collapse } from 'antd';
 
 import markdownComponents, { markdownPlugins, preprocessLaTeX } from './config';

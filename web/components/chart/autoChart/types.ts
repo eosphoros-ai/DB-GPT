@@ -1,17 +1,10 @@
-import { Advice, AdvisorConfig, ChartId, Datum, FieldInfo, PureChartKnowledge } from '@antv/ava';
+import type { G2RenderObservation } from '@/new-components/charts/gpt-vis/g2-chart';
+import { Advice, AdvisorConfig, ChartId, Datum, FieldInfo, PureChartKnowledge } from '@antv/ava-legacy';
 
 export type ChartType = ChartId | string;
 
 export type Specification = Advice['spec'] | any;
 export type RuleConfig = AdvisorConfig['ruleCfg'];
-
-export type ChartRenderObservation = {
-  renderer: 'g2' | 'table';
-  state: 'rendered' | 'failed' | 'not_rendered';
-  duration_ms?: number;
-  options?: Record<string, unknown>;
-  error?: string;
-};
 
 export type AutoChartProps = {
   data: Datum[];
@@ -26,7 +19,7 @@ export type AutoChartProps = {
   ruleConfig?: RuleConfig;
   /** Hide chat-only recommendation, chart switching and download controls. */
   showControls?: boolean;
-  onRenderObservation?: (observation: ChartRenderObservation) => void;
+  onRenderObservation?: (observation: G2RenderObservation) => void;
 };
 
 export type ChartKnowledge = PureChartKnowledge & { toSpec?: any };
