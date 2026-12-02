@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from dbgpt.model.proxy.llms.minimax import MiniMaxLLMClient
     from dbgpt.model.proxy.llms.mistral import MistralLLMClient
     from dbgpt.model.proxy.llms.moonshot import MoonshotLLMClient
+    from dbgpt.model.proxy.llms.morse import MorseLLMClient
     from dbgpt.model.proxy.llms.nvidia import NvidiaLLMClient
     from dbgpt.model.proxy.llms.ollama import OllamaLLMClient
     from dbgpt.model.proxy.llms.orcarouter import OrcaRouterLLMClient
@@ -48,6 +49,7 @@ def __lazy_import(name):
         "NvidiaLLMClient": "dbgpt.model.proxy.llms.nvidia",
         "OllamaLLMClient": "dbgpt.model.proxy.llms.ollama",
         "OrcaRouterLLMClient": "dbgpt.model.proxy.llms.orcarouter",
+        "MorseLLMClient": "dbgpt.model.proxy.llms.morse",
         "SynthoraiLLMClient": "dbgpt.model.proxy.llms.synthorai",
         "DeepseekLLMClient": "dbgpt.model.proxy.llms.deepseek",
         "GithubCopilotLLMClient": "dbgpt.model.proxy.llms.github_copilot",
@@ -88,6 +90,7 @@ __all__ = [
     "NvidiaLLMClient",
     "OllamaLLMClient",
     "OrcaRouterLLMClient",
+    "MorseLLMClient",
     "SynthoraiLLMClient",
     "DeepseekLLMClient",
     "GithubCopilotLLMClient",
