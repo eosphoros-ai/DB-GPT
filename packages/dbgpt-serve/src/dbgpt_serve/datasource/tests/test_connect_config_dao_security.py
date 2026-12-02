@@ -115,7 +115,7 @@ def test_write_failure_propagates(dao, monkeypatch):
     assert dao.get_db_list(db_name="poc_target")[0]["db_host"] == "10.0.0.9"
 
 
-def test_duplicate_file_add_preserves_first_row(empty_dao):
+def test_duplicate_file_add_preserves_first_row(empty_dao, caplog):
     empty_dao.add_file_db("reports", "sqlite", "first.db", user_id="alice")
     with pytest.raises(RuntimeError) as error:
         empty_dao.add_file_db(
@@ -124,11 +124,13 @@ def test_duplicate_file_add_preserves_first_row(empty_dao):
 
     assert "url-marker" not in str(error.value)
     assert "reports" not in str(error.value)
+    assert "IntegrityError" in caplog.text
+    assert "url-marker" not in caplog.text
     (row,) = empty_dao.get_db_list()
     assert (row["db_path"], row["user_id"]) == ("first.db", "alice")
 
 
-def test_duplicate_url_add_preserves_first_row(empty_dao):
+def test_duplicate_url_add_preserves_first_row(empty_dao, caplog):
     empty_dao.add_url_db(
         "reports", "mysql", "first", 3306, "reader", "", user_id="alice"
     )
@@ -145,5 +147,7 @@ def test_duplicate_url_add_preserves_first_row(empty_dao):
 
     assert "password-marker" not in str(error.value)
     assert "reports" not in str(error.value)
+    assert "IntegrityError" in caplog.text
+    assert "password-marker" not in caplog.text
     (row,) = empty_dao.get_db_list()
     assert (row["db_host"], row["user_id"]) == ("first", "alice")

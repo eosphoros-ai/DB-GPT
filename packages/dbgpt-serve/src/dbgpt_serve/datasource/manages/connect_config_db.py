@@ -113,8 +113,12 @@ class ConnectConfigDao(BaseDao):
             }
             with self.session() as session:
                 session.execute(insert_statement, params)
-        except Exception:
-            # Database errors can include credentials in their bound parameters.
+        except Exception as e:
+            # Database errors can include credentials in their bound parameters,
+            # so only the exception type is logged.
+            logger.warning(
+                "Could not save datasource configuration: %s", type(e).__name__
+            )
             raise RuntimeError("Could not save datasource configuration.") from None
 
     def add_file_db(
@@ -151,7 +155,10 @@ class ConnectConfigDao(BaseDao):
 
             with self.session() as session:
                 session.execute(insert_statement, params)
-        except Exception:
+        except Exception as e:
+            logger.warning(
+                "Could not save datasource configuration: %s", type(e).__name__
+            )
             raise RuntimeError("Could not save datasource configuration.") from None
 
     def update_db_info(
