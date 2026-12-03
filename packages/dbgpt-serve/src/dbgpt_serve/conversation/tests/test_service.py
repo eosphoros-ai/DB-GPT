@@ -1,6 +1,7 @@
 import pytest
 
 from dbgpt.component import SystemApp
+from dbgpt.core.interface.storage import InMemoryStorage
 from dbgpt.storage.metadata import db
 from dbgpt_serve.core import BaseServeConfig
 from dbgpt_serve.core.tests.conftest import (  # noqa: F401
@@ -10,6 +11,7 @@ from dbgpt_serve.core.tests.conftest import (  # noqa: F401
     system_app,
 )
 
+from ..api.schemas import ServeRequest
 from ..service.service import Service
 
 
@@ -75,6 +77,33 @@ def test_service_get_list(service: Service):
 def test_service_get_list_by_page(service: Service):
     # TODO: implement your test case
     pass
+
+
+def test_service_is_conversation_owner(system_app: SystemApp, config: BaseServeConfig):
+    conv_storage = InMemoryStorage()
+    message_storage = InMemoryStorage()
+    instance = Service(
+        system_app,
+        config,
+        storage=conv_storage,
+        message_storage=message_storage,
+    )
+    instance.init_app(system_app)
+    conv = instance.create_storage_conv(
+        ServeRequest(
+            conv_uid="conv-owner",
+            chat_mode="chat_normal",
+            user_name="alice",
+            sys_code="tenant-a",
+        ),
+        load_message=False,
+    )
+    conv.save_to_storage()
+
+    assert instance.is_conversation_owner("conv-owner", "alice", "tenant-a")
+    assert not instance.is_conversation_owner("conv-owner", "bob", "tenant-a")
+    assert not instance.is_conversation_owner("conv-owner", "alice", "tenant-b")
+    assert not instance.is_conversation_owner("missing-conversation", "alice")
 
 
 # Add more test cases according to your own logic

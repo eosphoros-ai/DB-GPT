@@ -1,5 +1,6 @@
 import pytest
 from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from httpx import AsyncClient
 
 from dbgpt.component import SystemApp
@@ -126,3 +127,67 @@ async def test_api_query_by_page(client: AsyncClient):
 
 
 # Add more test cases according to your own logic
+
+
+class _HistoryService:
+    class config:
+        api_keys = None
+
+    def __init__(self):
+        self.requests = []
+
+    def is_conversation_owner(self, conv_uid, user_name, sys_code=None):
+        return (
+            conv_uid == "conv-owner"
+            and user_name == "alice"
+            and sys_code in (None, "tenant-a")
+        ) or (conv_uid == "conv-default" and user_name == "001")
+
+    def get_history_messages(self, request):
+        from ..api.schemas import MessageVo
+
+        self.requests.append(request)
+        return [
+            MessageVo(role="human", context="owner transcript", order=1, model_name="m")
+        ]
+
+
+def test_history_messages_require_conversation_owner():
+    from ..api import endpoints
+
+    service = _HistoryService()
+    app = FastAPI()
+    app.include_router(endpoints.router)
+    app.dependency_overrides[endpoints.get_service] = lambda: service
+
+    with TestClient(app) as test_client:
+        owner_response = test_client.get(
+            "/messages/history",
+            params={"con_uid": "conv-owner", "sys_code": "tenant-a"},
+            headers={"user-id": "alice"},
+        )
+        non_owner_response = test_client.get(
+            "/messages/history",
+            params={"con_uid": "conv-owner", "sys_code": "tenant-a"},
+            headers={"user-id": "bob"},
+        )
+        cross_tenant_response = test_client.get(
+            "/messages/history",
+            params={"con_uid": "conv-owner", "sys_code": "tenant-b"},
+            headers={"user-id": "alice"},
+        )
+        default_user_response = test_client.get(
+            "/messages/history",
+            params={"con_uid": "conv-default"},
+        )
+
+    assert owner_response.status_code == 200
+    assert owner_response.json()["data"][0]["context"] == "owner transcript"
+    assert non_owner_response.status_code == 404
+    assert cross_tenant_response.status_code == 404
+    assert default_user_response.status_code == 200
+    assert len(service.requests) == 2
+    owner_request = service.requests[0]
+    assert owner_request.conv_uid == "conv-owner"
+    assert owner_request.user_name == "alice"
+    assert owner_request.sys_code == "tenant-a"
