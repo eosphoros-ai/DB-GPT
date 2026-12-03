@@ -6,6 +6,7 @@ from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.security.http import HTTPAuthorizationCredentials, HTTPBearer
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, StreamingResponse
 
 from dbgpt.component import SystemApp
@@ -240,7 +241,10 @@ async def get_history_messages(
     user_name = user_token.user_id or user_token.user_name
     if not user_name:
         raise HTTPException(status_code=401, detail="Authenticated user id is required")
-    if not service.is_conversation_owner(con_uid, user_name, sys_code=sys_code):
+    is_owner = await run_in_threadpool(
+        service.is_conversation_owner, con_uid, user_name, sys_code=sys_code
+    )
+    if not is_owner:
         raise HTTPException(status_code=404, detail="Conversation not found")
     request = ServeRequest(conv_uid=con_uid, user_name=user_name, sys_code=sys_code)
     return Result.succ(service.get_history_messages(request))

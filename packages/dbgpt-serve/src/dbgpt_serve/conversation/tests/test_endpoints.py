@@ -133,6 +133,9 @@ class _HistoryService:
     class config:
         api_keys = None
 
+    def __init__(self):
+        self.requests = []
+
     def is_conversation_owner(self, conv_uid, user_name, sys_code=None):
         return (
             conv_uid == "conv-owner"
@@ -143,6 +146,7 @@ class _HistoryService:
     def get_history_messages(self, request):
         from ..api.schemas import MessageVo
 
+        self.requests.append(request)
         return [
             MessageVo(role="human", context="owner transcript", order=1, model_name="m")
         ]
@@ -151,9 +155,10 @@ class _HistoryService:
 def test_history_messages_require_conversation_owner():
     from ..api import endpoints
 
+    service = _HistoryService()
     app = FastAPI()
     app.include_router(endpoints.router)
-    app.dependency_overrides[endpoints.get_service] = lambda: _HistoryService()
+    app.dependency_overrides[endpoints.get_service] = lambda: service
 
     with TestClient(app) as test_client:
         owner_response = test_client.get(
@@ -166,6 +171,11 @@ def test_history_messages_require_conversation_owner():
             params={"con_uid": "conv-owner", "sys_code": "tenant-a"},
             headers={"user-id": "bob"},
         )
+        cross_tenant_response = test_client.get(
+            "/messages/history",
+            params={"con_uid": "conv-owner", "sys_code": "tenant-b"},
+            headers={"user-id": "alice"},
+        )
         default_user_response = test_client.get(
             "/messages/history",
             params={"con_uid": "conv-default"},
@@ -174,4 +184,10 @@ def test_history_messages_require_conversation_owner():
     assert owner_response.status_code == 200
     assert owner_response.json()["data"][0]["context"] == "owner transcript"
     assert non_owner_response.status_code == 404
+    assert cross_tenant_response.status_code == 404
     assert default_user_response.status_code == 200
+    assert len(service.requests) == 2
+    owner_request = service.requests[0]
+    assert owner_request.conv_uid == "conv-owner"
+    assert owner_request.user_name == "alice"
+    assert owner_request.sys_code == "tenant-a"
