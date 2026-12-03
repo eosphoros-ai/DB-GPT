@@ -11,6 +11,7 @@ from starlette.responses import JSONResponse, StreamingResponse
 from dbgpt.component import SystemApp
 from dbgpt.util import PaginationResult
 from dbgpt_serve.core import Result
+from dbgpt_serve.utils.auth import UserRequest, get_user_from_headers
 
 from ..config import SERVE_SERVICE_COMPONENT_NAME, ServeConfig
 from ..service.service import Service
@@ -229,9 +230,20 @@ async def list_latest_conv(
     response_model=Result[List[MessageVo]],
     dependencies=[Depends(check_api_key)],
 )
-async def get_history_messages(con_uid: str, service: Service = Depends(get_service)):
-    """Get the history messages of a conversation"""
-    return Result.succ(service.get_history_messages(ServeRequest(conv_uid=con_uid)))
+async def get_history_messages(
+    con_uid: str,
+    sys_code: Optional[str] = None,
+    service: Service = Depends(get_service),
+    user_token: UserRequest = Depends(get_user_from_headers),
+):
+    """Get the history messages of a conversation owned by the caller."""
+    user_name = user_token.user_id or user_token.user_name
+    if not user_name:
+        raise HTTPException(status_code=401, detail="Authenticated user id is required")
+    if not service.is_conversation_owner(con_uid, user_name, sys_code=sys_code):
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    request = ServeRequest(conv_uid=con_uid, user_name=user_name, sys_code=sys_code)
+    return Result.succ(service.get_history_messages(request))
 
 
 @router.get(

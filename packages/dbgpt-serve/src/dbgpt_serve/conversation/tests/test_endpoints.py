@@ -138,7 +138,7 @@ class _HistoryService:
             conv_uid == "conv-owner"
             and user_name == "alice"
             and sys_code in (None, "tenant-a")
-        )
+        ) or (conv_uid == "conv-default" and user_name == "001")
 
     def get_history_messages(self, request):
         from ..api.schemas import MessageVo
@@ -166,7 +166,12 @@ def test_history_messages_require_conversation_owner():
             params={"con_uid": "conv-owner", "sys_code": "tenant-a"},
             headers={"user-id": "bob"},
         )
+        default_user_response = test_client.get(
+            "/messages/history",
+            params={"con_uid": "conv-default"},
+        )
 
     assert owner_response.status_code == 200
     assert owner_response.json()["data"][0]["context"] == "owner transcript"
     assert non_owner_response.status_code == 404
+    assert default_user_response.status_code == 200

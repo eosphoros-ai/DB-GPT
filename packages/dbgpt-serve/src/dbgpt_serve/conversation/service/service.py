@@ -6,7 +6,7 @@ from dbgpt.core import (
     StorageConversation,
     StorageInterface,
 )
-from dbgpt.core.interface.message import _append_view_messages
+from dbgpt.core.interface.message import ConversationIdentifier, _append_view_messages
 from dbgpt.storage.metadata._base_dao import REQ, RES
 from dbgpt.util.pagination_utils import PaginationResult
 from dbgpt.vis.client import vis_name_change
@@ -183,6 +183,21 @@ class Service(BaseService[ServeEntity, ServeRequest, ServerResponse]):
             List[ServerResponse]: The response
         """
         return self.dao.get_conv_by_page(request, page, page_size)
+
+    def is_conversation_owner(
+        self, conv_uid: str, user_name: str, sys_code: Optional[str] = None
+    ) -> bool:
+        """Return whether the user owns the conversation in the active storage."""
+        if not user_name:
+            return False
+        conversation = self.conv_storage.load(
+            ConversationIdentifier(conv_uid), StorageConversation
+        )
+        if conversation is None or conversation.user_name != user_name:
+            return False
+        if sys_code is not None and conversation.sys_code != sys_code:
+            return False
+        return True
 
     def get_history_messages(
         self, request: Union[ServeRequest, Dict[str, Any]]
