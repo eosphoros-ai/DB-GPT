@@ -6,7 +6,7 @@ from dbgpt.core import (
     StorageConversation,
     StorageInterface,
 )
-from dbgpt.core.interface.message import _append_view_messages
+from dbgpt.core.interface.message import ConversationIdentifier, _append_view_messages
 from dbgpt.storage.metadata._base_dao import REQ, RES
 from dbgpt.util.pagination_utils import PaginationResult
 from dbgpt.vis.client import vis_name_change
@@ -137,23 +137,54 @@ class Service(BaseService[ServeEntity, ServeRequest, ServerResponse]):
         query_request = request
         return self.dao.get_one(query_request)
 
-    def delete(self, request: ServeRequest) -> None:
-        """Delete current conversation and its messages
+    def is_conversation_owner(
+        self, conv_uid: str, user_name: str, sys_code: Optional[str] = None
+    ) -> bool:
+        """Return whether the user owns the conversation in the active storage."""
+        if not user_name:
+            return False
+        conversation = self.conv_storage.load(
+            ConversationIdentifier(conv_uid), StorageConversation
+        )
+        if conversation is None or conversation.user_name != user_name:
+            return False
+        if sys_code is not None and conversation.sys_code != sys_code:
+            return False
+        return True
+
+    def delete(self, request: ServeRequest) -> bool:
+        """Delete a conversation and its messages when the user owns it.
 
         Args:
             request (ServeRequest): The request
+
+        Returns:
+            bool: Whether the conversation was deleted
         """
+        if not self.is_conversation_owner(
+            request.conv_uid, request.user_name, request.sys_code
+        ):
+            return False
         conv: StorageConversation = self.create_storage_conv(request)
         conv.delete()
+        return True
 
-    def clear(self, request: ServeRequest) -> None:
-        """Clear current conversation and its messages
+    def clear(self, request: ServeRequest) -> bool:
+        """Clear a conversation and its messages when the user owns it.
 
         Args:
             request (ServeRequest): The request
+
+        Returns:
+            bool: Whether the conversation was cleared
         """
+        if not self.is_conversation_owner(
+            request.conv_uid, request.user_name, request.sys_code
+        ):
+            return False
         conv: StorageConversation = self.create_storage_conv(request)
         conv.clear()
+        return True
 
     def get_list(self, request: ServeRequest) -> List[ServerResponse]:
         """Get a list of Conversation entities
