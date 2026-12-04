@@ -504,7 +504,7 @@ class ModelRequest:
         new_request.messages = new_request.get_messages()
         return new_request
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self, *, include_tool_reasoning: bool = False) -> Dict[str, Any]:
         """Convert the model request to dict.
 
         Returns:
@@ -514,9 +514,18 @@ class ModelRequest:
         new_messages = []
         for message in new_reqeust.messages:
             if isinstance(message, dict):
-                new_messages.append(message)
+                entry = message.copy()
+                if (
+                    not include_tool_reasoning
+                    or entry.get("role") != ModelMessageRoleType.AI
+                    or not entry.get("tool_calls")
+                ):
+                    entry.pop("reasoning_content", None)
+            elif include_tool_reasoning:
+                entry = message.to_worker_dict()
             else:
-                new_messages.append(message.dict())
+                entry = message.dict()
+            new_messages.append(entry)
         new_reqeust.messages = new_messages
         # Skip None fields
         return {k: v for k, v in asdict(new_reqeust).items() if v is not None}
@@ -610,7 +619,7 @@ class ModelRequest:
         )
 
     def to_common_messages(
-        self, support_system_role: bool = True
+        self, support_system_role: bool = True, *, include_tool_reasoning: bool = False
     ) -> List[Dict[str, Any]]:
         """Convert the messages to the common format(like OpenAI API).
 
@@ -654,7 +663,9 @@ class ModelRequest:
             for m in self.messages
         ]
         return ModelMessage.to_common_messages(
-            messages, support_system_role=support_system_role
+            messages,
+            support_system_role=support_system_role,
+            include_tool_reasoning=include_tool_reasoning,
         )
 
     def messages_to_string(self) -> str:
