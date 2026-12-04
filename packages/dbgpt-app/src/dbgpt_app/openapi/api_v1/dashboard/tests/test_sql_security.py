@@ -320,3 +320,34 @@ def test_duckdb_registered_table_cte_and_scalar_functions_remain_available():
         allowed_tables={"sales"},
     )
     assert result.tables == {"sales"}
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT query_to_xml('SELECT * FROM secret_users', true, false, '') FROM sales",
+        "SELECT table_to_xml('secret_users', true, false, '') FROM sales",
+        "SELECT database_to_xml(true, false, '') FROM sales",
+        "SELECT schema_to_xml('public', true, false, '') FROM sales",
+        "SELECT set_config('default_transaction_read_only', 'off', false) FROM sales",
+        "SELECT pg_terminate_backend(1234) FROM sales",
+        "SELECT pg_ls_waldir() FROM sales",
+        "SELECT pg_sleep_for('10 seconds') FROM sales",
+        "SELECT lo_get(1234) FROM sales",
+    ],
+)
+def test_postgres_xml_spi_guc_and_admin_functions_are_blocked(sql):
+    with pytest.raises(DashboardSQLSecurityError):
+        validate_read_only_sql(sql, dialect="postgres", allowed_tables={"sales"})
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT getenv('HOME') FROM sales",
+        "SELECT * FROM duckdb_secrets()",
+    ],
+)
+def test_duckdb_env_and_secret_functions_are_blocked(sql):
+    with pytest.raises(DashboardSQLSecurityError):
+        validate_read_only_sql(sql, dialect="duckdb", allowed_tables={"sales"})
