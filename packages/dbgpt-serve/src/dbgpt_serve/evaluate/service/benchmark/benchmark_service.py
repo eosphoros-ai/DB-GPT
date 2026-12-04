@@ -186,6 +186,7 @@ class BenchmarkService(
         scene_value: str,
         input_file_path: str,
         output_file_path: str,
+        user_name: Optional[str] = None,
     ) -> bool:
         """
         Save the benchmark task to the database
@@ -198,6 +199,8 @@ class BenchmarkService(
             input_file_path: Input file path
             output_file_path: Output file path
             model_list: Model list
+            user_name: Owner identity derived on the server, recorded so
+                the result read can be scoped to that owner.
         """
         try:
             # 构建请求对象
@@ -218,8 +221,8 @@ class BenchmarkService(
                         config.to_dict(), ensure_ascii=False
                     ),
                 },
-                user_id=None,
-                user_name=None,
+                user_id=user_name,
+                user_name=user_name,
                 sys_code="benchmark_system",
             )
 
@@ -278,6 +281,7 @@ class BenchmarkService(
         parse_strategy: Optional[str],
         response_mapping: Optional[dict],
         evaluation_env: Optional[str],
+        user_name: Optional[str] = None,
     ) -> List[BenchmarkTaskResult[OutputType]]:
         """
         Run the dataset benchmark
@@ -326,6 +330,7 @@ class BenchmarkService(
             scene_value,
             input_file_path,
             output_file_path,
+            user_name=user_name,
         )
 
         # Priority: load Falcon github benchmark dataset
