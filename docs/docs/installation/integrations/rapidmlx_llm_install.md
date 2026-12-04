@@ -12,7 +12,7 @@ Rapid-MLX runs on Apple Silicon Macs and serves models through an OpenAI-compati
 3. Start DB-GPT with the Rapid-MLX configuration.
 
    ```bash
-   dbgpt start webserver --config configs/dbgpt-proxy-rapidmlx.toml
+   uv run dbgpt start webserver --config configs/dbgpt-proxy-rapidmlx.toml
    ```
 
 DB-GPT connects to `http://localhost:8000/v1` by default. Set `RAPIDMLX_API_BASE`

@@ -94,7 +94,7 @@ class RapidMLXLLMClient(OpenAILLMClient):
         super().__init__(
             api_key=api_key or "EMPTY",
             api_base=api_base,
-            api_type=api_type,
+            api_type=api_type or "open_ai",
             api_version=api_version,
             model=model,
             proxies=proxies,
