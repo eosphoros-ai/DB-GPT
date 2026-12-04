@@ -9,7 +9,18 @@ Rapid-MLX 可在搭载 Apple 芯片的 Mac 上运行模型，并提供兼容 Ope
    rapid-mlx serve qwen3.5-4b-4bit --port 8000
    ```
 
-3. 使用 Rapid-MLX 配置启动 DB-GPT。
+3. 在 DB-GPT 仓库根目录安装工作区依赖（参见[快速开始](/docs/quickstart)）。
+
+   ```bash
+   uv sync --all-packages \
+   --extra "base" \
+   --extra "proxy_openai" \
+   --extra "rag" \
+   --extra "storage_chromadb" \
+   --extra "dbgpts"
+   ```
+
+4. 使用 Rapid-MLX 配置启动 DB-GPT。
 
    ```bash
    uv run dbgpt start webserver --config configs/dbgpt-proxy-rapidmlx.toml

@@ -9,7 +9,18 @@ Rapid-MLX runs on Apple Silicon Macs and serves models through an OpenAI-compati
    rapid-mlx serve qwen3.5-4b-4bit --port 8000
    ```
 
-3. Start DB-GPT with the Rapid-MLX configuration.
+3. In the DB-GPT repository root, install the workspace (see [Quickstart](/docs/quickstart)).
+
+   ```bash
+   uv sync --all-packages \
+   --extra "base" \
+   --extra "proxy_openai" \
+   --extra "rag" \
+   --extra "storage_chromadb" \
+   --extra "dbgpts"
+   ```
+
+4. Start DB-GPT with the Rapid-MLX configuration.
 
    ```bash
    uv run dbgpt start webserver --config configs/dbgpt-proxy-rapidmlx.toml
