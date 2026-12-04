@@ -428,18 +428,36 @@ def _match_code_fence(text: str) -> Optional[str]:
     return fence
 
 
-def _is_quote_paragraph(text: str) -> bool:
-    """Whether a block quote line holds paragraph text, which can continue."""
-    while text.startswith(">"):
-        text = text[1:]
-        content = text.lstrip(" ")
-        if len(text) - len(content) >= 5:
-            # Indented code in the quote
-            return False
-        text = content
+def _quote_content(text: str) -> Optional[str]:
+    """Return a block quote line without its ">" markers.
+
+    Returns None if the content is indented code.
+    """
+    pos = 0
+    while pos < len(text) and text[pos] == ">":
+        pos += 1
+        start = pos
+        while pos < len(text) and text[pos] == " ":
+            pos += 1
+        if pos - start >= 5:
+            return None
+    return text[pos:]
+
+
+def _strip_list_marker(text: str) -> str:
+    """Remove a list marker at the start of the text, if any."""
     marker = _LIST_MARKER_RE.match(text)
     if marker and (marker.group(2) or marker.end() == len(text)):
-        text = text[marker.end() :]
+        return text[marker.end() :]
+    return text
+
+
+def _is_quote_paragraph(text: str) -> bool:
+    """Whether a block quote line holds paragraph text, which can continue."""
+    content = _quote_content(text)
+    if content is None:
+        return False
+    text = _strip_list_marker(content)
     return bool(text) and not (
         _match_code_fence(text)
         or _ATX_HEADING_RE.match(text)
@@ -466,12 +484,16 @@ def _markdown_code_lines(lines: List[str]) -> List[bool]:
     quote_paragraph = False
     # In an indented block, after a fence
     indented_fence = False
+    # Character, length and list item column of a code fence in a block quote,
+    # which ends with the quote
+    quote_fence: Optional[Tuple[str, int, int]] = None
     for raw_line in lines:
         line = raw_line.expandtabs(4).rstrip()
         indent = len(line) - len(line.lstrip(" "))
         if not line:
             in_code.append(fence is not None or indented_fence)
             in_paragraph = False
+            quote_fence = None
             continue
         if fence:
             char, length, column = fence
@@ -542,6 +564,8 @@ def _markdown_code_lines(lines: List[str]) -> List[bool]:
         del list_items[kept:]
         list_items.extend(new_items)
         quote_paragraph = False
+        # A line without ">" ends the block quote and its code fence
+        open_quote_fence, quote_fence = quote_fence, None
         if not rest or rel_indent >= 4:
             # Empty list item, or indented code, which can't open a fence
             in_code.append(indented_fence)
@@ -553,9 +577,23 @@ def _markdown_code_lines(lines: List[str]) -> List[bool]:
         elif rest.startswith(">"):
             # A block quote, which ends the list items it isn't indented into.
             # Its own lines start with ">", so they are never headers here, but
-            # a paragraph in it can continue on the next lines.
+            # a paragraph in it can continue on the next lines. A code fence in
+            # the quote is tracked so its lines aren't read as paragraph text.
             in_code.append(False)
-            in_paragraph = quote_paragraph = _is_quote_paragraph(rest)
+            content = _quote_content(rest)
+            if open_quote_fence and open_quote_fence[2] == base:
+                char, length = open_quote_fence[:2]
+                closer = None if content is None else content.lstrip(" ")
+                if not (
+                    closer and len(closer) >= length and closer == char * len(closer)
+                ):
+                    quote_fence = open_quote_fence
+                in_paragraph = False
+            elif content is not None and (code_fence := _match_code_fence(content)):
+                quote_fence = (code_fence[0], len(code_fence), base)
+                in_paragraph = False
+            else:
+                in_paragraph = quote_paragraph = _is_quote_paragraph(rest)
         else:
             in_code.append(False)
             in_paragraph = not (
@@ -751,7 +789,27 @@ class MarkdownHeaderTextSplitter(TextSplitter):
         header_stack: List[HeaderType] = []
         initial_metadata: Dict[str, str] = {}
         # Determine whether a line is within a markdown code block.
-        code_lines = _markdown_code_lines(lines)
+        code_lines: List[bool]
+        if separator == "\n":
+            code_lines = _markdown_code_lines(lines)
+        else:
+            # An element can hold several lines: use the line where its text
+            # starts, since that is where a header would be
+            physical_lines = text.split("\n")
+            physical_code = _markdown_code_lines(physical_lines)
+            line_starts: List[int] = []
+            offset = 0
+            for physical_line in physical_lines:
+                line_starts.append(offset)
+                offset += len(physical_line) + 1
+            code_lines = []
+            offset = 0
+            for line in lines:
+                first = offset + len(line) - len(line.lstrip())
+                code_lines.append(
+                    physical_code[bisect.bisect_right(line_starts, first) - 1]
+                )
+                offset += len(line) + len(separator)
         for line, in_code_block in zip(lines, code_lines):
             stripped_line = line.strip()
             # Check each line against each of the header types (e.g., #, ##)

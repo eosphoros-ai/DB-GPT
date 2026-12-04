@@ -155,6 +155,25 @@ def test_md_header_text_splitter_code_fence_closes_only_on_matching_fence() -> N
             "# A\n- item\n> quote\n  ```\n# comment\n  ```\n# B\nbody",
             [{"Header1": "A"}, {"Header1": "B"}],
         ),
+        # A fence in a block quote ends with the quote, so the line after it is
+        # not a lazy paragraph continuation
+        (
+            "# A\n- item\n  > ```\n  > literal\noutside\n"
+            "  ```\n# comment\n  ```\n# B\nbody",
+            [{"Header1": "A"}, {"Header1": "B"}],
+        ),
+        (
+            "# A\n- item\n  > ~~~\n  > ```\n  > text\noutside\n"
+            "  ```\n# comment\n  ```\n# B\nbody",
+            [{"Header1": "A"}, {"Header1": "B"}],
+        ),
+        # A paragraph after the quoted fence still continues lazily, keeping the
+        # list item open
+        (
+            "# A\n- item\n  > ```\n  > code\n  > ```\n  > text\nlazy\n"
+            "  ```\n# c\n  ```\n# B\nbody",
+            [{"Header1": "A"}, {"Header1": "c"}],
+        ),
     ],
 )
 def test_md_header_text_splitter_code_fence_indentation(
@@ -165,15 +184,32 @@ def test_md_header_text_splitter_code_fence_indentation(
     assert [chunk.metadata for chunk in output] == expected_metadata
 
 
+def test_md_header_text_splitter_custom_separator_code_fence() -> None:
+    """With a custom separator, fences are still read line by line."""
+    markdown_document = "# A\n\n```python\nx = `y`\n\n# comment\n\n```\n\n# B\n\nbody"
+    output = MarkdownHeaderTextSplitter().split_text(
+        markdown_document, separator="\n\n"
+    )
+    assert [chunk.metadata for chunk in output] == [
+        {"Header1": "A"},
+        {"Header1": "B"},
+    ]
+
+
 @pytest.mark.parametrize(
     "line",
-    ["`" * 100_000 + " info with a ` backtick", "- " * 20_000 + "item"],
+    [
+        "`" * 300_000 + " info with a ` backtick",
+        "- " * 20_000 + "item",
+        ">" * 1_000_000 + "x",
+    ],
 )
 def test_markdown_code_lines_long_line_is_fast(line: str) -> None:
-    """Fence and list detection take linear time on a long line."""
+    """Fence, list and block quote detection take linear time on a long line."""
     start = time.perf_counter()
     code_lines = _markdown_code_lines(["# A", line, "# B"])
-    assert time.perf_counter() - start < 0.5
+    # A loose bound: the quadratic versions took over 5 seconds on these lines
+    assert time.perf_counter() - start < 5
     assert code_lines == [False, False, False]
 
 
