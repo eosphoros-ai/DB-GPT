@@ -11,7 +11,7 @@ Graph RAG is the retrieval mode that uses DB-GPT's **knowledge-graph index**. Wh
 | **Markdown heading graph** | `.md` files | `file → H1 → H2 → H3` heading hierarchy (`contains`) |
 | **Code graph** | code files / `GIT_REPO` spaces | code AST parsed with **tree-sitter** → `function` / `class` / `method` nodes with `file → defines` edges |
 
-All four share one build path and write into the configured graph store (TuGraph / Neo4j / Memgraph).
+All four share one build path and write into the configured graph store (TuGraph / Neo4j / Memgraph / HydraDB). HydraDB keeps that graph in object storage. It does not run embedding similarity search, and text-to-Cypher only works when the generated statement is inside HydraDB's openCypher subset. See [HydraDB](/docs/installation/integrations/graph_rag_install#hydradb).
 
 ## How retrieval works
 
