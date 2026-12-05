@@ -59,3 +59,17 @@ def test_automatic_markdown_chunking_splits_oversized_header_chunks():
     assert max(len(chunk.content) for chunk in chunks) <= chunk_size
     assert all(chunk.metadata["Header1"] == "Header 1" for chunk in chunks)
     assert all(chunk.metadata["source"] == "test.md" for chunk in chunks)
+
+
+def test_markdown_header_chunking_ignores_indented_tilde_line():
+    """A "~~~" line indented four spaces is not a code fence."""
+    document = Document(content="# A\n    ~~~\n## B\nbody", metadata={})
+
+    documents = MarkdownKnowledge(file_path="test.md").extract(
+        [document], ChunkParameters(chunk_strategy="CHUNK_BY_MARKDOWN_HEADER")
+    )
+
+    assert [chunk.metadata.get("Header2") for chunk in documents[0].chunks] == [
+        None,
+        "B",
+    ]

@@ -1,9 +1,22 @@
 """Text splitter module for splitting text into chunks."""
 
+import bisect
 import copy
 import logging
+import re
 from abc import ABC, abstractmethod
-from typing import Any, Callable, Dict, Iterable, List, Optional, TypedDict, Union, cast
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    List,
+    Optional,
+    Tuple,
+    TypedDict,
+    Union,
+    cast,
+)
 
 from dbgpt.core import Chunk, Document
 from dbgpt.core.awel.flow import Parameter, ResourceCategory, register_resource
@@ -395,6 +408,200 @@ class LineType(TypedDict):
     content: str
 
 
+# Patterns for the CommonMark block starts that decide where code blocks are
+_LIST_MARKER_RE = re.compile(r"([-+*]|\d{1,9}[.)])( *)")
+_THEMATIC_BREAK_RE = re.compile(r"([-*_])( *\1){2,} *$")
+_ATX_HEADING_RE = re.compile(r"#{1,6}( |$)")
+_CODE_FENCE_RE = re.compile(r"`{3,}|~{3,}")
+
+
+def _match_code_fence(text: str) -> Optional[str]:
+    """Return the code fence that opens on this text, if any."""
+    fence_match = _CODE_FENCE_RE.match(text)
+    if not fence_match:
+        return None
+    fence = fence_match.group()
+    # A backtick fence's info string can't contain a backtick, so a line like
+    # "```` ``` ````" is inline code, not a fence
+    if fence[0] == "`" and "`" in text[len(fence) :]:
+        return None
+    return fence
+
+
+def _quote_content(text: str) -> Optional[str]:
+    """Return a block quote line without its ">" markers.
+
+    Returns None if the content is indented code.
+    """
+    pos = 0
+    while pos < len(text) and text[pos] == ">":
+        pos += 1
+        start = pos
+        while pos < len(text) and text[pos] == " ":
+            pos += 1
+        if pos - start >= 5:
+            return None
+    return text[pos:]
+
+
+def _strip_list_marker(text: str) -> str:
+    """Remove a list marker at the start of the text, if any."""
+    marker = _LIST_MARKER_RE.match(text)
+    if marker and (marker.group(2) or marker.end() == len(text)):
+        return text[marker.end() :]
+    return text
+
+
+def _is_quote_paragraph(text: str) -> bool:
+    """Whether a block quote line holds paragraph text, which can continue."""
+    content = _quote_content(text)
+    if content is None:
+        return False
+    text = _strip_list_marker(content)
+    return bool(text) and not (
+        _match_code_fence(text)
+        or _ATX_HEADING_RE.match(text)
+        or _THEMATIC_BREAK_RE.match(text)
+    )
+
+
+def _markdown_code_lines(lines: List[str]) -> List[bool]:
+    """Mark the lines that are in a code block, where "#" is not a header.
+
+    Follows the CommonMark rules: a fence is indented at most three spaces
+    relative to its list item (if any), a backtick fence has no backtick in its
+    info string, and a block closes on a fence of the same character, at least as
+    long, with nothing after it. A fence indented four or more spaces is part of
+    an indented block, which is code from that fence until the block ends.
+    """
+    in_code: List[bool] = []
+    # Content columns of the open list items, outermost first
+    list_items: List[int] = []
+    # Character, length and list item column of the open code fence
+    fence: Optional[Tuple[str, int, int]] = None
+    in_paragraph = False
+    # The paragraph is in a block quote, where any list item ends it
+    quote_paragraph = False
+    # In an indented block, after a fence
+    indented_fence = False
+    # Character, length and list item column of a code fence in a block quote,
+    # which ends with the quote
+    quote_fence: Optional[Tuple[str, int, int]] = None
+    for raw_line in lines:
+        line = raw_line.expandtabs(4).rstrip()
+        indent = len(line) - len(line.lstrip(" "))
+        if not line:
+            in_code.append(fence is not None or indented_fence)
+            in_paragraph = False
+            quote_fence = None
+            continue
+        if fence:
+            char, length, column = fence
+            if indent >= column:
+                rest = line[indent:]
+                if (
+                    indent - column < 4
+                    and len(rest) >= length
+                    and rest == char * len(rest)
+                ):
+                    fence = None
+                in_code.append(True)
+                continue
+            # A line left of the list item ends the item and its code block
+            fence = None
+
+        # List items this line is indented enough to stay in (their content
+        # columns increase with nesting)
+        kept = bisect.bisect_right(list_items, indent)
+        base = list_items[kept - 1] if kept else 0
+        pos = indent
+        new_items: List[int] = []
+        # A thematic break can only start where the rest of the line is "-",
+        # "*", "_" and spaces
+        thematic_start = len(line.rstrip(" -*_"))
+        while pos - base < 4 and not (
+            pos >= thematic_start and _THEMATIC_BREAK_RE.match(line, pos)
+        ):
+            marker = _LIST_MARKER_RE.match(line, pos)
+            if not marker or (marker.end() < len(line) and not marker.group(2)):
+                break
+            empty = marker.end() == len(line)
+            # An empty item or an ordered list not starting at 1 can't
+            # interrupt a paragraph in the same list item
+            if (
+                in_paragraph
+                and not quote_paragraph
+                and kept == len(list_items)
+                and not new_items
+                and (empty or marker.group(1)[:-1] not in ("", "1"))
+            ):
+                break
+            spaces = len(marker.group(2))
+            base = marker.start(2) + (1 if empty or spaces > 4 else spaces)
+            new_items.append(base)
+            pos = marker.end()
+            if empty:
+                break
+        rest = line[pos:]
+        rel_indent = pos - base
+        indented_fence = rel_indent >= 4 and (
+            indented_fence or rest.startswith(("```", "~~~"))
+        )
+
+        # A paragraph ends on a block start indented less than four spaces
+        # relative to the paragraph's own list item
+        paragraph_indent = pos - (list_items[-1] if list_items else 0)
+        if in_paragraph and not new_items:
+            if paragraph_indent >= 4 or not (
+                _match_code_fence(rest)
+                or _ATX_HEADING_RE.match(rest)
+                or _THEMATIC_BREAK_RE.match(rest)
+                or rest.startswith(">")
+            ):
+                # Paragraph continuation, which keeps its list items open
+                in_code.append(indented_fence)
+                continue
+        del list_items[kept:]
+        list_items.extend(new_items)
+        quote_paragraph = False
+        # A line without ">" ends the block quote and its code fence
+        open_quote_fence, quote_fence = quote_fence, None
+        if not rest or rel_indent >= 4:
+            # Empty list item, or indented code, which can't open a fence
+            in_code.append(indented_fence)
+            in_paragraph = False
+        elif code_fence := _match_code_fence(rest):
+            fence = (code_fence[0], len(code_fence), base)
+            in_code.append(True)
+            in_paragraph = False
+        elif rest.startswith(">"):
+            # A block quote, which ends the list items it isn't indented into.
+            # Its own lines start with ">", so they are never headers here, but
+            # a paragraph in it can continue on the next lines. A code fence in
+            # the quote is tracked so its lines aren't read as paragraph text.
+            in_code.append(False)
+            content = _quote_content(rest)
+            if open_quote_fence and open_quote_fence[2] == base:
+                char, length = open_quote_fence[:2]
+                closer = None if content is None else content.lstrip(" ")
+                if not (
+                    closer and len(closer) >= length and closer == char * len(closer)
+                ):
+                    quote_fence = open_quote_fence
+                in_paragraph = False
+            elif content is not None and (code_fence := _match_code_fence(content)):
+                quote_fence = (code_fence[0], len(code_fence), base)
+                in_paragraph = False
+            else:
+                in_paragraph = quote_paragraph = _is_quote_paragraph(rest)
+        else:
+            in_code.append(False)
+            in_paragraph = not (
+                _ATX_HEADING_RE.match(rest) or _THEMATIC_BREAK_RE.match(rest)
+            )
+    return in_code
+
+
 @register_resource(
     _("Markdown Header Text Splitter"),
     "markdown_header_text_splitter",
@@ -582,13 +789,29 @@ class MarkdownHeaderTextSplitter(TextSplitter):
         header_stack: List[HeaderType] = []
         initial_metadata: Dict[str, str] = {}
         # Determine whether a line is within a markdown code block.
-        in_code_block = False
-        for line in lines:
+        code_lines: List[bool]
+        if separator == "\n":
+            code_lines = _markdown_code_lines(lines)
+        else:
+            # An element can hold several lines: use the line where its text
+            # starts, since that is where a header would be
+            physical_lines = text.split("\n")
+            physical_code = _markdown_code_lines(physical_lines)
+            line_starts: List[int] = []
+            offset = 0
+            for physical_line in physical_lines:
+                line_starts.append(offset)
+                offset += len(physical_line) + 1
+            code_lines = []
+            offset = 0
+            for line in lines:
+                first = offset + len(line) - len(line.lstrip())
+                code_lines.append(
+                    physical_code[bisect.bisect_right(line_starts, first) - 1]
+                )
+                offset += len(line) + len(separator)
+        for line, in_code_block in zip(lines, code_lines):
             stripped_line = line.strip()
-            # A code frame starts with "```", with or without a language tag
-            opens_code_block = (not in_code_block) and stripped_line.startswith("```")
-            if opens_code_block:
-                in_code_block = True
             # Check each line against each of the header types (e.g., #, ##)
             for sep, name in self.headers_to_split_on:
                 # Check if line starts with a header that we intend to split on
@@ -652,10 +875,6 @@ class MarkdownHeaderTextSplitter(TextSplitter):
                         }
                     )
                     current_content.clear()
-
-            # Code block ends
-            if in_code_block and not opens_code_block and stripped_line == "```":
-                in_code_block = False
 
             current_metadata = initial_metadata.copy()
         if current_content:
