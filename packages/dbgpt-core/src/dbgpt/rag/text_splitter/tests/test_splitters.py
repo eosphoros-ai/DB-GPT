@@ -1,8 +1,13 @@
+import time
+
+import pytest
+
 from dbgpt.core import Chunk
 from dbgpt.rag.text_splitter.text_splitter import (
     CharacterTextSplitter,
     MarkdownHeaderTextSplitter,
     SeparatorTextSplitter,
+    _markdown_code_lines,
 )
 
 
@@ -65,6 +70,159 @@ def test_md_header_text_splitter_ignores_headers_in_bare_code_fence() -> None:
         "python -m venv .venv\n```\nDone."
     ]
     assert [chunk.metadata for chunk in output] == [{"Header1": "Install"}]
+
+
+def test_md_header_text_splitter_ignores_headers_in_tilde_code_fence() -> None:
+    """A "#" line inside a "~~~" fence is not a header."""
+    markdown_document = (
+        "# Install\n"
+        "Run the following:\n"
+        "~~~\n"
+        "# create a virtual env\n"
+        "python -m venv .venv\n"
+        "```\n"
+        "~~~\n"
+        "Done."
+    )
+    output = MarkdownHeaderTextSplitter().split_text(markdown_document)
+    assert [chunk.content for chunk in output] == [
+        '"Install": Run the following:\n~~~\n# create a virtual env\n'
+        "python -m venv .venv\n```\n~~~\nDone."
+    ]
+    assert [chunk.metadata for chunk in output] == [{"Header1": "Install"}]
+
+
+def test_md_header_text_splitter_code_fence_closes_only_on_matching_fence() -> None:
+    """A shorter fence inside a longer one does not close the code block."""
+    markdown_document = (
+        "# Writing docs\n"
+        "Show a code block like this:\n"
+        "````markdown\n"
+        "```\n"
+        "# not a header\n"
+        "```\n"
+        "````\n"
+        "## Next\n"
+        "That's all."
+    )
+    output = MarkdownHeaderTextSplitter().split_text(markdown_document)
+    assert [chunk.content for chunk in output] == [
+        '"Writing docs": Show a code block like this:\n````markdown\n```\n'
+        "# not a header\n```\n````",
+        '"Writing docs-Next": That\'s all.',
+    ]
+    assert [chunk.metadata for chunk in output] == [
+        {"Header1": "Writing docs"},
+        {"Header1": "Writing docs", "Header2": "Next"},
+    ]
+
+
+@pytest.mark.parametrize(
+    "markdown_document, expected_metadata",
+    [
+        # A fence indented four or more spaces is indented code, not a fence
+        (
+            "# A\n    ~~~\n## B\nbody",
+            [{"Header1": "A"}, {"Header1": "A", "Header2": "B"}],
+        ),
+        (
+            "# A\nintro\n\n    ~~~\n\n# B\nbody",
+            [{"Header1": "A"}, {"Header1": "B"}],
+        ),
+        # ... and doesn't close a code block
+        (
+            "# A\n```\n    ````\n# comment\n```\n# B\nbody",
+            [{"Header1": "A"}, {"Header1": "B"}],
+        ),
+        ("# A\n````\nx\n    ````\n# literal\n````", [{"Header1": "A"}]),
+        # A backtick fence can't have a backtick in its info string
+        (
+            "# A\n```` ``` ````\n```sh\n# comment\n```\n# B\nbody",
+            [{"Header1": "A"}, {"Header1": "B"}],
+        ),
+        # A fence in a list item closes at the item's indentation
+        (
+            "# A\n- step\n- ~~~sh\n  # comment\n  ~~~\n# B\nbody",
+            [{"Header1": "A"}, {"Header1": "B"}],
+        ),
+        # A fence indented as code still hides the "#" lines after it, as before
+        (
+            "# A\n- Install:\n\n"
+            "      ```bash\n      # comment\n      ```\n\n## B\nbody",
+            [{"Header1": "A"}, {"Header1": "A", "Header2": "B"}],
+        ),
+        # A block quote ends the list item, so the fence after it is top level
+        (
+            "# A\n- item\n> quote\n  ```\n# comment\n  ```\n# B\nbody",
+            [{"Header1": "A"}, {"Header1": "B"}],
+        ),
+        # A fence in a block quote ends with the quote, so the line after it is
+        # not a lazy paragraph continuation
+        (
+            "# A\n- item\n  > ```\n  > literal\noutside\n"
+            "  ```\n# comment\n  ```\n# B\nbody",
+            [{"Header1": "A"}, {"Header1": "B"}],
+        ),
+        (
+            "# A\n- item\n  > ~~~\n  > ```\n  > text\noutside\n"
+            "  ```\n# comment\n  ```\n# B\nbody",
+            [{"Header1": "A"}, {"Header1": "B"}],
+        ),
+        # A paragraph after the quoted fence still continues lazily, keeping the
+        # list item open
+        (
+            "# A\n- item\n  > ```\n  > code\n  > ```\n  > text\nlazy\n"
+            "  ```\n# c\n  ```\n# B\nbody",
+            [{"Header1": "A"}, {"Header1": "c"}],
+        ),
+        # A blank line right after an empty list item ends the item
+        (
+            "# A\n-\n\n  ```\n# comment\n  ```\n# B\nbody",
+            [{"Header1": "A"}, {"Header1": "B"}],
+        ),
+        # An HTML block ends the list items it isn't indented into
+        (
+            "# A\n- item\n<div>\n</div>\n\n  ```\n# comment\n  ```\n# B\nbody",
+            [{"Header1": "A"}, {"Header1": "B"}],
+        ),
+    ],
+)
+def test_md_header_text_splitter_code_fence_indentation(
+    markdown_document: str, expected_metadata: list
+) -> None:
+    """Code fences follow the CommonMark indentation rules."""
+    output = MarkdownHeaderTextSplitter().split_text(markdown_document)
+    assert [chunk.metadata for chunk in output] == expected_metadata
+
+
+def test_md_header_text_splitter_custom_separator_code_fence() -> None:
+    """With a custom separator, fences are still read line by line."""
+    markdown_document = "# A\n\n```python\nx = `y`\n\n# comment\n\n```\n\n# B\n\nbody"
+    output = MarkdownHeaderTextSplitter().split_text(
+        markdown_document, separator="\n\n"
+    )
+    assert [chunk.metadata for chunk in output] == [
+        {"Header1": "A"},
+        {"Header1": "B"},
+    ]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "`" * 300_000 + " info with a ` backtick",
+        "- " * 20_000 + "item",
+        "- " * 20_000 + "* * *",
+        ">" * 1_000_000 + "x",
+    ],
+)
+def test_markdown_code_lines_long_line_is_fast(line: str) -> None:
+    """Fence, list and block quote detection take linear time on a long line."""
+    start = time.perf_counter()
+    code_lines = _markdown_code_lines(["# A", line, "# B"])
+    # A loose bound: the quadratic versions took over 5 seconds on these lines
+    assert time.perf_counter() - start < 5
+    assert code_lines == [False, False, False]
 
 
 def test_character_text_splitter() -> None:
