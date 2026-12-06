@@ -334,6 +334,11 @@ def test_duckdb_registered_table_cte_and_scalar_functions_remain_available():
         "SELECT pg_ls_waldir() FROM sales",
         "SELECT pg_sleep_for('10 seconds') FROM sales",
         "SELECT lo_get(1234) FROM sales",
+        "SELECT pg_create_logical_replication_slot('s', 'pgoutput') FROM sales",
+        "SELECT pg_create_physical_replication_slot('s') FROM sales",
+        "SELECT pg_drop_replication_slot('s') FROM sales",
+        "SELECT pg_start_backup('label') FROM sales",
+        "SELECT pg_stop_backup() FROM sales",
     ],
 )
 def test_postgres_xml_spi_guc_and_admin_functions_are_blocked(sql):
