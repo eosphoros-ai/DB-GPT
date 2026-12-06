@@ -413,6 +413,16 @@ _LIST_MARKER_RE = re.compile(r"([-+*]|\d{1,9}[.)])( *)")
 _THEMATIC_BREAK_RE = re.compile(r"([-*_])( *\1){2,} *$")
 _ATX_HEADING_RE = re.compile(r"#{1,6}( |$)")
 _CODE_FENCE_RE = re.compile(r"`{3,}|~{3,}")
+# HTML blocks of types 1 to 6, the ones that can interrupt a paragraph
+_HTML_BLOCK_START_RE = re.compile(
+    r"<(?:script|pre|style|textarea)(?:\s|>|$)|<!--|<\?|<![A-Za-z]|<!\[CDATA\[|"
+    r"</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col"
+    r"|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer"
+    r"|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main"
+    r"|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section"
+    r"|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:\s|/?>|$)",
+    re.IGNORECASE,
+)
 
 
 def _match_code_fence(text: str) -> Optional[str]:
@@ -487,6 +497,8 @@ def _markdown_code_lines(lines: List[str]) -> List[bool]:
     # Character, length and list item column of a code fence in a block quote,
     # which ends with the quote
     quote_fence: Optional[Tuple[str, int, int]] = None
+    # The previous line was an empty list item, which a blank line closes
+    empty_item = False
     for raw_line in lines:
         line = raw_line.expandtabs(4).rstrip()
         indent = len(line) - len(line.lstrip(" "))
@@ -494,7 +506,11 @@ def _markdown_code_lines(lines: List[str]) -> List[bool]:
             in_code.append(fence is not None or indented_fence)
             in_paragraph = False
             quote_fence = None
+            if empty_item:
+                list_items.pop()
+                empty_item = False
             continue
+        empty_item = False
         if fence:
             char, length, column = fence
             if indent >= column:
@@ -516,9 +532,10 @@ def _markdown_code_lines(lines: List[str]) -> List[bool]:
         base = list_items[kept - 1] if kept else 0
         pos = indent
         new_items: List[int] = []
-        # A thematic break can only start where the rest of the line is "-",
-        # "*", "_" and spaces
-        thematic_start = len(line.rstrip(" -*_"))
+        # A thematic break can only start where the rest of the line is one of
+        # "-", "*" or "_" and spaces
+        last = line[-1]
+        thematic_start = len(line.rstrip(" " + last)) if last in "-*_" else len(line)
         while pos - base < 4 and not (
             pos >= thematic_start and _THEMATIC_BREAK_RE.match(line, pos)
         ):
@@ -556,6 +573,7 @@ def _markdown_code_lines(lines: List[str]) -> List[bool]:
                 _match_code_fence(rest)
                 or _ATX_HEADING_RE.match(rest)
                 or _THEMATIC_BREAK_RE.match(rest)
+                or _HTML_BLOCK_START_RE.match(rest)
                 or rest.startswith(">")
             ):
                 # Paragraph continuation, which keeps its list items open
@@ -570,6 +588,7 @@ def _markdown_code_lines(lines: List[str]) -> List[bool]:
             # Empty list item, or indented code, which can't open a fence
             in_code.append(indented_fence)
             in_paragraph = False
+            empty_item = not rest
         elif code_fence := _match_code_fence(rest):
             fence = (code_fence[0], len(code_fence), base)
             in_code.append(True)

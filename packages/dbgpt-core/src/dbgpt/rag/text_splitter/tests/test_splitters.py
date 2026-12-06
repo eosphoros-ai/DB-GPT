@@ -175,6 +175,16 @@ def test_md_header_text_splitter_code_fence_closes_only_on_matching_fence() -> N
             "  ```\n# c\n  ```\n# B\nbody",
             [{"Header1": "A"}, {"Header1": "c"}],
         ),
+        # A blank line right after an empty list item ends the item
+        (
+            "# A\n-\n\n  ```\n# comment\n  ```\n# B\nbody",
+            [{"Header1": "A"}, {"Header1": "B"}],
+        ),
+        # An HTML block ends the list items it isn't indented into
+        (
+            "# A\n- item\n<div>\n</div>\n\n  ```\n# comment\n  ```\n# B\nbody",
+            [{"Header1": "A"}, {"Header1": "B"}],
+        ),
     ],
 )
 def test_md_header_text_splitter_code_fence_indentation(
@@ -202,6 +212,7 @@ def test_md_header_text_splitter_custom_separator_code_fence() -> None:
     [
         "`" * 300_000 + " info with a ` backtick",
         "- " * 20_000 + "item",
+        "- " * 20_000 + "* * *",
         ">" * 1_000_000 + "x",
     ],
 )
