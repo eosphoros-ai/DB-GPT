@@ -8,6 +8,8 @@
 2. Set the environment variable `ATLARA_API_KEY` with your key.
 3. Use the `configs/dbgpt-proxy-atlara.toml` configuration when starting DB-GPT. It uses `DeepSeek-V4.1-Flash` by default; set `LLM_MODEL_NAME` to pick another model, or `auto` to let Atlara choose one for each request.
 
+### The sample configures chat only. Knowledge-base features (indexing documents into the vector store) also need an embedding model: add a `[[models.embeddings]]` entry to the configuration.
+
 ### You can look up models, with their context windows and prices, in the public catalogue at [https://api.atlara.ai/v1/model-catalogue](https://api.atlara.ai/v1/model-catalogue). The API reference is at [https://cloud.atlara.ai/docs](https://cloud.atlara.ai/docs).
 
 ### Or you can use docker/base/Dockerfile to run DB-GPT with Atlara:

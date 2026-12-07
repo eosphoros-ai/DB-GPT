@@ -95,7 +95,7 @@ class AtlaraLLMClient(OpenAILLMClient):
         model: Optional[str] = _ATLARA_DEFAULT_MODEL,
         proxies: Optional["ProxiesTypes"] = None,
         timeout: Optional[int] = 240,
-        model_alias: Optional[str] = _ATLARA_DEFAULT_MODEL,
+        model_alias: Optional[str] = None,
         context_length: Optional[int] = None,
         openai_client: Optional["ClientType"] = None,
         openai_kwargs: Optional[Dict[str, Any]] = None,
@@ -104,6 +104,8 @@ class AtlaraLLMClient(OpenAILLMClient):
         api_base = api_base or os.getenv("ATLARA_API_BASE") or _ATLARA_DEFAULT_API_BASE
         api_key = api_key or os.getenv("ATLARA_API_KEY")
         model = model or _ATLARA_DEFAULT_MODEL
+        # Advertise the model actually in use unless the caller names an alias.
+        model_alias = model_alias or model
         if not context_length:
             context_length = _ATLARA_CONTEXT_WINDOWS.get(model, 128 * 1024)
 
