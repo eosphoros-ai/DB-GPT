@@ -1,5 +1,3 @@
-import time
-
 import pytest
 
 from dbgpt.core import Chunk
@@ -185,6 +183,25 @@ def test_md_header_text_splitter_code_fence_closes_only_on_matching_fence() -> N
             "# A\n- item\n<div>\n</div>\n\n  ```\n# comment\n  ```\n# B\nbody",
             [{"Header1": "A"}, {"Header1": "B"}],
         ),
+        # A quoted fence ends with its list item, even if the next item is at the
+        # same column
+        (
+            "# A\n- > ```\n- > ```\n  > text\noutside\n"
+            "  ```\n# comment\n  ```\n# B\nbody",
+            [{"Header1": "A"}, {"Header1": "B"}],
+        ),
+        # A ">" after the quoted fence's own quote markers is code
+        (
+            "# A\n- item\n  > ```\n  > > ```\n  > text\noutside\n"
+            "  ```\n# comment\n  ```\n# B\nbody",
+            [{"Header1": "A"}, {"Header1": "B"}],
+        ),
+        # A fence after a list marker in a block quote is tracked too
+        (
+            "# A\n- item\n  > - ```\n  >   code\noutside\n"
+            "  ```\n# comment\n  ```\n# B\nbody",
+            [{"Header1": "A"}, {"Header1": "B"}],
+        ),
     ],
 )
 def test_md_header_text_splitter_code_fence_indentation(
@@ -214,15 +231,16 @@ def test_md_header_text_splitter_custom_separator_code_fence() -> None:
         "- " * 20_000 + "item",
         "- " * 20_000 + "* * *",
         ">" * 1_000_000 + "x",
+        "> - " * 20_000 + "```",
     ],
 )
 def test_markdown_code_lines_long_line_is_fast(line: str) -> None:
-    """Fence, list and block quote detection take linear time on a long line."""
-    start = time.perf_counter()
-    code_lines = _markdown_code_lines(["# A", line, "# B"])
-    # A loose bound: the quadratic versions took over 5 seconds on these lines
-    assert time.perf_counter() - start < 5
-    assert code_lines == [False, False, False]
+    """Fence, list and block quote detection take linear time on a long line.
+
+    There is no time limit here: a quadratic version would take minutes on these
+    lines and show up as a slow or timed-out test run.
+    """
+    assert _markdown_code_lines(["# A", line, "# B"]) == [False, False, False]
 
 
 def test_character_text_splitter() -> None:

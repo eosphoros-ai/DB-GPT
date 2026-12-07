@@ -454,6 +454,68 @@ def _quote_content(text: str) -> Optional[str]:
     return text[pos:]
 
 
+def _quoted_fence(text: str) -> Optional[Tuple[str, int, Tuple[int, ...]]]:
+    """Return the code fence that opens on a block quote line, if any.
+
+    The fence can follow more ">" markers and list markers. Returns its
+    character and length, and its containers from the outside in: -1 for a
+    block quote, and the content column of a list item relative to the content
+    of the container around it.
+    """
+    containers: List[int] = []
+    pos = start = 0
+    while True:
+        end = pos
+        while end < len(text) and text[end] == " ":
+            end += 1
+        if end - start >= 4:
+            # Indented code
+            return None
+        if text.startswith(">", end):
+            containers.append(-1)
+            pos = start = end + (2 if text.startswith("> ", end) else 1)
+            continue
+        marker = _LIST_MARKER_RE.match(text, end)
+        if not marker or not marker.group(2):
+            break
+        spaces = len(marker.group(2))
+        column = marker.start(2) + (1 if spaces > 4 else spaces)
+        containers.append(column - start)
+        pos, start = marker.end(), column
+    code_fence = _match_code_fence(text[end:])
+    if not code_fence:
+        return None
+    return code_fence[0], len(code_fence), tuple(containers)
+
+
+def _quoted_fence_content(text: str, containers: Tuple[int, ...]) -> Optional[int]:
+    """Return where a quoted fence's content starts on this line.
+
+    Returns None if the line isn't in all of the fence's containers, as
+    returned by ``_quoted_fence``.
+    """
+    pos = 0
+    for container in containers:
+        end = pos
+        if container < 0:
+            # A ">" marker, with up to three spaces before it
+            while end < len(text) and end - pos < 3 and text[end] == " ":
+                end += 1
+            if not text.startswith(">", end):
+                return None
+            pos = end + (2 if text.startswith("> ", end) else 1)
+        elif pos >= len(text):
+            # A blank line stays in a list item
+            return pos
+        else:
+            while end < len(text) and end - pos < container and text[end] == " ":
+                end += 1
+            if end - pos < container:
+                return None
+            pos = end
+    return pos
+
+
 def _strip_list_marker(text: str) -> str:
     """Remove a list marker at the start of the text, if any."""
     marker = _LIST_MARKER_RE.match(text)
@@ -494,9 +556,9 @@ def _markdown_code_lines(lines: List[str]) -> List[bool]:
     quote_paragraph = False
     # In an indented block, after a fence
     indented_fence = False
-    # Character, length and list item column of a code fence in a block quote,
-    # which ends with the quote
-    quote_fence: Optional[Tuple[str, int, int]] = None
+    # Character, length, list item column and containers (see _quoted_fence)
+    # of a code fence in a block quote, which ends with the quote
+    quote_fence: Optional[Tuple[str, int, int, Tuple[int, ...]]] = None
     # The previous line was an empty list item, which a blank line closes
     empty_item = False
     for raw_line in lines:
@@ -599,17 +661,27 @@ def _markdown_code_lines(lines: List[str]) -> List[bool]:
             # a paragraph in it can continue on the next lines. A code fence in
             # the quote is tracked so its lines aren't read as paragraph text.
             in_code.append(False)
-            content = _quote_content(rest)
-            if open_quote_fence and open_quote_fence[2] == base:
-                char, length = open_quote_fence[:2]
-                closer = None if content is None else content.lstrip(" ")
-                if not (
-                    closer and len(closer) >= length and closer == char * len(closer)
-                ):
-                    quote_fence = open_quote_fence
+            in_fence = False
+            # The fence continues on the lines that stay in its block quotes and
+            # list items. Only their markers and indentation are removed, so a
+            # ">" after them is code. A new list item ends the fence.
+            if open_quote_fence and open_quote_fence[2] == base and not new_items:
+                char, length, _, containers = open_quote_fence
+                start = _quoted_fence_content(rest, containers)
+                if start is not None:
+                    in_fence = True
+                    closer = rest[start:]
+                    stripped = closer.lstrip(" ")
+                    if not (
+                        len(closer) - len(stripped) < 4
+                        and len(stripped) >= length
+                        and stripped == char * len(stripped)
+                    ):
+                        quote_fence = open_quote_fence
+            if in_fence:
                 in_paragraph = False
-            elif content is not None and (code_fence := _match_code_fence(content)):
-                quote_fence = (code_fence[0], len(code_fence), base)
+            elif quoted := _quoted_fence(rest):
+                quote_fence = (quoted[0], quoted[1], base, quoted[2])
                 in_paragraph = False
             else:
                 in_paragraph = quote_paragraph = _is_quote_paragraph(rest)
