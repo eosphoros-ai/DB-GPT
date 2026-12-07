@@ -268,20 +268,7 @@ class HuggingFaceEmbeddings(BaseModel, Embeddings):
         Returns:
             List of embeddings, one for each text.
         """
-        import sentence_transformers
-
-        texts = list(map(lambda x: x.replace("\n", " "), texts))
-        prompt_kwargs = self._prompt_kwargs(DOCUMENT_PROMPT_NAMES)
-        if self.multi_process:
-            pool = self.client.start_multi_process_pool()
-            embeddings = self.client.encode_multi_process(texts, pool, **prompt_kwargs)
-            sentence_transformers.SentenceTransformer.stop_multi_process_pool(pool)
-        else:
-            embeddings = self.client.encode(
-                texts, **prompt_kwargs, **self.encode_kwargs
-            )
-
-        return embeddings.tolist()
+        return self._encode(texts, DOCUMENT_PROMPT_NAMES)
 
     def embed_query(self, text: str) -> List[float]:
         """Compute query embeddings using a HuggingFace transformer model.
@@ -292,10 +279,25 @@ class HuggingFaceEmbeddings(BaseModel, Embeddings):
         Returns:
             Embeddings for the text.
         """
-        text = text.replace("\n", " ")
-        prompt_kwargs = self._prompt_kwargs(QUERY_PROMPT_NAMES)
-        embedding = self.client.encode([text], **prompt_kwargs, **self.encode_kwargs)
-        return embedding[0].tolist()
+        return self._encode([text], QUERY_PROMPT_NAMES)[0]
+
+    def _encode(
+        self, texts: List[str], prompt_names: Tuple[str, ...]
+    ) -> List[List[float]]:
+        import sentence_transformers
+
+        texts = list(map(lambda x: x.replace("\n", " "), texts))
+        prompt_kwargs = self._prompt_kwargs(prompt_names)
+        if self.multi_process:
+            pool = self.client.start_multi_process_pool()
+            embeddings = self.client.encode_multi_process(texts, pool, **prompt_kwargs)
+            sentence_transformers.SentenceTransformer.stop_multi_process_pool(pool)
+        else:
+            embeddings = self.client.encode(
+                texts, **prompt_kwargs, **self.encode_kwargs
+            )
+
+        return embeddings.tolist()
 
     def _prompt_kwargs(self, prompt_names: Tuple[str, ...]) -> Dict[str, Any]:
         """Select the model's own prompt for queries or documents.

@@ -27,6 +27,18 @@ class FakeSentenceTransformer:
 
     def __init__(self, model_name_or_path=None, cache_folder=None, **kwargs):
         self.encoded = []
+        self.pooled = []
+
+    def start_multi_process_pool(self):
+        return "pool"
+
+    @staticmethod
+    def stop_multi_process_pool(pool):
+        pass
+
+    def encode_multi_process(self, sentences, pool, prompt_name=None, **kwargs):
+        self.pooled.append(prompt_name)
+        return self.encode(sentences, prompt_name=prompt_name)
 
     def encode(self, sentences, prompt_name=None, prompt=None, **kwargs):
         if prompt is None and prompt_name is not None:
@@ -73,6 +85,23 @@ def test_documents_use_the_model_document_prompt(sentence_transformer):
         "search_document: a doc",
         "search_query: a question",
     ]
+
+
+def test_multi_process_queries_use_the_pool_and_the_query_prompt(
+    sentence_transformer,
+):
+    sentence_transformer.prompts = QWEN3_PROMPTS
+    embeddings = HuggingFaceEmbeddings(
+        model_name="Qwen/Qwen3-Embedding-0.6B", multi_process=True
+    )
+
+    embeddings.embed_documents(["Protein needs depend on body weight."])
+    embeddings.embed_query("how much protein should a female eat")
+
+    assert embeddings.client.pooled == [None, "query"]
+    assert embeddings.client.encoded[-1] == (
+        QWEN3_PROMPTS["query"] + "how much protein should a female eat"
+    )
 
 
 def test_models_without_prompts_are_unchanged(sentence_transformer):
