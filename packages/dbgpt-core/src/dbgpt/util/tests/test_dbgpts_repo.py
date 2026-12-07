@@ -1,4 +1,6 @@
+import subprocess
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -65,3 +67,95 @@ def test_inner_copy_and_install_raises_when_wheel_install_fails(
         )
 
     assert not (install_root / "hello_world" / "install_metadata.toml").exists()
+
+
+def test_build_uses_package_directory_without_changing_server_cwd(
+    package_path, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(repo_module, "_is_module_installed", lambda name: False)
+    (package_path / "setup.py").write_text(
+        "from pathlib import Path\nPath('built').touch()\n"
+    )
+
+    assert repo_module._build_package(package_path, is_poetry=False) == (True, "")
+    assert (package_path / "built").is_file()
+    assert Path.cwd() == tmp_path.resolve()
+
+
+@pytest.fixture
+def run_pip(monkeypatch):
+    run = Mock()
+    monkeypatch.setattr(repo_module.subprocess, "run", run)
+    return run
+
+
+def test_inner_uninstall_removes_only_named_package(install_root, run_pip):
+    name = "Sales-agent_v1.2"
+    target = install_root / name
+    target.mkdir()
+    (target / "data").write_text("package data")
+    sibling = install_root / "other-agent"
+    sibling.mkdir()
+    (sibling / "data").write_text("keep")
+    cwd = Path.cwd()
+
+    repo_module.inner_uninstall(name)
+
+    run_pip.assert_called_once_with(
+        ["pip", "uninstall", name, "-y"], cwd=target.resolve(), check=True
+    )
+    assert Path.cwd() == cwd
+    assert not target.exists()
+    assert (sibling / "data").read_text() == "keep"
+
+
+@pytest.mark.parametrize(
+    "name", ["", ".", "..", "/pkg", "group/pkg", r"group\pkg", "-pkg"]
+)
+def test_inner_uninstall_rejects_invalid_name(install_root, name, run_pip, monkeypatch):
+    remove_tree = Mock()
+    monkeypatch.setattr(repo_module.shutil, "rmtree", remove_tree)
+
+    with pytest.raises(ValueError, match="Invalid dbgpts package name"):
+        repo_module.inner_uninstall(name)
+
+    run_pip.assert_not_called()
+    remove_tree.assert_not_called()
+
+
+@pytest.mark.parametrize("in_install_root", [True, False])
+def test_inner_uninstall_rejects_linked_directory(
+    install_root, tmp_path, run_pip, in_install_root
+):
+    real_dir = (install_root if in_install_root else tmp_path) / "real-package"
+    real_dir.mkdir()
+    link = install_root / "linked-package"
+    link.symlink_to(real_dir, target_is_directory=True)
+
+    with pytest.raises(ValueError, match="Invalid install directory"):
+        repo_module.inner_uninstall(link.name)
+
+    run_pip.assert_not_called()
+    assert link.is_symlink()
+    assert real_dir.is_dir()
+
+
+def test_inner_uninstall_missing_directory_skips_pip(install_root, run_pip):
+    repo_module.inner_uninstall("missing-package")
+    run_pip.assert_not_called()
+
+
+def test_inner_uninstall_can_retry_after_pip_fails(install_root, run_pip):
+    target = install_root / "demo"
+    target.mkdir()
+    (target / "data").write_text("package data")
+    run_pip.side_effect = subprocess.CalledProcessError(1, "pip")
+
+    with pytest.raises(subprocess.CalledProcessError):
+        repo_module.inner_uninstall(target.name)
+    assert (target / "data").read_text() == "package data"
+
+    run_pip.side_effect = None
+    repo_module.inner_uninstall(target.name)
+    assert not target.exists()
