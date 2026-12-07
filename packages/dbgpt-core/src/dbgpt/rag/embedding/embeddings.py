@@ -1,7 +1,7 @@
 """Embedding implementations."""
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Type
+from typing import Any, Dict, List, Optional, Tuple, Type
 
 import aiohttp
 import requests
@@ -30,6 +30,22 @@ DEFAULT_QUERY_BGE_INSTRUCTION_EN = (
     "Represent this question for searching relevant passages: "
 )
 DEFAULT_QUERY_BGE_INSTRUCTION_ZH = "为这个句子生成表示以用于检索相关文章："
+# The sentence-transformers prompt names used for queries and documents, in the
+# order SentenceTransformer.encode_query / encode_document look them up.
+QUERY_PROMPT_NAMES = ("query",)
+DOCUMENT_PROMPT_NAMES = ("document", "passage", "corpus")
+
+
+def _default_bge_query_instruction(model_name: str) -> str:
+    """Return the query instruction the BGE model card recommends."""
+    lower_model_name = model_name.lower()
+    if "bge-m3" in lower_model_name:
+        # https://huggingface.co/BAAI/bge-m3: queries need no instruction.
+        return ""
+    if "-zh" in lower_model_name:
+        return DEFAULT_QUERY_BGE_INSTRUCTION_ZH
+    return DEFAULT_QUERY_BGE_INSTRUCTION_EN
+
 
 try:
     import transformers
@@ -255,12 +271,15 @@ class HuggingFaceEmbeddings(BaseModel, Embeddings):
         import sentence_transformers
 
         texts = list(map(lambda x: x.replace("\n", " "), texts))
+        prompt_kwargs = self._prompt_kwargs(DOCUMENT_PROMPT_NAMES)
         if self.multi_process:
             pool = self.client.start_multi_process_pool()
-            embeddings = self.client.encode_multi_process(texts, pool)
+            embeddings = self.client.encode_multi_process(texts, pool, **prompt_kwargs)
             sentence_transformers.SentenceTransformer.stop_multi_process_pool(pool)
         else:
-            embeddings = self.client.encode(texts, **self.encode_kwargs)
+            embeddings = self.client.encode(
+                texts, **prompt_kwargs, **self.encode_kwargs
+            )
 
         return embeddings.tolist()
 
@@ -273,7 +292,25 @@ class HuggingFaceEmbeddings(BaseModel, Embeddings):
         Returns:
             Embeddings for the text.
         """
-        return self.embed_documents([text])[0]
+        text = text.replace("\n", " ")
+        prompt_kwargs = self._prompt_kwargs(QUERY_PROMPT_NAMES)
+        embedding = self.client.encode([text], **prompt_kwargs, **self.encode_kwargs)
+        return embedding[0].tolist()
+
+    def _prompt_kwargs(self, prompt_names: Tuple[str, ...]) -> Dict[str, Any]:
+        """Select the model's own prompt for queries or documents.
+
+        Models such as Qwen3-Embedding ship their query instruction as a
+        sentence-transformers prompt, which is only applied when it is named.
+        A prompt or prompt_name set in encode_kwargs takes precedence.
+        """
+        if "prompt" in self.encode_kwargs or "prompt_name" in self.encode_kwargs:
+            return {}
+        prompts = getattr(self.client, "prompts", None) or {}
+        for prompt_name in prompt_names:
+            if prompts.get(prompt_name):
+                return {"prompt_name": prompt_name}
+        return {}
 
 
 @register_resource(
@@ -452,8 +489,9 @@ class HuggingFaceBgeEmbeddings(BaseModel, Embeddings):
     """Keyword arguments to pass to the model."""
     encode_kwargs: Dict[str, Any] = Field(default_factory=dict)
     """Keyword arguments to pass when calling the `encode` method of the model."""
-    query_instruction: str = DEFAULT_QUERY_BGE_INSTRUCTION_EN
-    """Instruction to use for embedding query."""
+    query_instruction: Optional[str] = None
+    """Instruction to use for embedding query. Defaults to the model card's: none
+    for bge-m3, the Chinese one for "-zh" models and the English one otherwise."""
 
     def __init__(self, **kwargs: Any):
         """Initialize the sentence_transformer."""
@@ -473,8 +511,8 @@ class HuggingFaceBgeEmbeddings(BaseModel, Embeddings):
         )
 
         super().__init__(**kwargs)
-        if "-zh" in self.model_name:
-            self.query_instruction = DEFAULT_QUERY_BGE_INSTRUCTION_ZH
+        if self.query_instruction is None:
+            self.query_instruction = _default_bge_query_instruction(self.model_name)
 
     @classmethod
     def param_class(cls) -> Type[HFEmbeddingDeployModelParameters]:
@@ -490,8 +528,7 @@ class HuggingFaceBgeEmbeddings(BaseModel, Embeddings):
             model_kwargs=parameters.real_model_kwargs,
             encode_kwargs=parameters.real_encode_kwargs,
             cache_folder=parameters.cache_folder,
-            query_instruction=parameters.query_instruction
-            or DEFAULT_QUERY_BGE_INSTRUCTION_EN,
+            query_instruction=parameters.query_instruction,
         )
 
     @classmethod

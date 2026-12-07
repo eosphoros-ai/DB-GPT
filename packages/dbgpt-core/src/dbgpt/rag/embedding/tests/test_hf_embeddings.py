@@ -1,0 +1,129 @@
+import sys
+import types
+
+import numpy as np
+import pytest
+
+from dbgpt.rag.embedding.embeddings import (
+    DEFAULT_QUERY_BGE_INSTRUCTION_EN,
+    DEFAULT_QUERY_BGE_INSTRUCTION_ZH,
+    HFEmbeddingDeployModelParameters,
+    HuggingFaceBgeEmbeddings,
+    HuggingFaceEmbeddings,
+)
+
+# config_sentence_transformers.json of Qwen/Qwen3-Embedding-0.6B
+QWEN3_PROMPTS = {
+    "query": "Instruct: Given a web search query, retrieve relevant passages that "
+    "answer the query\nQuery:",
+    "document": "",
+}
+
+
+class FakeSentenceTransformer:
+    """Records the texts that reach the model, prompts included."""
+
+    prompts = {}
+
+    def __init__(self, model_name_or_path=None, cache_folder=None, **kwargs):
+        self.encoded = []
+
+    def encode(self, sentences, prompt_name=None, prompt=None, **kwargs):
+        if prompt is None and prompt_name is not None:
+            prompt = self.prompts[prompt_name]
+        single = isinstance(sentences, str)
+        batch = [sentences] if single else sentences
+        self.encoded.extend((prompt or "") + sentence for sentence in batch)
+        return np.zeros(2) if single else np.zeros((len(batch), 2))
+
+
+@pytest.fixture
+def sentence_transformer(monkeypatch):
+    module = types.ModuleType("sentence_transformers")
+    module.SentenceTransformer = FakeSentenceTransformer
+    monkeypatch.setitem(sys.modules, "sentence_transformers", module)
+    monkeypatch.setattr(FakeSentenceTransformer, "prompts", {})
+    return FakeSentenceTransformer
+
+
+def test_query_uses_the_model_query_prompt(sentence_transformer):
+    sentence_transformer.prompts = QWEN3_PROMPTS
+    embeddings = HuggingFaceEmbeddings(model_name="Qwen/Qwen3-Embedding-0.6B")
+
+    embeddings.embed_query("how much protein should a female eat")
+    embeddings.embed_documents(["Protein needs depend on body weight."])
+
+    assert embeddings.client.encoded == [
+        QWEN3_PROMPTS["query"] + "how much protein should a female eat",
+        "Protein needs depend on body weight.",
+    ]
+
+
+def test_documents_use_the_model_document_prompt(sentence_transformer):
+    sentence_transformer.prompts = {
+        "query": "search_query: ",
+        "passage": "search_document: ",
+    }
+    embeddings = HuggingFaceEmbeddings(model_name="nomic-ai/nomic-embed-text-v1.5")
+
+    embeddings.embed_documents(["a doc"])
+    embeddings.embed_query("a question")
+
+    assert embeddings.client.encoded == [
+        "search_document: a doc",
+        "search_query: a question",
+    ]
+
+
+def test_models_without_prompts_are_unchanged(sentence_transformer):
+    embeddings = HuggingFaceEmbeddings(model_name="thenlper/gte-large")
+
+    embeddings.embed_query("a question")
+    embeddings.embed_documents(["a doc"])
+
+    assert embeddings.client.encoded == ["a question", "a doc"]
+
+
+def test_prompt_in_encode_kwargs_takes_precedence(sentence_transformer):
+    sentence_transformer.prompts = QWEN3_PROMPTS
+    embeddings = HuggingFaceEmbeddings(
+        model_name="Qwen/Qwen3-Embedding-0.6B",
+        encode_kwargs={"prompt": "Instruct: Find SQL tables\nQuery:"},
+    )
+
+    embeddings.embed_query("orders by month")
+
+    assert embeddings.client.encoded == [
+        "Instruct: Find SQL tables\nQuery:orders by month"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("model_name", "instruction"),
+    [
+        ("BAAI/bge-m3", ""),
+        ("/data/models/bge-m3", ""),
+        ("BAAI/bge-large-zh-v1.5", DEFAULT_QUERY_BGE_INSTRUCTION_ZH),
+        ("BAAI/bge-large-en-v1.5", DEFAULT_QUERY_BGE_INSTRUCTION_EN),
+    ],
+)
+def test_bge_query_instruction_follows_the_model_card(
+    sentence_transformer, model_name, instruction
+):
+    parameters = HFEmbeddingDeployModelParameters(name=model_name)
+    embeddings = HuggingFaceBgeEmbeddings.from_parameters(parameters)
+
+    embeddings.embed_query("a question")
+
+    assert embeddings.client.encoded == [instruction + "a question"]
+
+
+def test_bge_keeps_a_configured_instruction_for_chinese_models(sentence_transformer):
+    parameters = HFEmbeddingDeployModelParameters(
+        name="BAAI/bge-large-zh-v1.5", query_instruction="查询："
+    )
+    embeddings = HuggingFaceBgeEmbeddings.from_parameters(parameters)
+
+    embeddings.embed_query("上个月的订单")
+
+    assert embeddings.client.encoded == ["查询：上个月的订单"]
