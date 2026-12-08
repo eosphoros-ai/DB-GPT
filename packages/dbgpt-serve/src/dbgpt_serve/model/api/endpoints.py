@@ -179,6 +179,8 @@ _PROVIDER_NAME_OVERRIDES = {
     "tongyi": "Tongyi Qwen",
     "zhipu": "Zhipu AI",
     "orcarouter": "OrcaRouter",
+    "inferencenet": "Inference.net",
+    "proxy/inferencenet": "Inference.net",
 }
 
 
