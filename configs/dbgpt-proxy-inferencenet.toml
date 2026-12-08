@@ -11,13 +11,19 @@ port = 5670
 type = "sqlite"
 path = "pilot/meta_data/dbgpt.db"
 
-[rag.storage]
-[rag.storage.vector]
-type = "chroma"
-persist_path = "pilot/data"
-
 [models]
 [[models.llms]]
 name = "${env:LLM_MODEL_NAME:-deepseek-v4.1-flash-1017}"
 provider = "proxy/inferencenet"
 api_key = "${env:INFERENCE_API_KEY}"
+
+# Optional: enable vector storage and an embedding model for RAG knowledge bases.
+# [rag.storage]
+# [rag.storage.vector]
+# type = "chroma"
+# persist_path = "pilot/data"
+#
+# [[models.embeddings]]
+# name = "BAAI/bge-large-en-v1.5"
+# provider = "hf"
+# path = "models/bge-large-en-v1.5"

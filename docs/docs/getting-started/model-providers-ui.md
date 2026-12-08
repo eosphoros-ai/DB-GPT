@@ -30,7 +30,7 @@ Use the top navigation: **Model Providers**. The page has three worker-type tabs
 
 ## Built-in providers (pre-integrated)
 
-27 providers ship pre-integrated — each comes with a ready-made model catalog (label, context length, function-calling support), so you only need to provide credentials:
+28 providers ship pre-integrated — each comes with a ready-made model catalog (label, context length, function-calling support), so you only need to provide credentials:
 
 | Group | Providers |
 | --- | --- |

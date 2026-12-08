@@ -78,7 +78,7 @@ class InferenceNetLLMClient(OpenAILLMClient):
         model: Optional[str] = _INFERENCE_NET_DEFAULT_MODEL,
         proxies: Optional["ProxiesTypes"] = None,
         timeout: Optional[int] = 240,
-        model_alias: Optional[str] = _INFERENCE_NET_DEFAULT_MODEL,
+        model_alias: Optional[str] = None,
         context_length: Optional[int] = None,
         openai_client: Optional["ClientType"] = None,
         openai_kwargs: Optional[Dict[str, Any]] = None,
@@ -87,6 +87,7 @@ class InferenceNetLLMClient(OpenAILLMClient):
         api_base = api_base or os.getenv("INFERENCE_API_BASE") or INFERENCE_NET_API_BASE
         api_key = api_key or os.getenv("INFERENCE_API_KEY")
         model = model or _INFERENCE_NET_DEFAULT_MODEL
+        model_alias = model_alias or model
         if not context_length:
             lowered = model.lower()
             if "schematron" in lowered:
