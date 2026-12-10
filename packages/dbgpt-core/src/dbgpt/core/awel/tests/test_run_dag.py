@@ -1,3 +1,6 @@
+import asyncio
+import gc
+import weakref
 from typing import List
 
 import pytest
@@ -184,3 +187,48 @@ async def test_branch_node_shared_join_default_can_skip(
         assert res.current_task_context.current_state == TaskState.SUCCESS
         expect_res = 999 if is_odd else 888
         assert res.current_task_context.task_output.output == expect_res
+
+
+@pytest.mark.asyncio
+async def test_failed_call_releases_intermediates() -> None:
+    """A failed non-streaming call must release its DAG context (issue #3462).
+
+    The DAG stays loaded for later requests, so intermediates of a failed
+    request must be collectible once the call ends, as after a success.
+    """
+
+    class Intermediate:
+        pass
+
+    refs: list[weakref.ReferenceType[Intermediate]] = []
+
+    def allocate(_) -> Intermediate:
+        value = Intermediate()
+        refs.append(weakref.ref(value))
+        return value
+
+    def fail(_) -> None:
+        raise ValueError("map failed")
+
+    with DAG("failed-request") as _dag:
+        first = MapOperator(allocate)
+        last = MapOperator(fail)
+        first >> last
+
+    errors: list[str] = []
+
+    async def request() -> None:
+        try:
+            await last.call("input")
+        except ValueError as e:
+            errors.append(str(e))
+
+    # Via a task, as in the issue repro: the request task's frames must be
+    # able to unwind (and be collected) for the intermediate to be freed.
+    await asyncio.create_task(request())
+    assert len(errors) == 1
+    assert "map failed" in errors[0]
+
+    await asyncio.sleep(0)
+    gc.collect()
+    assert refs[0]() is None
