@@ -272,3 +272,50 @@ async def test_cleanup_failure_preserves_execution_error() -> None:
     # The hook failure is logged separately and must not strand the context:
     # the DAG deregisters it even though cleanup raised.
     assert dag._event_loop_task_id_to_ctx == {}
+
+
+@pytest.mark.asyncio
+async def test_successful_call_propagates_cleanup_failure() -> None:
+    async def failing_hook(_task_id: int) -> None:
+        raise RuntimeError("cleanup hook failed")
+
+    with DAG("successful-request-cleanup") as dag:
+        node = MapOperator(lambda value: value)
+    node.after_dag_end = failing_hook  # type: ignore[method-assign]
+
+    # An unrelated caller exception is not a failure of the DAG execution.
+    try:
+        raise LookupError("handled by the caller")
+    except LookupError:
+        with pytest.raises(RuntimeError, match="cleanup hook failed"):
+            await node.call("input")
+
+    assert dag._event_loop_task_id_to_ctx == {}
+
+
+@pytest.mark.asyncio
+async def test_cancelled_call_releases_dag_context() -> None:
+    running = asyncio.Event()
+
+    async def wait_for_cancellation(value: str) -> str:
+        running.set()
+        await asyncio.Event().wait()
+        return value
+
+    async def failing_hook(_task_id: int) -> None:
+        raise RuntimeError("cleanup hook failed")
+
+    with DAG("cancelled-request") as dag:
+        node = MapOperator(wait_for_cancellation)
+    node.after_dag_end = failing_hook  # type: ignore[method-assign]
+
+    request = asyncio.create_task(node.call("input"))
+    try:
+        await asyncio.wait_for(running.wait(), timeout=5)
+    finally:
+        request.cancel()
+    assert dag._event_loop_task_id_to_ctx
+    with pytest.raises(asyncio.CancelledError):
+        await request
+
+    assert dag._event_loop_task_id_to_ctx == {}

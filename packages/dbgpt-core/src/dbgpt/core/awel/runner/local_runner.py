@@ -5,7 +5,6 @@ This runner will run the workflow in the current process.
 
 import asyncio
 import logging
-import sys
 import traceback
 from typing import Any, Dict, List, Optional, Set, cast
 
@@ -100,6 +99,7 @@ class DefaultWorkflowRunner(WorkflowRunner):
         if node.dag:
             # Save dag context
             await node.dag._save_dag_ctx(dag_ctx)
+        workflow_failed = False
         try:
             await job_manager.before_dag_run()
 
@@ -129,6 +129,9 @@ class DefaultWorkflowRunner(WorkflowRunner):
                         skip_node_ids,
                         system_app,
                     )
+        except BaseException:
+            workflow_failed = True
+            raise
         finally:
             if not streaming_call and node.dag and exist_dag_ctx is None:
                 # streaming call not work for dag end
@@ -139,9 +142,9 @@ class DefaultWorkflowRunner(WorkflowRunner):
                     await node.dag._after_dag_end(dag_ctx._event_loop_task_id)
                 except Exception:
                     # Preserve the in-flight execution error/cancellation and
-                    # report the cleanup failure separately; on the success
-                    # path there is no exception in flight, so it surfaces.
-                    if sys.exc_info()[0] is None:
+                    # report the cleanup failure separately; otherwise propagate
+                    # the cleanup failure to the caller.
+                    if not workflow_failed:
                         raise
                     logger.exception(
                         "Failed to clean up DAG context after a failed call"
