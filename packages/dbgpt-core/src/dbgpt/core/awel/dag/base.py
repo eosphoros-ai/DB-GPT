@@ -933,23 +933,25 @@ class DAG:
         event_loop_task_id = event_loop_task_id or id(asyncio.current_task())
         for node in self.node_map.values():
             tasks.append(node.after_dag_end(event_loop_task_id))
-        await asyncio.gather(*tasks)
-
-        # Clear the DAG context
-        async with self._lock:
-            current_task = asyncio.current_task()
-            task_name = current_task.get_name() if current_task else None
-            if event_loop_task_id not in self._event_loop_task_id_to_ctx:
-                raise RuntimeError(
-                    f"DAG context not found with event loop task id "
-                    f"{event_loop_task_id}, task_name: {task_name}"
+        try:
+            await asyncio.gather(*tasks)
+        finally:
+            # Clear the DAG context even if an end hook failed, so a failing
+            # hook cannot strand the context on a DAG kept for later calls.
+            async with self._lock:
+                current_task = asyncio.current_task()
+                task_name = current_task.get_name() if current_task else None
+                if event_loop_task_id not in self._event_loop_task_id_to_ctx:
+                    raise RuntimeError(
+                        f"DAG context not found with event loop task id "
+                        f"{event_loop_task_id}, task_name: {task_name}"
+                    )
+                logger.debug(
+                    f"Clean DAG context with event loop task id {event_loop_task_id}, "
+                    f"task_name: {task_name}"
                 )
-            logger.debug(
-                f"Clean DAG context with event loop task id {event_loop_task_id}, "
-                f"task_name: {task_name}"
-            )
-            dag_ctx = self._event_loop_task_id_to_ctx.pop(event_loop_task_id)
-            await dag_ctx._clean_all()
+                dag_ctx = self._event_loop_task_id_to_ctx.pop(event_loop_task_id)
+                await dag_ctx._clean_all()
 
     def print_tree(self) -> None:
         """Print the DAG tree"""  # noqa: D400

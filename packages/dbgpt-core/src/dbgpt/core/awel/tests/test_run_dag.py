@@ -232,3 +232,43 @@ async def test_failed_call_releases_intermediates() -> None:
     await asyncio.sleep(0)
     gc.collect()
     assert refs[0]() is None
+
+
+@pytest.mark.asyncio
+async def test_cleanup_failure_preserves_execution_error() -> None:
+    """A failing after-dag-end hook must not replace the execution error.
+
+    The hook runs during failure cleanup; its error is logged separately,
+    the original map error reaches the caller, and the DAG context is
+    still deregistered so intermediates are released.
+    """
+
+    def allocate(_) -> str:
+        return "intermediate"
+
+    def fail(_) -> None:
+        raise ValueError("map failed")
+
+    async def failing_hook(_task_id: int) -> None:
+        raise RuntimeError("cleanup hook failed")
+
+    with DAG("failed-request-cleanup") as dag:
+        first = MapOperator(allocate)
+        last = MapOperator(fail)
+        first >> last
+    first.after_dag_end = failing_hook  # type: ignore[method-assign]
+    last.after_dag_end = failing_hook  # type: ignore[method-assign]
+
+    errors: list[str] = []
+
+    async def request() -> None:
+        try:
+            await last.call("input")
+        except ValueError as e:
+            errors.append(str(e))
+
+    await asyncio.create_task(request())
+    assert errors == ["map failed"]
+    # The hook failure is logged separately and must not strand the context:
+    # the DAG deregisters it even though cleanup raised.
+    assert dag._event_loop_task_id_to_ctx == {}

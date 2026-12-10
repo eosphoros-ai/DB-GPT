@@ -5,6 +5,7 @@ This runner will run the workflow in the current process.
 
 import asyncio
 import logging
+import sys
 import traceback
 from typing import Any, Dict, List, Optional, Set, cast
 
@@ -134,7 +135,17 @@ class DefaultWorkflowRunner(WorkflowRunner):
                 # if exist_dag_ctx is not None, it means current dag is a sub dag
                 # Runs on failure/cancellation too, so a failed request does not
                 # leave its intermediates attached to a DAG kept for later calls.
-                await node.dag._after_dag_end(dag_ctx._event_loop_task_id)
+                try:
+                    await node.dag._after_dag_end(dag_ctx._event_loop_task_id)
+                except Exception:
+                    # Preserve the in-flight execution error/cancellation and
+                    # report the cleanup failure separately; on the success
+                    # path there is no exception in flight, so it surfaces.
+                    if sys.exc_info()[0] is None:
+                        raise
+                    logger.exception(
+                        "Failed to clean up DAG context after a failed call"
+                    )
         # if node.dag:
         #     del self._running_dag_ctx[node.dag.dag_id]
         return dag_ctx
