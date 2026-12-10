@@ -223,6 +223,8 @@ export const CommonZh: Resources['translation'] = {
   provider_desc_mistral: 'Mistral / Codestral 系列模型',
   provider_label_nvidia: 'NVIDIA NIM',
   provider_desc_nvidia: 'NVIDIA 托管的开源模型推理服务',
+  provider_label_nodecode: 'Nodecode',
+  provider_desc_nodecode: 'Nodecode Cyber v1 模型 API，支持 1M 上下文与零数据留存，兼容 OpenAI 协议',
   provider_label_aimlapi: 'AIML API',
   provider_desc_aimlapi: '多模型聚合 API 网关',
   provider_label_burncloud: 'BurnCloud',
