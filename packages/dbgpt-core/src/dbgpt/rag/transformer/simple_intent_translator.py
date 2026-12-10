@@ -51,7 +51,7 @@ class SimpleIntentTranslator(LLMTranslator):
         super().__init__(llm_client, model_name, INTENT_INTERPRET_PT)
 
     def _format_messages(self, text: str, history: str = None) -> List[BaseMessage]:
-        # interprete intention with single prompt only.
+        # interpret intention with single prompt only.
         template = HumanPromptTemplate.from_template(self._prompt_template)
 
         messages: List[BaseMessage] = (
