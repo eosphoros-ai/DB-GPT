@@ -54,6 +54,7 @@ const POPULAR_PROVIDERS: Array<{ id: string }> = [
   { id: 'proxy/groq' },
   { id: 'proxy/mistral' },
   { id: 'proxy/nvidia' },
+  { id: 'proxy/nodecode' },
   { id: 'proxy/aimlapi' },
   { id: 'proxy/burncloud' },
   { id: 'proxy/gitee' },

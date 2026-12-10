@@ -219,6 +219,8 @@ export const CommonEn = {
   provider_desc_mistral: 'Mistral / Codestral model family',
   provider_label_nvidia: 'NVIDIA NIM',
   provider_desc_nvidia: 'NVIDIA-hosted inference for open models',
+  provider_label_nodecode: 'Nodecode',
+  provider_desc_nodecode: 'Nodecode Cyber v1 OpenAI-compatible API with 1M context and zero data retention',
   provider_label_aimlapi: 'AIML API',
   provider_desc_aimlapi: 'Multi-model aggregation API gateway',
   provider_label_burncloud: 'BurnCloud',
