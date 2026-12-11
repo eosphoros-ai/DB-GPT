@@ -1,0 +1,38 @@
+[system]
+language = "${env:DBGPT_LANG:-en}"
+api_keys = []
+encrypt_key = "your_secret_key"
+
+[service.web]
+host = "0.0.0.0"
+port = 5670
+
+[service.web.database]
+type = "sqlite"
+path = "pilot/meta_data/dbgpt.db"
+
+[rag.storage]
+[rag.storage.vector]
+type = "chroma"
+persist_path = "pilot/data"
+
+[models]
+# This config uses AssetFeed for embeddings and the reranker, so the chat model comes
+# from another OpenAI-compatible provider.
+[[models.llms]]
+name = "${env:LLM_MODEL_NAME:-gpt-4o}"
+provider = "${env:LLM_MODEL_PROVIDER:-proxy/openai}"
+api_base = "${env:OPENAI_API_BASE:-https://api.openai.com/v1}"
+api_key = "${env:OPENAI_API_KEY}"
+
+[[models.embeddings]]
+name = "assetfeed/assetfeed-embed-v1"
+provider = "proxy/openai"
+api_url = "https://api.assetfeed.com/api/v1/models/embeddings"
+api_key = "${env:ASSETFEED_API_KEY}"
+
+[[models.rerankers]]
+name = "assetfeed/assetfeed-rerank-v1"
+provider = "proxy/siliconflow"
+api_url = "https://api.assetfeed.com/api/v1/models/rerank"
+api_key = "${env:ASSETFEED_API_KEY}"
