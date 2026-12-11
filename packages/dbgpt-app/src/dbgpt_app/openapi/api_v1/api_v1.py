@@ -122,15 +122,18 @@ def __new_conversation(chat_mode, user_name: str, sys_code: str) -> Conversation
     )
 
 
-def get_db_list(user_id: str = None):
-    dbs = CFG.local_db_manager.get_db_list(user_id=user_id)
-    db_params = []
-    for item in dbs:
-        params: dict = {}
-        params.update({"param": item["db_name"]})
-        params.update({"type": item["db_type"]})
-        db_params.append(params)
-    return db_params
+def _visible_datasources(user_id: str, db_name: Optional[str] = None) -> List[dict]:
+    rows = CFG.local_db_manager.get_db_list(user_id=user_id, db_name=db_name)
+    return [
+        row for row in rows if row["db_name"] not in {"auth", "dbgpt", "test", "public"}
+    ]
+
+
+def get_db_list(user_id: str) -> List[dict]:
+    return [
+        {"param": row["db_name"], "type": row["db_type"]}
+        for row in _visible_datasources(user_id)
+    ]
 
 
 def plugins_select_info():
@@ -218,17 +221,7 @@ async def db_connect_list(
     db_name: Optional[str] = Query(default=None, description="database name"),
     user_info: UserRequest = Depends(get_user_from_headers),
 ):
-    results = CFG.local_db_manager.get_db_list(
-        db_name=db_name, user_id=user_info.user_id
-    )
-    # 排除部分数据库不允许用户访问
-    if results and len(results):
-        results = [
-            d
-            for d in results
-            if d.get("db_name") not in ["auth", "dbgpt", "test", "public"]
-        ]
-    return Result.succ(results)
+    return Result.succ(_visible_datasources(user_info.user_id, db_name=db_name))
 
 
 @router.post("/v1/chat/db/add", response_model=Result)
@@ -338,7 +331,7 @@ async def resource_params_list(
     user_token: UserRequest = Depends(get_user_from_headers),
 ):
     if resource_type == "database":
-        result = get_db_list()
+        result = get_db_list(user_token.user_id)
     elif resource_type == "knowledge":
         result = knowledge_list()
     elif resource_type == "tool":
@@ -353,12 +346,12 @@ async def params_list(
     chat_mode: str = ChatScene.ChatNormal.value(),
     user_token: UserRequest = Depends(get_user_from_headers),
 ):
-    if ChatScene.ChatWithDbQA.value() == chat_mode:
-        result = get_db_list()
-    elif ChatScene.ChatWithDbExecute.value() == chat_mode:
-        result = get_db_list()
-    elif ChatScene.ChatDashboard.value() == chat_mode:
-        result = get_db_list()
+    if chat_mode in (
+        ChatScene.ChatWithDbQA.value(),
+        ChatScene.ChatWithDbExecute.value(),
+        ChatScene.ChatDashboard.value(),
+    ):
+        result = get_db_list(user_token.user_id)
     elif ChatScene.ChatExecution.value() == chat_mode:
         result = plugins_select_info()
     elif ChatScene.ChatKnowledge.value() == chat_mode:
