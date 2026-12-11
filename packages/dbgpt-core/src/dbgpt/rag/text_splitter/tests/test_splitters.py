@@ -2,6 +2,7 @@ from dbgpt.core import Chunk
 from dbgpt.rag.text_splitter.text_splitter import (
     CharacterTextSplitter,
     MarkdownHeaderTextSplitter,
+    RecursiveCharacterTextSplitter,
     SeparatorTextSplitter,
 )
 
@@ -83,6 +84,18 @@ def test_character_text_splitter_empty_doc() -> None:
     output = splitter.split_text(text)
     expected_output = ["db", "gpt"]
     assert output == expected_output
+
+
+def test_recursive_character_text_splitter_single_character_chunks() -> None:
+    splitter = RecursiveCharacterTextSplitter(chunk_size=1, chunk_overlap=0)
+    assert splitter.split_text("abc") == ["a", "b", "c"]
+
+
+def test_recursive_character_text_splitter_unsplittable_piece() -> None:
+    splitter = RecursiveCharacterTextSplitter(
+        separators=["|"], chunk_size=4, chunk_overlap=0
+    )
+    assert splitter.split_text("ab|unsplittable|cd") == ["ab", "unsplittable", "cd"]
 
 
 def test_separator_text_splitter_defaults_enable_merge() -> None:
