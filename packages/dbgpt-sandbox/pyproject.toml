@@ -31,6 +31,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project.optional-dependencies]
+cubesandbox = ["cubesandbox>=0.8.0,<0.9"]
 dev = [
     "pytest>=6.0",
     "pytest-asyncio>=0.18.0",
