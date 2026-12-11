@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from dbgpt.model.proxy.llms.gitee import GiteeLLMClient
     from dbgpt.model.proxy.llms.github_copilot import GithubCopilotLLMClient
     from dbgpt.model.proxy.llms.groq import GroqLLMClient
+    from dbgpt.model.proxy.llms.inferencenet import InferenceNetLLMClient
     from dbgpt.model.proxy.llms.infiniai import InfiniAILLMClient
     from dbgpt.model.proxy.llms.litellm import LiteLLMClient
     from dbgpt.model.proxy.llms.minimax import MiniMaxLLMClient
@@ -52,6 +53,7 @@ def __lazy_import(name):
         "DeepseekLLMClient": "dbgpt.model.proxy.llms.deepseek",
         "GithubCopilotLLMClient": "dbgpt.model.proxy.llms.github_copilot",
         "GiteeLLMClient": "dbgpt.model.proxy.llms.gitee",
+        "InferenceNetLLMClient": "dbgpt.model.proxy.llms.inferencenet",
         "InfiniAILLMClient": "dbgpt.model.proxy.llms.infiniai",
         "LiteLLMClient": "dbgpt.model.proxy.llms.litellm",
         "MiniMaxLLMClient": "dbgpt.model.proxy.llms.minimax",
@@ -92,6 +94,7 @@ __all__ = [
     "DeepseekLLMClient",
     "GithubCopilotLLMClient",
     "GiteeLLMClient",
+    "InferenceNetLLMClient",
     "InfiniAILLMClient",
     "LiteLLMClient",
     "MiniMaxLLMClient",

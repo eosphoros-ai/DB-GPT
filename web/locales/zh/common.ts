@@ -213,6 +213,8 @@ export const CommonZh: Resources['translation'] = {
   provider_desc_wenxin: '文心一言系列，Key 格式为 AccessKey:SecretKey',
   provider_label_orcarouter: 'OrcaRouter',
   provider_desc_orcarouter: 'orcarouter.ai 模型聚合网关，一个 Key 访问 200+ 主流模型，兼容 OpenAI 协议',
+  provider_label_inferencenet: 'Inference.net',
+  provider_desc_inferencenet: 'OpenAI 兼容推理 API，支持 Kimi、DeepSeek、GLM 和 Schematron 等模型',
   provider_label_siliconflow: 'SiliconFlow 硅基流动',
   provider_desc_siliconflow: '国产开源模型聚合平台',
   provider_label_litellm: 'LiteLLM',
