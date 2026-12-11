@@ -1,10 +1,10 @@
-import { AutoChart, BackEndChartType, getChartType } from '@/components/chart/autoChart';
+import { AutoChart, getChartType } from '@/components/chart/autoChart';
 import { formatSql } from '@/utils';
-import { Datum } from '@antv/ava';
+import { Datum } from '@antv/ava-legacy';
 import { Table, Tabs, TabsProps } from 'antd';
 import { CodePreview } from './code-preview';
 
-function ChartView({ data, type, sql }: { data: Datum[]; type: BackEndChartType; sql: string }) {
+function ChartView({ data, type, sql }: { data: Datum[]; type: string; sql: string }) {
   const columns = data?.[0]
     ? Object.keys(data?.[0])?.map(item => {
         return {

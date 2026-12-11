@@ -1,8 +1,7 @@
 /**
  * AdvancedCharts.tsx
  * A unified chart component that supports multiple chart types with a premium, clean design.
- * Uses @ant-design/plots (AntV) for rendering.
- * Enhanced with advanced interactions: zoom, pan, brush selection, and data point click handlers.
+ * Uses GPT-Vis where it can express the chart and keeps Plots for existing interactions and formats.
  */
 
 import {
@@ -26,6 +25,8 @@ import dynamic from 'next/dynamic';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { dashboardBarLabel } from './dashboard-chart-labels';
 import { attachDashboardLegendTooltip, dashboardColorField, dashboardLegendConfig } from './dashboard-chart-legend';
+import { GPTVisChart } from './gpt-vis/gpt-vis-chart';
+import { mapPlotConfig } from './gpt-vis/util';
 
 // Keep plot engines out of SSR, including when only config helpers are used.
 const Area = dynamic<AreaConfig>(() => import('@ant-design/plots').then(module => module.Area), { ssr: false });
@@ -1033,7 +1034,7 @@ const AdvancedChart: React.FC<AdvancedChartProps> = ({ config, className, style 
     return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
   }, []);
 
-  const renderChart = () => {
+  const renderLegacyChart = () => {
     switch (config.chartType) {
       case 'line':
         return <LineChart config={config} chartRef={chartRef} />;
@@ -1056,6 +1057,25 @@ const AdvancedChart: React.FC<AdvancedChartProps> = ({ config, className, style 
         return <LineChart config={config} chartRef={chartRef} />;
     }
   };
+
+  const gptVisConfig = useMemo(() => {
+    const { chartType, colorField, seriesField } = config;
+    // Plots owns point/brush events, sliders and the formatting of stored measures.
+    const hasSlider = ['line', 'dual-axes'].includes(chartType) && config.enableZoom !== false;
+    const needsHiddenLegend =
+      config.showLegend === false && (colorField || seriesField || ['pie', 'donut', 'dual-axes'].includes(chartType));
+    if (
+      config.onDataPointClick ||
+      config.enableBrush ||
+      config.onBrushSelection ||
+      hasSlider ||
+      (config.measureFormat?.unit && config.dashboardSurface) ||
+      needsHiddenLegend ||
+      config.showGrid === false
+    )
+      return null;
+    return mapPlotConfig(config, resolveChartPalette(config));
+  }, [config]);
 
   const showToolbar = config.showToolbar !== false && config.chartType !== 'pie' && config.chartType !== 'donut';
 
@@ -1093,7 +1113,13 @@ const AdvancedChart: React.FC<AdvancedChartProps> = ({ config, className, style 
           transformOrigin: 'center center',
         }}
       >
-        {renderChart()}
+        <GPTVisChart
+          config={gptVisConfig}
+          height={config.height || 300}
+          width={config.width}
+          theme={config.visualTheme?.mode}
+          fallback={gptVisConfig ? undefined : renderLegacyChart()}
+        />
       </div>
 
       {/* Zoom indicator */}

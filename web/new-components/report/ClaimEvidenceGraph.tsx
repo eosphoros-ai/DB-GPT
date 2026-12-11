@@ -2,7 +2,7 @@ import i18n from '@/app/i18n';
 import type { BackEndChartType } from '@/components/chart/autoChart/helpers';
 import ChartView from '@/components/chat/chat-content/chart-view';
 import type { ReportArtifact, ReportRun } from '@/types/report';
-import type { Datum } from '@antv/ava';
+import type { Datum } from '@antv/ava-legacy';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { artifactTitle } from './artifact-title';
 import { useInternalManifests } from './use-internal-manifests';
