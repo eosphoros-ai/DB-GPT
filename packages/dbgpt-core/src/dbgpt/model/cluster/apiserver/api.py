@@ -356,9 +356,7 @@ class APIServer(BaseComponent):
             )
             yield transform_to_sse(chunk)
 
-            delta_text = ""
             previous_text = ""
-            thinking_text = ""
             previous_thinking_text = ""
             full_text = ""
 
@@ -386,6 +384,8 @@ class APIServer(BaseComponent):
                     yield transform_to_sse(model_output.to_dict())
                     yield transform_to_sse("[DONE]")
                     return
+                delta_text = None
+                thinking_text = None
                 if model_output.has_text:
                     full_text = model_output.text
                     decoded_unicode = model_output.text.replace("\ufffd", "")
@@ -422,19 +422,30 @@ class APIServer(BaseComponent):
                     )
                 else:
                     usage = UsageInfo()
+                delta = DeltaMessage(
+                    content=delta_text, reasoning_content=thinking_text
+                )
+                if model_output.tool_calls:
+                    delta.tool_calls = [
+                        dict(tool_call, index=index)
+                        for index, tool_call in enumerate(model_output.tool_calls)
+                    ]
                 choice_data = ChatCompletionResponseStreamChoice(
                     index=i,
-                    delta=DeltaMessage(
-                        content=delta_text, reasoning_content=thinking_text
-                    ),
+                    delta=delta,
                     finish_reason=model_output.finish_reason,
                 )
                 chunk = ChatCompletionStreamResponse(
                     id=id, choices=[choice_data], model=model_name or "", usage=usage
                 )
-                if delta_text is None and thinking_text is None:
+                if (
+                    delta_text is None
+                    and thinking_text is None
+                    and not delta.tool_calls
+                ):
                     if model_output.finish_reason is not None:
                         finish_stream_events.append(chunk)
+                        continue
                     if not has_usage:
                         continue
 
@@ -491,6 +502,7 @@ class APIServer(BaseComponent):
                         role="assistant",
                         content=model_output.text,
                         reasoning_content=model_output.thinking_text,
+                        tool_calls=model_output.tool_calls,
                     ),
                     finish_reason=model_output.finish_reason or "stop",
                 )

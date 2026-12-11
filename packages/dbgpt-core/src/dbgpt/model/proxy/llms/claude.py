@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 from concurrent.futures import Executor
@@ -34,8 +35,62 @@ from dbgpt.util.i18n_utils import _
 
 if TYPE_CHECKING:
     from anthropic import AsyncAnthropic, ProxiesTypes
+    from anthropic.types import Message
 
 logger = logging.getLogger(__name__)
+
+
+_STOP_REASONS = {
+    "end_turn": "stop",
+    "stop_sequence": "stop",
+    "max_tokens": "length",
+    "model_context_window_exceeded": "length",
+    "tool_use": "tool_calls",
+    "refusal": "content_filter",
+}
+
+
+def _to_finish_reason(stop_reason: Optional[str]) -> Optional[str]:
+    """Map an Anthropic ``stop_reason`` to a chat/completions ``finish_reason``."""
+    if stop_reason is None:
+        return None
+    return _STOP_REASONS.get(stop_reason, "stop")
+
+
+def _claude_usage(response: "Message") -> Optional[Dict[str, int]]:
+    if response.usage:
+        return {
+            "prompt_tokens": response.usage.input_tokens,
+            "completion_tokens": response.usage.output_tokens,
+        }
+    return None
+
+
+def _claude_output(response: "Message") -> ModelOutput:
+    text = "".join(block.text for block in response.content if block.type == "text")
+    tool_calls = None
+    if response.stop_reason == "tool_use":
+        tool_calls = [
+            {
+                "id": block.id,
+                "type": "function",
+                "function": {
+                    "name": block.name,
+                    "arguments": json.dumps(block.input, ensure_ascii=False),
+                },
+            }
+            for block in response.content
+            if block.type == "tool_use"
+        ]
+        if not tool_calls:
+            raise ValueError("Claude stopped for tool use without a tool call")
+    return ModelOutput(
+        text=text,
+        error_code=0,
+        finish_reason=_to_finish_reason(response.stop_reason),
+        usage=_claude_usage(response),
+        tool_calls=tool_calls,
+    )
 
 
 @auto_register_resource(
@@ -225,22 +280,9 @@ class ClaudeLLMClient(ProxyLLMClient):
                 messages=messages,
                 **payload,
             )
-            usage = None
-            finish_reason = response.stop_reason
-            if response.usage:
-                usage = {
-                    "prompt_tokens": response.usage.input_tokens,
-                    "completion_tokens": response.usage.output_tokens,
-                }
-            response_content = response.content
-            if not response_content:
+            if not response.content:
                 raise ValueError("Response content is empty")
-            return ModelOutput(
-                text=response_content[0].text,
-                error_code=0,
-                finish_reason=finish_reason,
-                usage=usage,
-            )
+            return _claude_output(response)
         except Exception as e:
             return ModelOutput(
                 text=f"**Claude Generate Error, Please CheckErrorInfo.**: {e}",
@@ -278,12 +320,9 @@ class ClaudeLLMClient(ProxyLLMClient):
             ) as stream:
                 async for text in stream.text_stream:
                     full_text += text
-                    raw_usage = stream.current_message_snapshot.usage
-                    usage = {
-                        "prompt_tokens": raw_usage.input_tokens,
-                        "completion_tokens": raw_usage.output_tokens,
-                    }
+                    usage = _claude_usage(stream.current_message_snapshot)
                     yield ModelOutput(text=full_text, error_code=0, usage=usage)
+                yield _claude_output(await stream.get_final_message())
         except Exception as e:
             yield ModelOutput(
                 text=f"**Claude Generate Stream Error, Please CheckErrorInfo.**: {e}",
