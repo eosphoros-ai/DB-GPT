@@ -150,3 +150,14 @@ def test_db_file_path_without_directory(tmp_path, monkeypatch):
         assert list(db.get_table_names()) == []
     finally:
         db.close()
+
+
+@pytest.mark.parametrize("table_name", ["Order Details", "order"])
+def test_get_indexes_and_table_simple_info_quote_table_name(db, table_name):
+    # Table names with spaces or SQL keywords must be quoted in PRAGMA calls
+    db.run(f'CREATE TABLE "{table_name}" (id INTEGER, name TEXT);')
+    db.run(f'CREATE INDEX "idx name" ON "{table_name}"(name);')
+    assert db.get_indexes(table_name) == [
+        {"name": "idx name", "column_names": ["name"]}
+    ]
+    assert db.table_simple_info() == [f"{table_name}(id,name);"]
