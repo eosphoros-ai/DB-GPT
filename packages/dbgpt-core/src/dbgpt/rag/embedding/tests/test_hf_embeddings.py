@@ -117,14 +117,47 @@ def test_library_placeholder_allows_passage_prompt(sentence_transformer, default
     assert embeddings.client.encoded == ["passage: a doc"]
 
 
-def test_invalid_prompt_name_still_stops_pool(sentence_transformer, monkeypatch):
-    stopped = []
-    monkeypatch.setattr(sentence_transformer, "stop_multi_process_pool", stopped.append)
+@pytest.mark.parametrize("query", [False, True])
+def test_unknown_prompt_rejected_before_starting_pool(
+    sentence_transformer, monkeypatch, query
+):
+    def unexpected_pool(self):
+        pytest.fail("invalid prompt reached the pool")
+
+    monkeypatch.setattr(
+        sentence_transformer, "start_multi_process_pool", unexpected_pool
+    )
     embeddings = HuggingFaceEmbeddings(
         multi_process=True, encode_kwargs={"prompt_name": "missing"}
     )
 
-    with pytest.raises(KeyError, match="missing"):
+    with pytest.raises(ValueError, match="missing"):
+        if query:
+            embeddings.embed_query("a question")
+        else:
+            embeddings.embed_documents(["a doc"])
+
+
+def test_explicit_prompt_overrides_unknown_name_in_pool(sentence_transformer):
+    embeddings = HuggingFaceEmbeddings(
+        multi_process=True, encode_kwargs={"prompt_name": "missing", "prompt": ""}
+    )
+
+    embeddings.embed_documents(["a doc"])
+
+    assert embeddings.client.encoded == ["a doc"]
+
+
+def test_encoding_failure_still_stops_pool(sentence_transformer, monkeypatch):
+    def fail_encode(*args, **kwargs):
+        raise RuntimeError("encoding failed")
+
+    stopped = []
+    monkeypatch.setattr(sentence_transformer, "encode_multi_process", fail_encode)
+    monkeypatch.setattr(sentence_transformer, "stop_multi_process_pool", stopped.append)
+    embeddings = HuggingFaceEmbeddings(multi_process=True)
+
+    with pytest.raises(RuntimeError, match="encoding failed"):
         embeddings.embed_query("a question")
 
     assert stopped == ["pool"]

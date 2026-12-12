@@ -310,15 +310,25 @@ class HuggingFaceEmbeddings(BaseModel, Embeddings):
         sentence-transformers prompt, which is only applied when it is named.
         A prompt or prompt_name set in encode_kwargs takes precedence.
         """
+        prompts = getattr(self.client, "prompts", None) or {}
         overrides = {
             key: self.encode_kwargs[key]
             for key in ("prompt", "prompt_name")
             if key in self.encode_kwargs
         }
         if overrides:
+            # In sentence-transformers 4.1 a failed lookup can kill a worker
+            # while the parent keeps waiting for its result.
+            name = overrides.get("prompt_name")
+            if (
+                self.multi_process
+                and overrides.get("prompt") is None
+                and name is not None
+                and name not in prompts
+            ):
+                raise ValueError(f"Unknown embedding prompt name: {name!r}")
             return overrides
         configured = self.model_kwargs.get("prompts") or {}
-        prompts = getattr(self.client, "prompts", None) or {}
         for prompt_name in prompt_names:
             # Some versions add empty placeholders. Only a user-supplied
             # empty prompt should suppress both fallback and the model default.
