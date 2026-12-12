@@ -1,5 +1,6 @@
 import hashlib
 import json
+from collections import Counter
 from copy import deepcopy
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Dict, List, Optional
@@ -13,7 +14,9 @@ from .models import (
 
 
 def md5_list(values: List[str]) -> str:
-    s = ",".join([v if v is not None else "" for v in values])
+    # Serialize as a JSON list so the row count and the value boundaries are
+    # part of the hash: ["a,b"] and ["a", "b"] must not collide.
+    s = json.dumps([v if v is not None else "" for v in values], ensure_ascii=False)
     return hashlib.md5(s.encode("utf-8")).hexdigest()
 
 
@@ -66,8 +69,19 @@ def sort_columns_by_key(
     for k, col in table.items():
         if len(col) != row_count:
             raise ValueError(f"col length diff: {k}")
+    # Break ties on the key with the other columns, so that the same rows end
+    # up in the same order in both tables. The other columns are taken in the
+    # order of their sorted values, which does not depend on column names or
+    # positions.
+    others = sorted(
+        (k for k in table if k != sort_key),
+        key=lambda k: sorted("" if v is None else str(v) for v in table[k]),
+    )
+    sort_cols = [base] + [table[k] for k in others]
     indices = list(range(row_count))
-    indices.sort(key=lambda i: "" if base[i] is None else str(base[i]))
+    indices.sort(
+        key=lambda i: tuple("" if col[i] is None else str(col[i]) for col in sort_cols)
+    )
     sorted_table = {}
     for k in table.keys():
         sorted_table[k] = [table[k][i] for i in indices]
@@ -112,23 +126,21 @@ class DataCompareService:
         tgt: Dict[str, List[str]],
     ) -> DataCompareResult:
         try:
-            std_md5 = set()
-            for col_vals in std.values():
-                lst = ["" if v is None else str(v) for v in col_vals]
-                std_md5.add(md5_list(lst))
+            # Count the columns instead of collecting them in a set, so two
+            # equal standard columns need two matching target columns.
+            std_md5 = Counter(
+                md5_list(["" if v is None else str(v) for v in col_vals])
+                for col_vals in std.values()
+            )
+            tgt_md5 = Counter(
+                md5_list(["" if v is None else str(v) for v in col_vals])
+                for col_vals in tgt.values()
+            )
 
-            tgt_md5 = set()
-            for col_vals in tgt.values():
-                lst = ["" if v is None else str(v) for v in col_vals]
-                tgt_md5.add(md5_list(lst))
-
-            tgt_size = len(tgt_md5)
-            inter = tgt_md5.intersection(std_md5)
-
-            if tgt_size == len(inter) and tgt_size == len(std_md5):
+            if tgt_md5 == std_md5:
                 return DataCompareResult.right("compareResult success!")
 
-            if len(std_md5) == len(inter):
+            if not std_md5 - tgt_md5:
                 if cfg.strategy == "EXACT_MATCH":
                     return DataCompareResult.failed("compareResult failed!")
                 elif cfg.strategy == "CONTAIN_MATCH":
