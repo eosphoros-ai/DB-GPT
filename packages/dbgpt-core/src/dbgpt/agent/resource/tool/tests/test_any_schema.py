@@ -1,5 +1,6 @@
 """Public tool construction preserves Pydantic schemas without a type keyword."""
 
+import json
 from typing import Any, Literal, Type
 
 import pytest
@@ -84,6 +85,14 @@ async def test_function_tool_accepts_any_args_schema(
 
 class MixedLiteralPayload(BaseModel):
     payload: Literal[1, "cached"]
+
+
+@pytest.mark.asyncio
+async def test_mixed_literal_choices_in_default_prompt() -> None:
+    tool = FunctionTool("echo", echo, args_schema=MixedLiteralPayload)
+    prompt, _ = await tool.get_prompt()
+    (payload,) = json.loads(prompt.split("Parameters: ", 1)[1])
+    assert json.loads(payload["type"]) == {"enum": [1, "cached"]}
 
 
 class StringPayload(BaseModel):
