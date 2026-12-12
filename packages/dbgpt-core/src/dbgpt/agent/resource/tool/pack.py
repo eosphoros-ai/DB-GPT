@@ -212,7 +212,7 @@ class ToolPack(ResourcePack):
             if tl.is_async:
                 raise ToolExecutionException("Async execution is not supported")
             else:
-                return tl.execute(**arguments)
+                return tl.execute(*args, **arguments)
         except Exception as e:
             raise ToolExecutionException(f"Execution error: {str(e)}")
 
@@ -237,11 +237,11 @@ class ToolPack(ResourcePack):
             arguments = {k: v for k, v in kwargs.items()}
             arguments = self._get_call_args(arguments, tl)
             if tl.is_async:
-                return await tl.async_execute(**arguments)
+                return await tl.async_execute(*args, **arguments)
             else:
                 # Preserve ContextVars (including evidence capture) while keeping
                 # blocking tools off the event loop shared by concurrent agents.
-                return await asyncio.to_thread(tl.execute, **arguments)
+                return await asyncio.to_thread(tl.execute, *args, **arguments)
         except Exception as e:
             raise ToolExecutionException(f"Execution error: {str(e)}")
 
