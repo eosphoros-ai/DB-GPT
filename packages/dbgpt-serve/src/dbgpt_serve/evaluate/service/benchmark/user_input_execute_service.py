@@ -2,6 +2,7 @@
 import json
 import logging
 import os
+import re
 from typing import Dict, List, Optional, Union
 
 from dbgpt_serve.evaluate.db.benchmark_db import BenchmarkResultDao
@@ -32,6 +33,19 @@ from .models import (
 from .sql_guard import validate_read_only_sql
 
 logger = logging.getLogger(__name__)
+
+# A fenced block such as ```sql ... ``` in the model reply.
+_SQL_CODE_BLOCK_PATTERN = re.compile(r"```[^\n`]*\n?(.*?)```", re.DOTALL)
+# A code block body that already starts with the statement.
+_SQL_LEADING_KEYWORD_PATTERN = re.compile(r"\s*(?:WITH|SELECT)\b", re.IGNORECASE)
+# "WITH name AS (", "WITH RECURSIVE name(col) AS (" or "WITH name AS
+# MATERIALIZED (", not the English word "with".
+_SQL_CTE_START_PATTERN = re.compile(
+    r"\bWITH\s+(?:RECURSIVE\s+)?(?:\"[^\"]+\"|`[^`]+`|\[[^\]]+\]|\w+)\s*"
+    r"(?:\([^)]*\)\s*)?AS\s*(?:(?:NOT\s+)?MATERIALIZED\s*)?\(",
+    re.IGNORECASE,
+)
+_SQL_SELECT_START_PATTERN = re.compile(r"\bSELECT\b", re.IGNORECASE)
 
 
 class UserInputExecuteService:
@@ -366,50 +380,50 @@ class UserInputExecuteService:
     def _extract_sql_content(self, content: str) -> str:
         """
         Extract Execute SQL from the LLM response content.
+
+        A fenced code block is preferred, so prose around it (for example
+        "customers with more than 5 orders") is never taken as the start of
+        the statement. Without a block, the statement starts at the first CTE
+        ``WITH`` or ``SELECT`` keyword.
         """
         if not content:
             return ""
 
-        content_upper = content.upper()
+        for block in _SQL_CODE_BLOCK_PATTERN.findall(content):
+            sql = self._sql_from_text(block, in_code_block=True)
+            if sql:
+                return sql
 
-        if "WITH" in content_upper:
-            # 包含 with
-            with_before_upper = content_upper.split("WITH", 1)[0]
-            with_before_lower = content.split("with", 1)[0]
-            with_before = (
-                with_before_lower if "WITH" in with_before_upper else with_before_upper
-            )
-            # 删除with 前面的语句
-            sql = content[len(with_before) :]
-            # 删除最后一个markdown格式之后的数据
-            if "```" in sql.upper():
-                sql = sql.split("```", 1)[0]
-            # 删除qwen72b 模型输出的多余字符
-            if '"}]' in sql:
-                sql = sql.rsplit('"}]', 1)[0]
-            return sql.strip()
-        else:
-            # 不包含 with，那就看是否包含 Select
-            if "SELECT" in content_upper:
-                select_before_upper = content_upper.split("SELECT", 1)[0]
-                select_before_lower = content.split("select", 1)[0]
-                select_before = (
-                    select_before_lower
-                    if "SELECT" in select_before_upper
-                    else select_before_upper
-                )
-                # 删除select 前面的语句
-                sql = content[len(select_before) :]
-                # 删除最后一个markdown格式之后的数据
-                if "```" in sql.upper():
-                    sql = sql.split("```", 1)[0]
-                # 删除qwen72b 模型输出的多余字符
-                if '"}]' in sql:
-                    sql = sql.rsplit('"}]', 1)[0]
-                return sql.strip()
-            else:
-                logger.error(f"error sql format! content : {content}")
-                return content.strip()
+        sql = self._sql_from_text(content)
+        if sql:
+            return sql
+        logger.error(f"error sql format! content : {content}")
+        return content.strip()
+
+    @staticmethod
+    def _sql_from_text(text: str, in_code_block: bool = False) -> str:
+        """Return the statement starting at the first CTE or SELECT keyword.
+
+        A code block that starts with WITH or SELECT is taken whole, so CTE
+        forms the pattern below does not know are kept.
+        """
+        match = None
+        if in_code_block:
+            match = _SQL_LEADING_KEYWORD_PATTERN.match(text)
+        if not match:
+            match = _SQL_CTE_START_PATTERN.search(text)
+        if not match:
+            match = _SQL_SELECT_START_PATTERN.search(text)
+        if not match:
+            return ""
+        sql = text[match.start() :]
+        # 删除最后一个markdown格式之后的数据
+        if "```" in sql:
+            sql = sql.split("```", 1)[0]
+        # 删除qwen72b 模型输出的多余字符
+        if '"}]' in sql:
+            sql = sql.rsplit('"}]', 1)[0]
+        return sql.strip()
 
     def _process_sql_db_schema(self, sql: str) -> str:
         """
