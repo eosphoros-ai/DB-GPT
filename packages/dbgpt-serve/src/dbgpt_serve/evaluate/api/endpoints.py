@@ -3,7 +3,7 @@ import logging
 from functools import cache
 from typing import List, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from fastapi.security.http import HTTPAuthorizationCredentials, HTTPBearer
 
@@ -36,7 +36,11 @@ global_system_app: Optional[SystemApp] = None
 logger = logging.getLogger(__name__)
 
 
-def _run_benchmark_task_sync(service: BenchmarkService, request: BenchmarkServeRequest):
+def _run_benchmark_task_sync(
+    service: BenchmarkService,
+    request: BenchmarkServeRequest,
+    owner: Optional[str] = None,
+):
     """同步执行benchmark任务的辅助函数，用于在后台任务中运行"""
     try:
         # 创建新的事件循环来运行异步任务
@@ -60,6 +64,7 @@ def _run_benchmark_task_sync(service: BenchmarkService, request: BenchmarkServeR
                     parse_strategy=request.parse_strategy,
                     response_mapping=request.response_mapping,
                     evaluation_env=request.evaluation_env,
+                    user_name=owner,
                 )
             )
             logger.info(f"Benchmark task run sync finish, request: {request}")
@@ -157,6 +162,52 @@ async def check_api_key(
         return None
 
 
+def get_benchmark_caller(
+    user_id: Optional[str] = Header(None),
+    _checked_key: Optional[str] = Depends(check_api_key),
+    service: Service = Depends(get_service),
+) -> str:
+    """Resolve the benchmark caller identity on the server.
+
+    The identity comes from the ``user-id`` header the stock web client
+    sends on every request (see ``web/client/api/index.ts``); it is never
+    taken from the request body or the evaluate code. When the deployment
+    configures API keys, a missing or blank header is a 401, mirroring
+    ``dbgpt_serve.session_file.api.endpoints.get_authenticated_owner``.
+    Without configured keys (the default lightweight deployment) a missing
+    header falls back to the codebase-wide shared owner ``"001"``,
+    matching ``dbgpt_serve.utils.auth.get_user_from_headers``.
+
+    The resolved identity is capped at 100 characters so it always fits
+    the ``user_id`` column it is recorded in at task creation time.
+    """
+    owner = user_id.strip() if user_id else ""
+    if not owner:
+        if service.config.api_keys:
+            raise HTTPException(
+                status_code=401,
+                detail="An authenticated owner is required.",
+            )
+        owner = "001"
+    if len(owner) > 100:
+        raise HTTPException(
+            status_code=401,
+            detail="The authenticated owner is invalid.",
+        )
+    return owner
+
+
+def _record_owner(entity) -> str:
+    """Owner recorded on a benchmark record.
+
+    Records created before owner tracking carry no owner; they belong to
+    the shared default owner ``"001"``.
+    """
+    return (
+        getattr(entity, "user_name", None) or getattr(entity, "user_id", None) or "001"
+    )
+
+
 @router.get("/health", dependencies=[Depends(check_api_key)])
 async def health():
     """Health check endpoint"""
@@ -202,10 +253,28 @@ async def evaluation(
 
 @router.get("/benchmark/result/{evaluate_code}", dependencies=[Depends(check_api_key)])
 async def get_compare_run_detail(
-    evaluate_code: str, service: BenchmarkService = Depends(get_benchmark_service)
+    evaluate_code: str,
+    service: BenchmarkService = Depends(get_benchmark_service),
+    owner: str = Depends(get_benchmark_caller),
 ):
+    entity = service.get_benchmark_by_evaluate_code(evaluate_code)
     dao = BenchmarkResultDao()
     summaries = dao.list_summaries_by_task(evaluate_code, limit=10000, offset=0)
+    if entity is not None:
+        # The caller identity is derived on the server (see
+        # get_benchmark_caller); a record is only visible to its owner.
+        if _record_owner(entity) != owner:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Benchmark result not found for code: {evaluate_code}",
+            )
+    elif summaries:
+        # Result rows exist but the owning record is gone: fail closed
+        # instead of returning another user's data.
+        raise HTTPException(
+            status_code=404,
+            detail=f"Benchmark result not found for code: {evaluate_code}",
+        )
     if not summaries:
         return Result.succ(
             {
@@ -215,7 +284,6 @@ async def get_compare_run_detail(
                 "cotTokens": {"total": 0, "byModel": {}},
             }
         )
-    entity = service.get_benchmark_by_evaluate_code(evaluate_code)
 
     detail_list = []
     total_counts = {"right": 0, "wrong": 0, "failed": 0, "exception": 0}
@@ -258,6 +326,7 @@ async def execute_benchmark_task(
     request: BenchmarkServeRequest,
     background_tasks: BackgroundTasks,
     service: BenchmarkService = Depends(get_benchmark_service),
+    owner: str = Depends(get_benchmark_caller),
 ) -> Result:
     """execute benchmark task
 
@@ -268,7 +337,7 @@ async def execute_benchmark_task(
     Returns:
         Result: The response
     """
-    background_tasks.add_task(_run_benchmark_task_sync, service, request)
+    background_tasks.add_task(_run_benchmark_task_sync, service, request, owner)
 
     # 立即返回成功响应
     return Result.succ(
