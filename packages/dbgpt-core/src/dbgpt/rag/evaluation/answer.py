@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import math
 from abc import abstractmethod
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Type
 
@@ -54,6 +55,9 @@ Example Response:
 """
 
 
+DEFAULT_ANSWER_RELEVANCY_SCORE_RANGE: Tuple[float, float] = (0.0, 5.0)
+
+
 class LLMEvaluationMetric(EvaluationMetric):
     """LLM Relevancy metric."""
 
@@ -96,7 +100,19 @@ class LLMEvaluationMetric(EvaluationMetric):
                 score=0.0,
             )
         evaluate_result = await self._generate_llm_result(query, prediction, contexts)
-        score, feedback = self._parse_evaluate_response(evaluate_result)
+        try:
+            score, feedback = self._parse_evaluate_response(evaluate_result)
+        except ValueError as e:
+            # Keep an unusable judge reply apart from a real low score.
+            logger.warning(f"Unusable evaluation reply: {e}")
+            return EvaluationResult(
+                query=query,
+                prediction=prediction,
+                contexts=contexts,
+                score=None,
+                passing=False,
+                feedback=str(e),
+            )
         return EvaluationResult(
             query=query,
             prediction=prediction,
@@ -139,7 +155,11 @@ class LLMEvaluationMetric(EvaluationMetric):
     def _parse_evaluate_response(
         self, response: str, limit: Optional[int] = None
     ) -> Tuple[Any, Any]:
-        """Parse llm evaluate response."""
+        """Parse llm evaluate response.
+
+        Raises:
+            ValueError: If the response holds no usable score.
+        """
 
 
 class AnswerRelevancyMetric(LLMEvaluationMetric):
@@ -152,6 +172,7 @@ class AnswerRelevancyMetric(LLMEvaluationMetric):
         llm_client: LLMClient,
         model_name: Optional[str] = None,
         prompt_template: Optional[str] = None,
+        score_range: Optional[Tuple[float, float]] = None,
     ):
         """Create a AnswerRelevancyMetric with llm_client.
 
@@ -159,7 +180,15 @@ class AnswerRelevancyMetric(LLMEvaluationMetric):
             llm_client(LLMClient): The llm client to use for evaluation.
             model_name(str): The model name to use for evaluation.
             prompt_template(Optional[str]): The prompt template to use for evaluation.
+            score_range(Optional[Tuple[float, float]]): The lowest and highest
+                score the prompt allows. A score outside it is reported as an
+                unusable reply. Defaults to 0 to 5 with the built-in prompt and
+                to no range check with a custom prompt, which may use another
+                scale.
         """
+        if score_range is None and prompt_template is None:
+            score_range = DEFAULT_ANSWER_RELEVANCY_SCORE_RANGE
+        self._score_range = score_range
         self._llm_client = llm_client
         self._model_name = model_name
         self._prompt_template = (
@@ -170,19 +199,25 @@ class AnswerRelevancyMetric(LLMEvaluationMetric):
     def _parse_evaluate_response(
         self, text: str, limit: Optional[int] = None
     ) -> Tuple[Any, Any]:
-        parts = text.split("\\n", 1)
-        score = parts[0].strip()
-        try:
-            score = float(score)  # type: ignore # noqa
-        except ValueError as e:
-            logger.error(f"Error converting \\n score to float: {e}")
-            parts = text.split("\n", 1)
-            score = parts[0].strip()
+        # The score is on the first line. Some models write a literal "\\n"
+        # instead of a line break.
+        for separator in ("\\n", "\n"):
+            parts = text.split(separator, 1)
             try:
-                score = float(score)  # type: ignore # noqa
-            except ValueError as e:
-                logger.error(f"Error converting score to float: {e}")
-                return 0.0, "parse score float error."
+                score = float(parts[0].strip())
+                break
+            except ValueError:
+                continue
+        else:
+            raise ValueError(f"Evaluation reply has no numeric score: {text[:200]!r}")
+        if not math.isfinite(score):
+            raise ValueError(f"Evaluation score is not a finite number: {score}")
+        if self._score_range is not None:
+            low, high = self._score_range
+            if not low <= score <= high:
+                raise ValueError(
+                    f"Evaluation score {score} is outside the range {low} to {high}"
+                )
         feedback = parts[1].strip() if len(parts) > 1 else None
         return score, feedback
 
@@ -277,7 +312,13 @@ class AnswerEvaluatorOperator(JoinOperator[List[EvaluationResult]]):
             contexts = [contexts]
         tasks = []
         for metric in self.evaluation_metrics:
-            tasks.append(metric.compute(query, prediction, contexts))  # type: ignore # noqa
+            tasks.append(
+                metric.compute(
+                    prediction=prediction,  # type: ignore[arg-type]
+                    contexts=contexts,
+                    query=query,
+                )
+            )
         task_results = await asyncio.gather(*tasks)
         results = []
         for result, metric in zip(task_results, self.evaluation_metrics):
