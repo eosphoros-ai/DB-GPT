@@ -428,7 +428,8 @@ def _parse_args_from_schema(args_schema: Type[BaseModel]) -> Dict[str, ToolParam
         elif "$ref" in value:
             param_type = "object"
         else:
-            raise ValueError(f"Invalid schema for {key}")
+            # A valid schema can omit type; json_schema retains its constraints.
+            param_type = "any"
         param_description = value.get("description", param_title)
         param_default = value.get("default", _MISSING)
         param_required = key in full_schema.get("required", [])
