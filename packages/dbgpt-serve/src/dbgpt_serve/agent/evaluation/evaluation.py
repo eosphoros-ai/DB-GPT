@@ -103,7 +103,9 @@ class AgentEvaluatorOperator(JoinOperator[List[EvaluationResult]]):
         prediction = prediction_result.get(EVALUATE_FILE_COL_PREDICTION, None)
         prediction_cost = prediction_result.get(EVALUATE_FILE_COL_PREDICTION_COST, None)
         for metric in self.evaluation_metrics:
-            tasks.append(metric.compute(prediction, contexts))
+            tasks.append(
+                metric.compute(prediction=prediction, contexts=contexts, query=query)
+            )
         task_results = await asyncio.gather(*tasks)
         results = []
         for result, metric in zip(task_results, self.evaluation_metrics):
