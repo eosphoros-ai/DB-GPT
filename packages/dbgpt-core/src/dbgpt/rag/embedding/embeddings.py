@@ -290,11 +290,15 @@ class HuggingFaceEmbeddings(BaseModel, Embeddings):
         prompt_kwargs = self._prompt_kwargs(prompt_names)
         if self.multi_process:
             pool = self.client.start_multi_process_pool()
-            embeddings = self.client.encode_multi_process(texts, pool, **prompt_kwargs)
-            sentence_transformers.SentenceTransformer.stop_multi_process_pool(pool)
+            try:
+                embeddings = self.client.encode_multi_process(
+                    texts, pool, **prompt_kwargs
+                )
+            finally:
+                sentence_transformers.SentenceTransformer.stop_multi_process_pool(pool)
         else:
             embeddings = self.client.encode(
-                texts, **prompt_kwargs, **self.encode_kwargs
+                texts, **(prompt_kwargs | self.encode_kwargs)
             )
 
         return embeddings.tolist()
@@ -306,10 +310,20 @@ class HuggingFaceEmbeddings(BaseModel, Embeddings):
         sentence-transformers prompt, which is only applied when it is named.
         A prompt or prompt_name set in encode_kwargs takes precedence.
         """
-        if "prompt" in self.encode_kwargs or "prompt_name" in self.encode_kwargs:
-            return {}
+        overrides = {
+            key: self.encode_kwargs[key]
+            for key in ("prompt", "prompt_name")
+            if key in self.encode_kwargs
+        }
+        if overrides:
+            return overrides
+        configured = self.model_kwargs.get("prompts") or {}
         prompts = getattr(self.client, "prompts", None) or {}
         for prompt_name in prompt_names:
+            # Some versions add empty placeholders. Only a user-supplied
+            # empty prompt should suppress both fallback and the model default.
+            if configured.get(prompt_name) == "":
+                return {"prompt": ""}
             if prompts.get(prompt_name):
                 return {"prompt_name": prompt_name}
         return {}

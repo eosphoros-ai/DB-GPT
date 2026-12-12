@@ -28,6 +28,8 @@ class FakeSentenceTransformer:
     def __init__(self, model_name_or_path=None, cache_folder=None, **kwargs):
         self.encoded = []
         self.pooled = []
+        self.prompts = {**self.prompts, **kwargs.get("prompts", {})}
+        self.default_prompt_name = kwargs.get("default_prompt_name")
 
     def start_multi_process_pool(self):
         return "pool"
@@ -38,9 +40,11 @@ class FakeSentenceTransformer:
 
     def encode_multi_process(self, sentences, pool, prompt_name=None, **kwargs):
         self.pooled.append(prompt_name)
-        return self.encode(sentences, prompt_name=prompt_name)
+        return self.encode(sentences, prompt_name=prompt_name, **kwargs)
 
     def encode(self, sentences, prompt_name=None, prompt=None, **kwargs):
+        if prompt_name is None:
+            prompt_name = self.default_prompt_name
         if prompt is None and prompt_name is not None:
             prompt = self.prompts[prompt_name]
         single = isinstance(sentences, str)
@@ -87,6 +91,45 @@ def test_documents_use_the_model_document_prompt(sentence_transformer):
     ]
 
 
+@pytest.mark.parametrize("multi_process", [False, True])
+def test_explicit_empty_prompt_disables_fallback(sentence_transformer, multi_process):
+    embeddings = HuggingFaceEmbeddings(
+        model_kwargs={
+            "prompts": {"document": "", "passage": "passage: ", "query": ""},
+            "default_prompt_name": "passage",
+        },
+        multi_process=multi_process,
+    )
+
+    embeddings.embed_documents(["a doc"])
+    embeddings.embed_query("a question")
+
+    assert embeddings.client.encoded == ["a doc", "a question"]
+
+
+@pytest.mark.parametrize("default_value", ["", None])
+def test_library_placeholder_allows_passage_prompt(sentence_transformer, default_value):
+    sentence_transformer.prompts = {"document": default_value, "passage": "passage: "}
+    embeddings = HuggingFaceEmbeddings()
+
+    embeddings.embed_documents(["a doc"])
+
+    assert embeddings.client.encoded == ["passage: a doc"]
+
+
+def test_invalid_prompt_name_still_stops_pool(sentence_transformer, monkeypatch):
+    stopped = []
+    monkeypatch.setattr(sentence_transformer, "stop_multi_process_pool", stopped.append)
+    embeddings = HuggingFaceEmbeddings(
+        multi_process=True, encode_kwargs={"prompt_name": "missing"}
+    )
+
+    with pytest.raises(KeyError, match="missing"):
+        embeddings.embed_query("a question")
+
+    assert stopped == ["pool"]
+
+
 def test_multi_process_queries_use_the_pool_and_the_query_prompt(
     sentence_transformer,
 ):
@@ -113,11 +156,13 @@ def test_models_without_prompts_are_unchanged(sentence_transformer):
     assert embeddings.client.encoded == ["a question", "a doc"]
 
 
-def test_prompt_in_encode_kwargs_takes_precedence(sentence_transformer):
+@pytest.mark.parametrize("multi_process", [False, True])
+def test_prompt_in_encode_kwargs_takes_precedence(sentence_transformer, multi_process):
     sentence_transformer.prompts = QWEN3_PROMPTS
     embeddings = HuggingFaceEmbeddings(
         model_name="Qwen/Qwen3-Embedding-0.6B",
         encode_kwargs={"prompt": "Instruct: Find SQL tables\nQuery:"},
+        multi_process=multi_process,
     )
 
     embeddings.embed_query("orders by month")
