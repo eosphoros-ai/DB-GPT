@@ -507,3 +507,21 @@ async def test_parameter_descriptions(
 async def test__update_all_worker_params():
     # TODO
     pass
+
+
+def test_worker_displays_only_public_output(capsys):
+    from dbgpt.core import ModelInferenceMetrics, ModelOutput
+    from dbgpt.model.cluster.worker.default_worker import DefaultModelWorker
+
+    worker = DefaultModelWorker()
+    metrics = ModelInferenceMetrics.create_metrics()
+    thinking = "Synthetic private reasoning."
+    chunk = ModelOutput.build(thinking=thinking)
+    result, _, display, metrics = worker._handle_output(chunk, "", {}, metrics, True)
+    assert result.thinking_text == thinking
+    assert display == ""
+    chunk = ModelOutput.build("cobalt", thinking)
+    result, _, display, _ = worker._handle_output(chunk, display, {}, metrics, False)
+    assert result.thinking_text == thinking
+    assert display == "cobalt"
+    assert capsys.readouterr().out == "cobalt"

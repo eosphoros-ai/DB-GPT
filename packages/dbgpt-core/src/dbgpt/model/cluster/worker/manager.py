@@ -877,7 +877,7 @@ async def generate_json_stream(params):
 
 @router.post("/worker/generate_stream")
 async def api_generate_stream(request: PromptRequest):
-    params = request.dict(exclude_none=True)
+    params = request.to_worker_params()
     span_id = root_tracer.get_current_span_id()
     if "span_id" not in params and span_id:
         params["span_id"] = span_id
@@ -887,7 +887,7 @@ async def api_generate_stream(request: PromptRequest):
 
 @router.post("/worker/generate")
 async def api_generate(request: PromptRequest):
-    params = request.dict(exclude_none=True)
+    params = request.to_worker_params()
     span_id = root_tracer.get_current_span_id()
     if "span_id" not in params and span_id:
         params["span_id"] = span_id

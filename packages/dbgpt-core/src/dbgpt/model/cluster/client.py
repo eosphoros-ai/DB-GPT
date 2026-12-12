@@ -77,7 +77,9 @@ class DefaultLLMClient(LLMClient):
         if not message_converter and self._auto_covert_message:
             message_converter = DefaultMessageConverter()
         request = await self.covert_message(request, message_converter)
-        return await self.worker_manager.generate(request.to_dict())
+        return await self.worker_manager.generate(
+            request.to_dict(include_tool_reasoning=True)
+        )
 
     async def generate_stream(
         self,
@@ -87,7 +89,9 @@ class DefaultLLMClient(LLMClient):
         if not message_converter and self._auto_covert_message:
             message_converter = DefaultMessageConverter()
         request = await self.covert_message(request, message_converter)
-        async for output in self.worker_manager.generate_stream(request.to_dict()):
+        async for output in self.worker_manager.generate_stream(
+            request.to_dict(include_tool_reasoning=True)
+        ):
             yield output
 
     async def models(self) -> List[ModelMetadata]:
