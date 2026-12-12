@@ -28,17 +28,12 @@ def df_to_markdown(df: pd.DataFrame, index=False) -> str:
     header = "| " + " | ".join(columns) + " |"
     separator = "| " + " | ".join(["---"] * len(columns)) + " |"
 
-    rows = []
-    for _, row in df.iterrows():
-        row_str = "| " + " | ".join(map(str, row.values)) + " |"
-        rows.append(row_str)
-
     if index:
         header = "| index | " + " | ".join(columns) + " |"
         separator = "| --- | " + " | ".join(["---"] * len(columns)) + " |"
-        rows = []
-        for idx, row in df.iterrows():
-            row_str = f"| {idx} | " + " | ".join(map(str, row.values)) + " |"
-            rows.append(row_str)
+
+    rows = []
+    for row in df.itertuples(index=index, name=None):
+        rows.append("| " + " | ".join(map(str, row)) + " |")
 
     return "\n".join([header, separator] + rows)
