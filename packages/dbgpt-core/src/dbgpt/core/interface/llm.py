@@ -6,6 +6,7 @@ import logging
 import time
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass, field
+from functools import cached_property
 from typing import (
     Any,
     AsyncIterator,
@@ -772,6 +773,11 @@ class ModelMetadata(BaseParameters):
         metadata={"help": "Model extra metadata"},
     )
 
+    @property
+    def model_names(self) -> List[str]:
+        """Return the names described by this metadata entry."""
+        return self.model if isinstance(self.model, list) else [self.model]
+
     @classmethod
     def from_dict(
         cls, data: dict, ignore_extra_fields: bool = False
@@ -1028,22 +1034,20 @@ class DefaultMessageConverter(MessageConverter):
         return messages
 
 
+@dataclass
+class _ModelCatalog:
+    models: List[ModelMetadata]
+    by_name: Dict[str, ModelMetadata]
+
+
 @PublicAPI(stability="beta")
 class LLMClient(ABC):
     """An abstract class for LLM client."""
 
-    # Cache the model metadata for 60 seconds
-    _MODEL_CACHE_ = TTLCache(maxsize=100, ttl=60)
-
-    @property
+    @cached_property
     def cache(self) -> collections.abc.MutableMapping:
-        """Return the cache object to cache the model metadata.
-
-        You can override this property to use your own cache object.
-        Returns:
-            collections.abc.MutableMapping: The cache object.
-        """
-        return self._MODEL_CACHE_
+        """Cache model metadata for this client for 60 seconds."""
+        return TTLCache(maxsize=100, ttl=60)
 
     @abstractmethod
     async def generate(
@@ -1130,25 +1134,19 @@ class LLMClient(ABC):
         new_request.messages = new_messages
         return new_request
 
-    async def cached_models(self) -> List[ModelMetadata]:
-        """Get all the models from the cache or the llm server.
-
-        If the model metadata is not in the cache, it will be fetched from the
-        llm server.
-
-        Returns:
-            List[ModelMetadata]: A list of model metadata.
-        """
-        key = "____$llm_client_models$____"
-        if key not in self.cache:
+    async def _cached_model_catalog(self) -> _ModelCatalog:
+        key = "llm_model_catalog"
+        catalog = self.cache.get(key)
+        if catalog is None:
             models = await self.models()
-            self.cache[key] = models
-            for model in models:
-                model_metadata_key = (
-                    f"____$llm_client_models_metadata_{model.model}$____"
-                )
-                self.cache[model_metadata_key] = model
-        return self.cache[key]
+            by_name = {name: entry for entry in models for name in entry.model_names}
+            # Publish the list and its index together, including on concurrent misses.
+            catalog = self.cache.setdefault(key, _ModelCatalog(models, by_name))
+        return catalog
+
+    async def cached_models(self) -> List[ModelMetadata]:
+        """Get the ordered model list from this client's cached catalog."""
+        return (await self._cached_model_catalog()).models
 
     async def get_model_metadata(self, model: str) -> ModelMetadata:
         """Get the model metadata.
@@ -1162,11 +1160,9 @@ class LLMClient(ABC):
         Raises:
             ValueError: If the model is not found.
         """
-        model_metadata_key = f"____$llm_client_models_metadata_{model}$____"
-        if model_metadata_key not in self.cache:
-            await self.cached_models()
-        model_metadata = self.cache.get(model_metadata_key)
-        if not model_metadata:
+        catalog = await self._cached_model_catalog()
+        model_metadata = catalog.by_name.get(model)
+        if model_metadata is None:
             raise ValueError(f"Model {model} not found")
         return model_metadata
 
