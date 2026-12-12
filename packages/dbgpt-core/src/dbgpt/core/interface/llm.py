@@ -1044,6 +1044,8 @@ class _ModelCatalog:
 class LLMClient(ABC):
     """An abstract class for LLM client."""
 
+    _MODEL_CATALOG_KEY = "llm_model_catalog"
+
     @cached_property
     def cache(self) -> collections.abc.MutableMapping:
         """Cache model metadata for this client for 60 seconds."""
@@ -1098,6 +1100,10 @@ class LLMClient(ABC):
             List[ModelMetadata]: A list of model metadata.
         """
 
+    async def list_model_names(self) -> List[str]:
+        """List selectable names in the client's usual model order."""
+        return [name for entry in await self.models() for name in entry.model_names]
+
     @abstractmethod
     async def count_token(self, model: str, prompt: str) -> int:
         """Count the number of tokens in a given prompt.
@@ -1135,7 +1141,7 @@ class LLMClient(ABC):
         return new_request
 
     async def _cached_model_catalog(self) -> _ModelCatalog:
-        key = "llm_model_catalog"
+        key = self._MODEL_CATALOG_KEY
         catalog = self.cache.get(key)
         if catalog is None:
             models = await self.models()
@@ -1147,6 +1153,11 @@ class LLMClient(ABC):
     async def cached_models(self) -> List[ModelMetadata]:
         """Get the ordered model list from this client's cached catalog."""
         return (await self._cached_model_catalog()).models
+
+    async def _load_model_metadata(self, model: str) -> Optional[ModelMetadata]:
+        """Look up a cache miss. Clients with per-model discovery can query it here."""
+        catalog = await self._cached_model_catalog()
+        return catalog.by_name.get(model)
 
     async def get_model_metadata(self, model: str) -> ModelMetadata:
         """Get the model metadata.
@@ -1160,8 +1171,10 @@ class LLMClient(ABC):
         Raises:
             ValueError: If the model is not found.
         """
-        catalog = await self._cached_model_catalog()
-        model_metadata = catalog.by_name.get(model)
+        catalog = self.cache.get(self._MODEL_CATALOG_KEY)
+        if catalog is not None and model in catalog.by_name:
+            return catalog.by_name[model]
+        model_metadata = await self._load_model_metadata(model)
         if model_metadata is None:
             raise ValueError(f"Model {model} not found")
         return model_metadata

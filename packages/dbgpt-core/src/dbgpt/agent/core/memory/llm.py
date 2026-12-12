@@ -68,10 +68,10 @@ class BaseLLMCaller(BaseModel):
         Returns:
             str: model
         """
-        models = await llm_client.models()
-        if not models:
+        names = await llm_client.list_model_names()
+        if not names:
             raise ValueError("No models available.")
-        self.model = models[0].model
+        self.model = names[0]
         return self.model
 
     @staticmethod
