@@ -97,3 +97,4 @@ jobs:
             coverage-${{ matrix.python-version }}-${{ matrix.os }}.xml
             htmlcov-${{ matrix.python-version }}-${{ matrix.os }}/*
           if-no-files-found: ignore
+          overwrite: true
