@@ -1,5 +1,5 @@
-import type { Advice, AdviseParams, AdvisorConfig, ChartKnowledgeBase, Datum, FieldInfo } from '@antv/ava';
-import { Advisor, CkbConfig, DataFrame } from '@antv/ava';
+import type { Advice, AdviseParams, AdvisorConfig, ChartKnowledgeBase, Datum, FieldInfo } from '@antv/ava-legacy';
+import { Advisor, CkbConfig, DataFrame } from '@antv/ava-legacy';
 import { size } from 'lodash';
 import type { CustomAdvisorConfig, RuleConfig, Specification } from '../types';
 

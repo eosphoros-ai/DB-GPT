@@ -171,6 +171,7 @@ thirdparty
 /web/yarn.lock
 
 .idea
+.lh
 # next.js
 /web/.next/
 /web/out/

@@ -24,7 +24,7 @@ const nextConfig = {
   // Next has had the same capability built in since 13.1.
   transpilePackages: [
     "@ant-design/plots",
-    "@antv/ava",
+    "@antv/ava-legacy",
     "@berryv/g2-react",
     "@antv/g2",
     "react-syntax-highlighter",
