@@ -31,6 +31,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_OPENAI_API_BASE = "https://api.openai.com/v1"
+_NATIVE_OPENAI_DEFAULT = "gpt-6-luna"
+_COMPATIBLE_OPENAI_DEFAULT = "gpt-4o-mini"
+_LUNA_MAX_OUTPUT_TOKENS = 128_000
+
 
 def _get_field(item: Any, name: str, default: Any = None) -> Any:
     """Read a field from an object or dict (handles openai/litellm deltas)."""
@@ -187,7 +192,7 @@ class OpenAILLMClient(ProxyLLMClient):
         proxies: Optional["ProxiesTypes"] = None,
         proxy: Optional["ProxyTypes"] = None,
         timeout: Optional[int] = 240,
-        model_alias: Optional[str] = "gpt-4o-mini",
+        model_alias: Optional[str] = None,
         context_length: Optional[int] = None,
         openai_client: Optional["ClientType"] = None,
         openai_kwargs: Optional[Dict[str, Any]] = None,
@@ -214,7 +219,6 @@ class OpenAILLMClient(ProxyLLMClient):
         self._model = model
         self._proxies = proxies
         self._timeout = timeout
-        self._model_alias = model_alias
         self._context_length = context_length or 8192
         self._context_length_source = (
             "adapter_metadata" if context_length else "fallback"
@@ -222,11 +226,16 @@ class OpenAILLMClient(ProxyLLMClient):
         self._api_type = api_type
         self._client = openai_client
         self._openai_kwargs = openai_kwargs or {}
-        super().__init__(model_names=[model_alias], context_length=self._context_length)
-
-        # Prepare openai client and cache default headers
-        # It will block the main thread in some cases
+        # Inspect the resolved SDK endpoint, including environment overrides.
         _ = self.client.default_headers
+        if model_alias is None:
+            model_alias = (
+                self.default_model
+                if self._uses_native_openai()
+                else _COMPATIBLE_OPENAI_DEFAULT
+            )
+        self._model_alias = model_alias
+        super().__init__(model_names=[model_alias], context_length=self._context_length)
 
     @classmethod
     def param_class(cls) -> Type[OpenAICompatibleDeployModelParameters]:
@@ -282,12 +291,21 @@ class OpenAILLMClient(ProxyLLMClient):
             )
         return self._client
 
+    def _uses_native_openai(self) -> bool:
+        base_url = getattr(self.client, "base_url", None)
+        return (
+            self._api_type != "azure" and str(base_url).rstrip("/") == _OPENAI_API_BASE
+        )
+
     @property
     def default_model(self) -> str:
-        model = self._model
-        if not model:
-            model = "gpt-35-turbo" if self._api_type == "azure" else "gpt-4o-mini"
-        return model
+        if self._model:
+            return self._model
+        if self._api_type == "azure":
+            return "gpt-35-turbo"
+        if self._uses_native_openai():
+            return _NATIVE_OPENAI_DEFAULT
+        return _COMPATIBLE_OPENAI_DEFAULT
 
     def _build_request(
         self, request: ModelRequest, stream: Optional[bool] = False
@@ -310,6 +328,20 @@ class OpenAILLMClient(ProxyLLMClient):
             payload["tools"] = request.tools
         if request.tool_choice is not None:
             payload["tool_choice"] = request.tool_choice
+
+        if payload["model"] == _NATIVE_OPENAI_DEFAULT and self._uses_native_openai():
+            # Chat Completions tool calling on Luna requires no reasoning.
+            # Keep the existing sampling behavior for OpenAI-compatible endpoints.
+            if payload.get("tools"):
+                payload["reasoning_effort"] = "none"
+            else:
+                payload.setdefault("reasoning_effort", "none")
+            payload.pop("temperature", None)
+            payload.pop("top_p", None)
+            max_tokens = payload.pop("max_tokens", None)
+            limit = payload.get("max_completion_tokens", max_tokens)
+            if limit is not None:
+                payload["max_completion_tokens"] = min(limit, _LUNA_MAX_OUTPUT_TOKENS)
         return payload
 
     async def generate(
@@ -463,6 +495,14 @@ class OpenAILLMClient(ProxyLLMClient):
 register_proxy_model_adapter(
     OpenAILLMClient,
     supported_models=[
+        ModelMetadata(
+            model=[_NATIVE_OPENAI_DEFAULT],
+            context_length=1_050_000,
+            max_output_length=_LUNA_MAX_OUTPUT_TOKENS,
+            description="OpenAI's fast GPT-6 model for text and image inputs",
+            link="https://developers.openai.com/api/docs/models/gpt-6-luna",
+            function_calling=True,
+        ),
         ModelMetadata(
             model=[
                 "gpt-4o",
