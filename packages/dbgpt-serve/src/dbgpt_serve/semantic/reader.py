@@ -166,7 +166,9 @@ class SemanticReader:
             )
         if not metric or metric.ds_id != context["ds_id"]:
             return {**context, "status": "not_found", "metric": None}
-        if metric.status != "published" or not metric.publish_version:
+        if not metric.publish_version or (
+            version is None and metric.status != "published"
+        ):
             return {
                 **context,
                 "status": "not_published",
