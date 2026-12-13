@@ -18,6 +18,6 @@ persist_path = "pilot/data"
 
 [models]
 [[models.llms]]
-name = "${env:LLM_MODEL_NAME:-deepseek-ai/DeepSeek-V3.1-Terminus}"
+name = "${env:LLM_MODEL_NAME:-deepseek-ai/deepseek-v4-flash}"
 provider = "${env:LLM_MODEL_PROVIDER:-proxy/atlascloud}"
 api_key = "${env:ATLASCLOUD_API_KEY}"

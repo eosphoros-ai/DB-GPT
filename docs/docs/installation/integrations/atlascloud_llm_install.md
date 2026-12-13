@@ -8,7 +8,7 @@
 2. Set the environment variable `ATLASCLOUD_API_KEY` with your key.
 3. Use the `configs/dbgpt-proxy-atlascloud.toml` configuration when starting DB-GPT.
 
-Model ids keep their vendor prefix — `deepseek-ai/DeepSeek-V3.1-Terminus`, `zai-org/glm-4.7`, `moonshotai/kimi-k2.6`, `Qwen/Qwen3-235B-A22B-Instruct-2507` — so set `LLM_MODEL_NAME` to the id exactly as the catalog lists it.
+Model ids keep their vendor prefix — `deepseek-ai/deepseek-v4-flash`, `zai-org/glm-5`, `moonshotai/kimi-k2.6`, `qwen/qwen3.6-plus` — so set `LLM_MODEL_NAME` to the id exactly as the catalog lists it.
 
 The catalog endpoint is public, so you can list the available ids without a key:
 

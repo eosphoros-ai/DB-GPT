@@ -34,6 +34,16 @@ class TestAtlasCloudRegistration:
         metadata = {m: meta for meta in adapter.supported_models() for m in meta.model}
         assert metadata["deepseek-ai/deepseek-v4-pro"].context_length == 1_048_576
 
+    def test_default_model_is_a_registered_model(self):
+        from dbgpt.model.adapter.base import get_model_adapter
+        from dbgpt.model.proxy.llms.atlascloud import _ATLASCLOUD_DEFAULT_MODEL
+
+        adapter = get_model_adapter("proxy/atlascloud", _ATLASCLOUD_DEFAULT_MODEL)
+        assert adapter is not None
+        metadata = {m: meta for meta in adapter.supported_models() for m in meta.model}
+        assert _ATLASCLOUD_DEFAULT_MODEL in metadata
+        assert metadata[_ATLASCLOUD_DEFAULT_MODEL].context_length == 1_048_576
+
 
 class TestAtlasCloudClient:
     def test_missing_api_key_raises(self):
@@ -49,7 +59,7 @@ class TestAtlasCloudClient:
 
         assert client._init_params.api_key == "env-key"
         assert client._init_params.api_base == "https://api.atlascloud.ai/v1"
-        assert client.default_model == "deepseek-ai/DeepSeek-V3.1-Terminus"
+        assert client.default_model == "deepseek-ai/deepseek-v4-flash"
         assert client.context_length == 128 * 1024
 
     @pytest.mark.parametrize(

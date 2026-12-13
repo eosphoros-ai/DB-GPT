@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     ClientType = Union[AsyncAzureOpenAI, AsyncOpenAI]
 
 
-_ATLASCLOUD_DEFAULT_MODEL = "deepseek-ai/DeepSeek-V3.1-Terminus"
+_ATLASCLOUD_DEFAULT_MODEL = "deepseek-ai/deepseek-v4-flash"
 
 
 @auto_register_resource(
@@ -86,7 +86,7 @@ class AtlasCloudLLMClient(OpenAILLMClient):
     Atlas Cloud serves models from DeepSeek, Qwen, Moonshot, Z.AI, Anthropic,
     OpenAI and others behind a single OpenAI-compatible endpoint and API key.
     Model ids keep their vendor prefix, for example
-    ``deepseek-ai/DeepSeek-V3.1-Terminus``, ``zai-org/glm-4.7`` or
+    ``deepseek-ai/deepseek-v4-flash``, ``zai-org/glm-5`` or
     ``moonshotai/kimi-k2.6``.
     """
 
@@ -177,19 +177,11 @@ class AtlasCloudLLMClient(OpenAILLMClient):
 
 # Context and output lengths below are the values the gateway's public catalog
 # (GET https://api.atlascloud.ai/v1/models) reports for each model, read
-# 2026-10-05. `function_calling` mirrors whether the catalog lists `tools` in
-# the model's supported features.
+# 2026-10-05 and re-checked 2026-12-14. `function_calling` mirrors whether the
+# catalog lists `tools` in the model's supported features.
 register_proxy_model_adapter(
     AtlasCloudLLMClient,
     supported_models=[
-        ModelMetadata(
-            model=["deepseek-ai/DeepSeek-V3.1", "deepseek-ai/DeepSeek-V3.1-Terminus"],
-            context_length=131_072,
-            max_output_length=65_536,
-            description="DeepSeek V3.1 models served by Atlas Cloud",
-            link="https://atlascloud.ai/models",
-            function_calling=True,
-        ),
         ModelMetadata(
             model=["deepseek-ai/DeepSeek-V3.2-Exp", "deepseek-ai/deepseek-v3.2"],
             context_length=163_840,
@@ -210,10 +202,10 @@ register_proxy_model_adapter(
             function_calling=True,
         ),
         ModelMetadata(
-            model=["Qwen/Qwen3-235B-A22B-Instruct-2507"],
-            context_length=131_072,
-            max_output_length=131_072,
-            description="Qwen3 models served by Atlas Cloud",
+            model=["qwen/qwen3.6-plus"],
+            context_length=1_000_000,
+            max_output_length=65_536,
+            description="Qwen3.6 models served by Atlas Cloud",
             link="https://atlascloud.ai/models",
             function_calling=True,
         ),
@@ -238,7 +230,7 @@ register_proxy_model_adapter(
             function_calling=True,
         ),
         ModelMetadata(
-            model=["zai-org/GLM-4.6", "zai-org/glm-4.7", "zai-org/glm-5"],
+            model=["zai-org/glm-5"],
             context_length=202_752,
             max_output_length=202_752,
             description="Z.AI GLM models served by Atlas Cloud",
