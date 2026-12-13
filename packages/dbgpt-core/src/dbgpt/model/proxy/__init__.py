@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from dbgpt.model.proxy.llms.aimlapi import AimlapiLLMClient
+    from dbgpt.model.proxy.llms.bf16 import BF16LLMClient
     from dbgpt.model.proxy.llms.burncloud import BurnCloudLLMClient
     from dbgpt.model.proxy.llms.chatgpt import OpenAILLMClient
     from dbgpt.model.proxy.llms.claude import ClaudeLLMClient
@@ -35,6 +36,7 @@ if TYPE_CHECKING:
 def __lazy_import(name):
     module_path = {
         "OpenAILLMClient": "dbgpt.model.proxy.llms.chatgpt",
+        "BF16LLMClient": "dbgpt.model.proxy.llms.bf16",
         "BurnCloudLLMClient": "dbgpt.model.proxy.llms.burncloud",
         "ClaudeLLMClient": "dbgpt.model.proxy.llms.claude",
         "GeminiLLMClient": "dbgpt.model.proxy.llms.gemini",
@@ -76,6 +78,7 @@ def __getattr__(name):
 
 __all__ = [
     "OpenAILLMClient",
+    "BF16LLMClient",
     "BurnCloudLLMClient",
     "ClaudeLLMClient",
     "GeminiLLMClient",

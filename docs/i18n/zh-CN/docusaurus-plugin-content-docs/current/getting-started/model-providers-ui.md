@@ -26,13 +26,13 @@ import useBaseUrl from '@docusaurus/useBaseUrl';
 
 ## 内置提供商（已预集成）
 
-内置 28 家提供商，每家都预置了模型目录（含名称、上下文长度、函数调用支持等元数据），只需填凭证即可使用：
+每家内置提供商都预置了模型目录，列出名称、上下文长度和函数调用支持情况。
 
 | 分组 | 提供商 |
 | --- | --- |
 | 国际模型厂商 | OpenAI、GitHub Copilot、Anthropic (Claude)、Google Gemini、xAI (Grok)、Mistral AI、NVIDIA NIM |
 | 国内模型厂商 | DeepSeek、智谱 AI (GLM)、Kimi (Moonshot)、通义千问、火山引擎 (豆包)、MiniMax、百川、零一万物 (Yi)、讯飞星火、百度千帆 (文心) |
-| 网关与聚合 | OrcaRouter (orcarouter.ai)、Inference.net、Vercel AI Gateway、SiliconFlow、LiteLLM、Groq、AIML API、BurnCloud、Gitee AI、无问芯穹 |
+| 网关与聚合 | OrcaRouter (orcarouter.ai)、Inference.net、Vercel AI Gateway、SiliconFlow、LiteLLM、Groq、AIML API、BF16.ai、BurnCloud、Gitee AI、无问芯穹 |
 | 本地 | Ollama（本地模型，无需 API Key） |
 
 部分提供商说明：
@@ -56,6 +56,18 @@ import useBaseUrl from '@docusaurus/useBaseUrl';
 - **API Base**（可选）—— 覆盖默认接入点，留空使用官方地址。
 
 连接时会**先对提供商做真实凭证校验**（如探测模型列表端点），校验通过才保存，并自动启用该提供商最近更新的 5 个模型。校验失败则不落任何数据。
+
+### BF16.ai
+
+在 **llm** 标签页选择 **BF16.ai** 并填写 API Key。**API Base** 默认为 `https://api.bf16.ai/v1`，可通过 `BF16_API_BASE` 覆盖。[模型目录](https://api.bf16.ai/v1/models) 允许匿名访问，连接探测成功不能单独证明密钥有对话权限。建议先用“计算 1 加 2”之类的模拟问题验证。仅发送获准与该服务共享的提示词和表结构等信息。
+
+如需使用 TOML，请按[快速开始](./quick-start.md)安装包含 `proxy_openai` 的依赖，设置环境变量 `BF16_API_KEY`，然后在源码根目录运行以下命令。
+
+```bash
+uv run dbgpt start webserver --config configs/dbgpt-proxy-bf16.toml
+```
+
+示例使用 `proxy/bf16` 和 `qwen/qwen4-35b-a3b-uncensored`。如需切换，可将 `BF16_MODEL` 设为 `deepseek/deepseek-v4.1-flash-uncensored`。两者均为 Uncensored 变体，请保留包含前缀的完整 ID。此示例仅配置对话模型，如需向量嵌入和重排，请单独配置。对话接口详见 [BF16.ai API 文档](https://bf16.ai/docs)。
 
 ## 启用与停用模型
 

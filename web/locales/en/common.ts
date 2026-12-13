@@ -223,6 +223,8 @@ export const CommonEn = {
   provider_desc_nvidia: 'NVIDIA-hosted inference for open models',
   provider_label_aimlapi: 'AIML API',
   provider_desc_aimlapi: 'Multi-model aggregation API gateway',
+  provider_label_bf16: 'BF16.ai',
+  provider_desc_bf16: 'OpenAI-compatible chat with Qwen4 and DeepSeek V4.1 Flash (Uncensored variants)',
   provider_label_burncloud: 'BurnCloud',
   provider_desc_burncloud: 'Claude / GPT aggregation gateway',
   provider_label_gitee: 'Gitee AI',
