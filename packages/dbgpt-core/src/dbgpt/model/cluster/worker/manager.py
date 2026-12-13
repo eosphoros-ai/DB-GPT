@@ -311,7 +311,6 @@ class LocalWorkerManager(WorkerManager):
         if not success:
             msg = f"Add worker {model_name}@{worker_type}, worker instances is exist"
             logger.warning(f"{msg}, worker_params: {worker_params}")
-            self._remove_worker(worker_params, model_name)
             raise Exception(msg)
         supported_types = WorkerType.values()
         if worker_type not in supported_types:
@@ -1029,7 +1028,7 @@ def _setup_fastapi(
 #         **kwargs,
 #     )
 #     env_prefix = EnvArgumentParser.get_env_prefix(worker_params.model_name)
-#     # Read parameters agein with prefix of model name.
+#     # Read parameters again with prefix of model name.
 #     new_worker_params = worker_args.parse_args_into_dataclass(
 #         ModelWorkerParameters,
 #         env_prefixes=[env_prefix],

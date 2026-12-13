@@ -16,7 +16,7 @@ on:
       - .github/workflows/build-web.yml
 
 concurrency:
-  group: ${{ github.event.number || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event.number || github.run_id }}
   cancel-in-progress: true
 
 defaults:
@@ -39,7 +39,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 18
+          node-version: '20.19'
 
       - name: Install dependencies
         run: |

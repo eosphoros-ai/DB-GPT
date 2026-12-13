@@ -1,6 +1,6 @@
 ---
 name: csv-data-analysis
-description: This skill should be used when users need to analyze CSV or Excel files, understand data patterns, generate statistical summaries, or create data visualizations. Trigger keywords include "analyze CSV", "analyze Excel", "data analysis", "CSV analysis", "Excel analysis", "data statistics", "generate charts", "data visualization", "分析CSV", "分析Excel", "数据分析", "CSV分析", "Excel分析", "数据统计", "生成图表", "数据可视化".
+description: Use this skill when the user provides a CSV, Excel (.xlsx/.xls) or TSV file and wants data analysis, statistical summaries, visualizations, or an analysis report. One analyzer script extracts all statistics and chart data; generate_report then renders the report with this skill's template automatically. Trigger keywords include "analyze CSV", "analyze Excel", "data analysis", "CSV analysis", "Excel analysis", "data statistics", "generate charts", "data visualization", "分析CSV", "分析Excel", "数据分析", "CSV分析", "Excel分析", "数据统计", "生成图表", "数据可视化", "分析报告".
 ---
 
 # Intelligent Deep Data Analysis Tool
@@ -15,7 +15,7 @@ As an AI assistant, when a user uploads a CSV or Excel file and requests analysi
 
 ### Step 1: Extract Data Features (Execute Script)
 
-Use the `execute_skill_script_file` tool to run `csv_analyzer.py`, passing in the data file path (supports .csv, .xlsx, .xls, .tsv formats).
+Use the `run_skill_script` tool with `script_file_name="csv_analyzer.py"`, passing in the data file path (supports .csv, .xlsx, .xls, .tsv formats).
 
 **Tool call parameter example:**
 ```json
@@ -33,7 +33,15 @@ The script returns a large block of `text` content containing two parts:
 
 ### Step 2: Generate Insights & Display Report (Inject into Template)
 
-Read the "Statistical Summary" obtained in Step 1, and reason about the business significance or patterns behind the data. Then use the `html_interpreter` tool to load the template and inject data.
+Read the "Statistical Summary" obtained in Step 1, and reason about the business significance or patterns behind the data. Then call `generate_report` once with the requested title, analysis dimensions, and recommendations. The dedicated report agent selects this skill's template, writes the insights, binds the captured statistics, and renders the report. The lead agent must not assemble template data or call `html_interpreter` itself. Continue only if `generate_report` requests a specific missing calculation; do not rerun the completed analyzer.
+
+```json
+{
+  "instructions": "Generate a complete interactive analysis report covering data quality, numerical distributions, categorical structure, correlations, trends, anomalies, business implications, and recommendations. Distinguish observed evidence from possible explanations."
+}
+```
+
+The rules and placeholder reference below describe the internal template contract used by the report agent, not additional tool calls for the lead agent. Captured chart data is injected by the engine. A local unavailable prose value is marked with a source notice and does not block the complete report; an invalid source identity, missing required section, or invalid chart/table still requires correction within the report generation call.
 
 **Critical Rules (Must Follow):**
 

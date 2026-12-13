@@ -103,15 +103,23 @@ class SQLiteConnector(RDBMSConnector):
             os.makedirs(directory)
         return cls(create_engine("sqlite:///" + file_path, **_engine_args), **kwargs)
 
+    def _quote_identifier(self, name: str) -> str:
+        """Quote a table or index name for use in a PRAGMA statement."""
+        return self._engine.dialect.identifier_preparer.quote_identifier(name)
+
     def get_indexes(self, table_name):
         """Get table indexes about specified table."""
         with self.session_scope() as session:
-            cursor = session.execute(text(f"PRAGMA index_list({table_name})"))
+            cursor = session.execute(
+                text(f"PRAGMA index_list({self._quote_identifier(table_name)})")
+            )
             indexes = cursor.fetchall()
             result = []
             for idx in indexes:
                 index_name = idx[1]
-                cursor = session.execute(text(f"PRAGMA index_info({index_name})"))
+                cursor = session.execute(
+                    text(f"PRAGMA index_info({self._quote_identifier(index_name)})")
+                )
                 index_infos = cursor.fetchall()
                 column_names = [index_info[2] for index_info in index_infos]
                 result.append({"name": index_name, "column_names": column_names})
@@ -226,7 +234,7 @@ class SQLiteConnector(RDBMSConnector):
             for row in tables_results:
                 table_name = row[0]
                 _sql = f"""
-                    PRAGMA  table_info({table_name})
+                    PRAGMA  table_info({self._quote_identifier(table_name)})
                 """
                 cursor_colums = session.execute(text(_sql))
                 colum_results = cursor_colums.fetchall()

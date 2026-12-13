@@ -226,6 +226,21 @@ def register_serve_apps(
     )
     # ################################ Chat Feedback Register End #####################
 
+    # ################################ Plugins (expert suites) Register Begin ########
+    from dbgpt_serve.plugins.serve import Serve as PluginsServe
+
+    # Register serve plugins (scenario suites registry + REST /api/v1/suites)
+    system_app.register(
+        PluginsServe,
+        config=get_config(
+            serve_configs,
+            PluginsServe.name,
+            dbgpt_serve.plugins.serve.ServeConfig,
+            api_keys=global_api_keys,
+        ),
+    )
+    # ################################ Plugins Register End ##########################
+
     # ################################ DbGpts Register Begin ##########################
     # Register serve dbgptshub
     from dbgpt_serve.dbgpts.hub.serve import Serve as DbgptsHubServe
@@ -377,3 +392,20 @@ def register_serve_apps(
         ),
     )
     # ######################### Session File Serve Register End #####################
+
+    # ######################### Report Serve Register Begin #########################
+    from dbgpt_serve.report.config import ServeConfig as ReportServeConfig
+    from dbgpt_serve.report.serve import ReportServe
+
+    # Register owner-aware report persistence and evidence query APIs.
+    system_app.register(
+        ReportServe,
+        api_prefix="/api/v1/reports",
+        config=get_config(
+            serve_configs,
+            ReportServe.name,
+            ReportServeConfig,
+            api_keys=global_api_keys,
+        ),
+    )
+    # ######################### Report Serve Register End ###########################

@@ -19,7 +19,8 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from sqlalchemy import Column, DateTime, Integer, String, Text, or_
+from sqlalchemy import Column, DateTime, Index, Integer, String, Text, or_
+from sqlalchemy.dialects import mysql
 
 from dbgpt.storage.metadata import BaseDao, Model
 
@@ -76,11 +77,16 @@ class KnowledgeWikiPageEntity(Model):
 
     id = Column(Integer, primary_key=True)
     space_id = Column(Integer, index=True)
-    slug = Column(String(255), index=True)
+    slug = Column(
+        String(255).with_variant(
+            mysql.VARCHAR(255, charset="utf8mb4", collation="utf8mb4_bin"), "mysql"
+        ),
+        index=True,
+    )
     title = Column(String(255))
     page_type = Column(String(32))
     status = Column(String(32), default="published")
-    content = Column(Text)
+    content = Column(Text().with_variant(mysql.LONGTEXT(), "mysql"))
     summary = Column(Text)
     aliases = Column(Text)  # JSON string list
     parent_slug = Column(String(255))
@@ -157,7 +163,7 @@ class KnowledgeWikiPageRevisionEntity(Model):
     space_id = Column(Integer, index=True)
     version = Column(Integer)
     title = Column(String(255))
-    content = Column(Text)
+    content = Column(Text().with_variant(mysql.LONGTEXT(), "mysql"))
     summary = Column(Text)
     aliases = Column(Text)
     edit_source = Column(String(16))
@@ -190,6 +196,9 @@ class KnowledgeWikiTaskEntity(Model):
     """
 
     __tablename__ = "knowledge_wiki_task"
+    __table_args__ = (
+        Index("ix_knowledge_wiki_task_status_run_after", "status", "run_after"),
+    )
 
     id = Column(Integer, primary_key=True)
     space_id = Column(Integer, index=True)

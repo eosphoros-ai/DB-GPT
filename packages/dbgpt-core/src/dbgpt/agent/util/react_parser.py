@@ -13,6 +13,50 @@ from dbgpt.vis.tags.vis_thinking import VisThinking
 # parsing and the whole final-answer extraction chain collapses.
 _SPECIAL_TOKEN_PATTERN = re.compile(r"<\|[^|<>\n]*\|>")
 
+
+def extract_terminate_output(content: Any) -> str:
+    """Normalize native and legacy text termination without exposing controls."""
+    import ast
+
+    keys = ("output", "result", "final_answer")
+    if isinstance(content, str):
+        original = content
+        steps = ReActOutputParser().parse_current_step(content)
+        if steps:
+            step = steps[0]
+            if (step.action or "").lower() != "terminate":
+                raise ValueError("Expected a terminate action with a final answer")
+            content = step.action_input
+        else:
+            try:
+                parsed = ast.literal_eval(content)
+            except (ValueError, SyntaxError):
+                parsed = None
+            if isinstance(parsed, dict) and any(key in parsed for key in keys):
+                content = parsed
+            else:
+                content = original
+    if isinstance(content, str) and content.lstrip().startswith("{"):
+        try:
+            parsed = json.loads(content)
+        except (TypeError, ValueError):
+            parsed = None
+        if isinstance(parsed, dict) and any(key in parsed for key in keys):
+            content = parsed
+    if isinstance(content, dict):
+        content = next((content[key] for key in keys if key in content), None)
+    if (
+        not isinstance(content, str)
+        or not content.strip()
+        or content.strip() in ("...", "…")
+    ):
+        raise ValueError(
+            "terminate requires a non-empty final answer, not a placeholder. "
+            "Continue the task or explain why it could not be completed."
+        )
+    return content
+
+
 # Kimi-style native tool-calling protocol leaked as plain text by some model
 # servers: ``<|tool_calls_section_begin|><|tool_call_begin|>functions.X:0
 # <|tool_call_argument_begin|>{...}<|tool_call_end|><|tool_calls_section_end|>``.
@@ -26,6 +70,15 @@ _NATIVE_TOOL_CALL_PATTERN = re.compile(
     r"(?P<args>.*?)\s*"
     r"<\|tool_call_end\|>",
     re.DOTALL,
+)
+
+# A few OpenAI-compatible models intermittently emit an XML-shaped tool call
+# despite being instructed to use textual ReAct, for example:
+# ``<sql_query>{"sql":"SELECT ..."}</sql_query>``. These tags are not HTML
+# report content when they form a top-level JSON-bearing tool envelope. The
+# decoder below finds the JSON boundary without matching HTML inside strings.
+_XML_TOOL_CALL_PATTERN = re.compile(
+    r"^[ \t]*<(?P<tool>[A-Za-z][\w.-]*)>\s*", re.MULTILINE
 )
 
 
@@ -50,7 +103,8 @@ class ReActOutputParser:
     Parser for ReAct format model outputs with configurable prefixes.
     This parser extracts structured information from language model outputs
     that follow the ReAct pattern: Thought -> Phase -> Action -> Action Input
-    -> Observation.
+    -> Observation. Qwen-style ``Arguments:`` labels are accepted as aliases
+    for the configured action-input prefix.
     """
 
     def __init__(
@@ -103,9 +157,9 @@ class ReActOutputParser:
         return rf"^[ \t]*{escaped_prefix}\s*"
 
     def _markdown_fence_spans(self, text: str) -> List[tuple[int, int]]:
-        """Return markdown fenced-code spans so ReAct labels inside are ignored."""
+        """Return LF/CRLF fenced-code spans so embedded ReAct labels stay inert."""
         fence_pattern = re.compile(
-            r"^[ \t]*(```+|~~~+)[^\n]*\n.*?^[ \t]*\1[ \t]*$",
+            r"^[ \t]*(```+|~~~+)[^\n]*\n.*?^[ \t]*\1[ \t]*\r?$",
             re.DOTALL | re.MULTILINE,
         )
         return [match.span() for match in fence_pattern.finditer(text)]
@@ -186,15 +240,90 @@ class ReActOutputParser:
 
         return _NATIVE_TOOL_CALL_PATTERN.sub(_render, text)
 
+    def _translate_xml_tool_calls(self, text: str) -> str:
+        """Recover top-level XML calls without rewriting existing ReAct frames."""
+        if "<" not in text or "</" not in text:
+            return text
+        candidate = self._strip_markdown_code_fence(text)
+        if self._find_prefix_matches(candidate, self.action_prefix_escaped):
+            # JSON arguments can contain HTML or even tool-shaped examples.
+            # An existing Action frame takes precedence over XML recovery.
+            return text
+        fences = self._markdown_fence_spans(candidate)
+        decoder = json.JSONDecoder()
+        pieces = []
+        cursor = 0
+        for match in _XML_TOOL_CALL_PATTERN.finditer(candidate):
+            if match.start() < cursor or self._is_in_spans(match.start(), fences):
+                continue
+            try:
+                value, json_end = decoder.raw_decode(candidate, match.end())
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(value, (dict, list)):
+                continue
+            tool = match.group("tool")
+            closing = re.compile(
+                rf"\s*</{re.escape(tool)}>[ \t]*(?=\r?$)", re.MULTILINE
+            ).match(candidate, json_end)
+            if closing is None:
+                continue
+            pieces.append(candidate[cursor : match.start()])
+            args = candidate[match.end() : json_end]
+            pieces.append(
+                f"\n{self.action_prefix} {tool}\n{self.action_input_prefix} {args}\n"
+            )
+            cursor = closing.end()
+        if not pieces:
+            return text
+        return "".join(pieces) + candidate[cursor:]
+
+    def _translate_arguments_alias(self, text: str) -> str:
+        """Map plain or bold ``Arguments:`` to the action-input label."""
+        if "Arguments" not in text:
+            return text
+        fence_spans = self._markdown_fence_spans(text)
+        pattern = re.compile(
+            rf"(?P<head>^[ \t]*{self.action_prefix_escaped}[^\r\n]*\r?\n"
+            rf"(?:[ \t]*\r?\n)*)"
+            rf"(?P<indent>[ \t]*)(?:Arguments:|\*\*Arguments\*\*:)",
+            re.MULTILINE,
+        )
+
+        def _render(match: "re.Match[str]") -> str:
+            if self._is_in_spans(match.start(), fence_spans):
+                return match.group(0)
+            return (
+                f"{match.group('head')}{match.group('indent')}"
+                f"{self.action_input_prefix}"
+            )
+
+        return pattern.sub(_render, text)
+
     def _normalize_react_text(self, text: str) -> str:
-        """Normalize common wrappers before ReAct parsing."""
+        """Normalize wrappers and the ``Arguments:`` alias before ReAct parsing."""
         if not text:
             return text
 
+        # Some OpenAI-compatible models (including DeepSeek) render the
+        # protocol labels as Markdown emphasis, e.g. ``**Thought**:``.  Those
+        # labels are still at a logical-line boundary and carry exactly the
+        # same ReAct semantics; normalize only the known labels before the
+        # line-oriented parser sees them.  Do not remove Markdown elsewhere:
+        # tool input and ordinary report content may legitimately use it.
+        label_pattern = (
+            r"(?m)^([ \t]*)\*\*"
+            "(Thought|Phase|Action Intention|Action Reason|Action|Action "
+            "Input|Observation)"
+            r"\*\*:(?=\s|$)"
+        )
+        text = re.sub(label_pattern, r"\1\2:", text)
         text = self._translate_native_tool_calls(text)
+        text = self._translate_xml_tool_calls(text)
         text = _SPECIAL_TOKEN_PATTERN.sub("", text)
         text = self._strip_vis_thinking_blocks(text)
         text = self._strip_markdown_code_fence(text)
+        text = self._translate_arguments_alias(text)
         stripped = text.lstrip()
         fence = "`" * 6
         opening = f"{fence}{VisThinking.vis_tag()}"
@@ -403,8 +532,15 @@ class ReActOutputParser:
             is_terminal = action.lower() == self.terminate_action.lower()
 
         # Extract action input
+        # A few reasoning models repeat the same ``Action`` / ``Action Input``
+        # pair in one response.  DB-GPT executes one tool per round, so the
+        # first valid pair is authoritative.  Treating the next Action label as
+        # the end of this input prevents the second JSON payload from being
+        # appended to the first one and turning an otherwise valid call into an
+        # unrecoverable JSON string.
         action_input_match = re.search(
-            rf"{action_input_line}(.*?)(?={observation_line}|{thought_line}|\Z)",
+            rf"{action_input_line}(.*?)(?={action_line}|{observation_line}|"
+            rf"{thought_line}|\Z)",
             match_text,
             re.DOTALL | re.MULTILINE,
         )

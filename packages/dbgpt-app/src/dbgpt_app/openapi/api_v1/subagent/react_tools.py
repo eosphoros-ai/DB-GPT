@@ -6,15 +6,14 @@ Builds the set of ReAct tools that are bound to a per-(sub-)agent
 physical prerequisite for per-sub-agent state isolation (see design spec
 §4.5 / plan stage 1).
 
-Most tool bodies were relocated from ``agentic_data_api.py``; only
-their dependency sources changed (closure free variables -> factory params or
-module-level imports). Python and shell execution now reuse the main agent
-tool factories to share runtime configuration and file handling.
+SQL, Python, skill execution, shell execution and HTML rendering use the shared tool
+factories. Each factory captures this agent's state so fixes apply to both the
+main agent and sub-agents without sharing their mutable session state.
 
 Returns 8 tools::
 
     load_skill / load_tools / knowledge_retrieve / sql_query /
-    code_interpreter / shell_interpreter / execute_skill_script_file /
+    code / bash / execute_skill_script_file /
     html_interpreter
 
 ``todowrite`` is intentionally NOT here — it shares ``_todo_list`` with the
@@ -35,11 +34,22 @@ from dbgpt.agent.resource.base import AgentResource, ResourceType
 from dbgpt.agent.resource.manage import get_resource_manager
 from dbgpt.agent.resource.tool.base import tool
 from dbgpt.configs.model_config import SKILLS_DIR
+from dbgpt.core.interface.report_capture import get_current_artifact_sink
+
+from ..tools.code_interpreter import (
+    make_code_interpreter as make_shared_code_interpreter,
+)
+from ..tools.knowledge_retrieve import (
+    make_knowledge_retrieve as make_shared_knowledge_retrieve,
+)
+from ..tools.shell_interpreter import make_shell_interpreter
+from ..tools.sql_query import make_sql_query as make_shared_sql_query
 
 CFG = Config()
 logger = logging.getLogger(__name__)
 
 DEFAULT_SKILLS_DIR = SKILLS_DIR
+
 AUTO_DATA_MARKER_PATTERN = re.compile(
     r"###([A-Z0-9_]+)_START###\s*(.*?)\s*###\1_END###", re.DOTALL
 )
@@ -85,7 +95,7 @@ def make_react_tools(
         react_state: The per-agent mutable state container. The only
             per-sub-agent isolation anchor. Tools read/write ``conv_id``,
             ``file_path``, ``generated_images``, ``image_url_map``,
-            ``auto_data``, ``ratio_data``, ``matched``, ``skill_prompt``.
+            ``auto_data``, ``matched``, ``skill_prompt``.
         database_connector: Shared read-only DB connector (or None). Used by
             ``sql_query``.
         knowledge_resources: Shared read-only knowledge resources (or None).
@@ -94,7 +104,7 @@ def make_react_tools(
     Returns:
         A dict mapping tool name -> tool callable, with 8 entries:
         ``load_skill``, ``load_tools``, ``knowledge_retrieve``, ``sql_query``,
-        ``code_interpreter``, ``shell_interpreter``,
+        ``code``, ``bash``,
         ``execute_skill_script_file``, ``html_interpreter``.
     """
 
@@ -210,7 +220,7 @@ def make_react_tools(
         "Use this tool when the user question involves content that may be "
         'in the knowledge base. Parameters: {{"query": "search query"}}'
     )
-    async def knowledge_retrieve(query: str) -> str:
+    async def legacy_knowledge_retrieve(query: str) -> str:
         if not knowledge_resources:
             return json.dumps(
                 {
@@ -270,112 +280,32 @@ def make_react_tools(
                 ensure_ascii=False,
             )
 
-    @tool(
-        description=(
-            "对用户选择的数据库执行 SQL 查询（仅支持 SELECT）。"
-            '参数: {"sql": "SELECT 语句"}'
-        )
+    # SQL/Python are semantic execution boundaries. Delegate them to the same
+    # implementations used by the main agent so capture, safety, truncation,
+    # and future fixes cannot diverge between parent and child agents.
+    from ..tools.web_tools import make_web_fetch, make_web_search
+
+    bash = make_shell_interpreter(react_state)
+    web_search = make_web_search()
+    web_fetch = make_web_fetch()
+    shared_sql_query = make_shared_sql_query(
+        react_state,
+        database_connector,
+        max_output_chars=None,
     )
-    def sql_query(sql: str) -> str:
-        """Execute a read-only SQL query against the selected database."""
-        if database_connector is None:
-            return json.dumps(
-                {
-                    "chunks": [
-                        {
-                            "output_type": "text",
-                            "content": "未选择数据库，请先在左侧面板选择一个数据源。",
-                        }
-                    ]
-                },
-                ensure_ascii=False,
-            )
-
-        sql_stripped = sql.strip().rstrip(";")
-        sql_upper = sql_stripped.upper().lstrip()
-        forbidden = [
-            "INSERT",
-            "UPDATE",
-            "DELETE",
-            "DROP",
-            "ALTER",
-            "TRUNCATE",
-            "CREATE",
-            "GRANT",
-            "REVOKE",
-        ]
-        for kw in forbidden:
-            if sql_upper.startswith(kw):
-                return json.dumps(
-                    {
-                        "chunks": [
-                            {
-                                "output_type": "text",
-                                "content": (
-                                    f"安全限制: 不允许执行 {kw} 语句，"
-                                    f"仅支持 SELECT 查询。"
-                                ),
-                            }
-                        ]
-                    },
-                    ensure_ascii=False,
-                )
-
-        try:
-            result = database_connector.run(sql_stripped)
-            if not result:
-                return json.dumps(
-                    {
-                        "chunks": [
-                            {"output_type": "text", "content": "查询返回空结果。"}
-                        ]
-                    },
-                    ensure_ascii=False,
-                )
-
-            # result[0] = column names, result[1:] = data rows
-            columns = result[0]
-            col_names = [str(c[0]) if isinstance(c, tuple) else str(c) for c in columns]
-            rows = result[1:]
-
-            # Build markdown table
-            header = "| " + " | ".join(col_names) + " |"
-            separator = "| " + " | ".join(["---"] * len(col_names)) + " |"
-            md_rows = []
-            for row in rows[:50]:
-                md_rows.append("| " + " | ".join(str(v) for v in row) + " |")
-            table = "\n".join([header, separator] + md_rows)
-            if len(rows) > 50:
-                table += f"\n\n（仅显示前 50 行，共 {len(rows)} 行）"
-
-            return json.dumps(
-                {"chunks": [{"output_type": "markdown", "content": table}]},
-                ensure_ascii=False,
-            )
-        except Exception as e:
-            return json.dumps(
-                {
-                    "chunks": [
-                        {
-                            "output_type": "text",
-                            "content": f"SQL 执行失败: {str(e)}",
-                        }
-                    ]
-                },
-                ensure_ascii=False,
-            )
-
-    # Share execution tools with the main agent so runtime selection, file
-    # context and cleanup cannot drift between main and sub-agent paths.
-    from ..tools.code_interpreter import make_code_interpreter
-    from ..tools.shell_interpreter import make_shell_interpreter
-
-    code_interpreter = make_code_interpreter(react_state)
-    shell_interpreter = make_shell_interpreter(react_state)
+    shared_code_interpreter = make_shared_code_interpreter(
+        react_state,
+        max_output_chars=2_000,
+        legacy_truncation_notice=True,
+    )
+    shared_knowledge_retrieve = make_shared_knowledge_retrieve(
+        react_state, knowledge_resources or []
+    )
 
     @tool(
-        description="执行技能scripts目录下的脚本文件。参数: "
-        '{"skill_name": "技能名称", "script_file_name": "脚本文件名", "args": {参数}}'
+        description="Retrieve relevant information from the knowledge base. "
+        "Use this tool when the user question involves content that may be "
+        'in the knowledge base. Parameters: {{"query": "search query"}}'
     )
     async def execute_skill_script_file(
         skill_name: str, script_file_name: str, args: Optional[dict] = None
@@ -543,8 +473,8 @@ def make_react_tools(
         "HTML 可以很长，没有长度限制，不需要分段传入；"
         "若报告含多部分内容，请合并进【同一份】HTML 一次性渲染，"
         "不要分多次生成多份报告。"
-        "【禁止】不要用 code_interpreter 写 HTML 再 print，"
-        "不要用 code_interpreter 把 HTML 写入文件再读取，"
+        "【禁止】不要用 code 写 HTML 再 print，"
+        "不要用 code 把 HTML 写入文件再读取，"
         "直接把 HTML 传给本工具即可。"
         "【技能模式 - 仅在使用技能时可选】如果正在使用技能（skill），可以用模板模式："
         '{"template_path": "技能名/templates/模板.html", '
@@ -892,13 +822,25 @@ def make_react_tools(
         ]
         return json.dumps({"chunks": chunks}, ensure_ascii=False)
 
+    @tool
+    async def knowledge_retrieve(query: str) -> str:
+        """Retrieve evidence from the selected knowledge bases."""
+        if get_current_artifact_sink() is None:
+            return await legacy_knowledge_retrieve(query=query)
+        return await shared_knowledge_retrieve(query=query)
+
+    from ..tools.skill_tools import make_load_skill, make_run_skill_script
+
     return {
-        "load_skill": load_skill,
+        "load_skill": make_load_skill(react_state),
         "load_tools": load_tools,
         "knowledge_retrieve": knowledge_retrieve,
-        "sql_query": sql_query,
-        "code_interpreter": code_interpreter,
-        "shell_interpreter": shell_interpreter,
+        "sql_query": shared_sql_query,
+        "code": shared_code_interpreter,
+        "bash": bash,
         "execute_skill_script_file": execute_skill_script_file,
+        "run_skill_script": make_run_skill_script(react_state),
         "html_interpreter": html_interpreter,
+        "web_search": web_search,
+        "web_fetch": web_fetch,
     }

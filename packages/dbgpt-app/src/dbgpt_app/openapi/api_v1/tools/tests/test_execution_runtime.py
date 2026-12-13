@@ -240,7 +240,7 @@ async def test_cancellation_cleans_up_without_replay(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_files_and_workspace_reach_the_selected_runtime(tmp_path, monkeypatch):
-    file_path = tmp_path / 'quote";name.csv'
+    file_path = tmp_path / "quote';name.csv"
     file_path.write_text("x\n1\n")
     mapping = tmp_path / "files.json"
     mapping.write_text(json.dumps({"sf_1": str(file_path)}))
@@ -307,6 +307,35 @@ async def test_local_shell_executes_pipeline_and_preserves_artifact(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_failed_python_does_not_publish_partially_written_image(tmp_path):
+    from dbgpt.core.interface.report_capture import (
+        ArtifactCaptureContext,
+        InMemoryArtifactSink,
+    )
+
+    sink = InMemoryArtifactSink(ArtifactCaptureContext(conv_uid="failed-chart"))
+    state = {"conv_id": "failed-chart", "_report_artifact_sink": sink}
+    tool = make_code_interpreter(state)
+    output = json.loads(
+        await tool(
+            code=(
+                'import matplotlib\nmatplotlib.use("Agg")\n'
+                "import matplotlib.pyplot as plt\nplt.plot([1, 2])\n"
+                'plt.savefig(os.path.join(PLOT_DIR, "partial.png"))\n'
+                'raise KeyError("category")'
+            )
+        )
+    )
+    assert not any(item["output_type"] == "image" for item in output["chunks"])
+    assert not state.get("generated_images")
+    assert not any(item.type == "chart" for item in sink.snapshot())
+    assert any(
+        item.type == "python" and item.status == "failed" for item in sink.snapshot()
+    )
+    assert any("KeyError" in str(item.get("content")) for item in output["chunks"])
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("subagent", [False, True])
 async def test_main_and_subagent_python_analyze_upload_and_return_image(
     tmp_path, subagent
@@ -338,10 +367,24 @@ async def test_main_and_subagent_python_analyze_upload_and_return_image(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("subagent", [False, True])
+@pytest.mark.parametrize(
+    "status, output, error, expected",
+    [
+        ("success", "from container", "", "from container"),
+        ("timeout", "", "", "Execution timed out (30s limit)"),
+        (
+            "error",
+            "partial output",
+            "container failure",
+            "partial output\n[ERROR]\ncontainer failure",
+        ),
+    ],
+)
 async def test_main_and_subagent_shell_use_configured_factory(
-    tmp_path, monkeypatch, subagent
+    tmp_path, monkeypatch, subagent, status, output, error, expected
 ):
-    runtime = _fake_runtime(DisplayResult("success", "from container", "", 0, 0))
+    """Shared executors retain the Dashboard branch's string-status handling."""
+    runtime = _fake_runtime(DisplayResult(status, output, error, 0, 0))
     create = Mock(return_value=runtime)
     monkeypatch.setattr(_execution.RuntimeFactory, "create", create)
     state = {"conv_id": "shell"}
@@ -351,23 +394,34 @@ async def test_main_and_subagent_shell_use_configured_factory(
         else make_shell_interpreter(state)
     )
     output = json.loads(await tool(code="echo test"))
-    assert {"output_type": "text", "content": "from container"} in output["chunks"]
+    assert {"output_type": "text", "content": expected} in output["chunks"]
     assert runtime.create_session.call_args.args[1].language == "bash"
     create.assert_called_once_with()
 
 
 @pytest.mark.asyncio
-async def test_real_local_timeout_stops_the_child(tmp_path):
+async def test_real_local_timeout_stops_the_child(tmp_path, monkeypatch):
     import psutil
 
-    pid_path = tmp_path / "child.pid"
+    create_subprocess = asyncio.create_subprocess_exec
+    processes = []
+
+    async def record_subprocess(*args, **kwargs):
+        process = await create_subprocess(*args, **kwargs)
+        processes.append(process)
+        return process
+
+    # Observe the real process at creation. A short timeout may expire before
+    # Python executes any user code, so a child-written PID file is not reliable.
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", record_subprocess)
     result = await _execution.run_code(
-        "import os, time\nfrom pathlib import Path\n"
-        'Path("child.pid").write_text(str(os.getpid()))\ntime.sleep(30)',
+        "import time\ntime.sleep(30)",
         language="python",
         work_dir=str(tmp_path),
         timeout=0.2,
     )
     assert result.status == ExecutionStatus.TIMEOUT
-    assert pid_path.exists()
-    assert not psutil.pid_exists(int(pid_path.read_text()))
+    assert len(processes) == 1
+    process = processes[0]
+    assert process.returncode is not None
+    assert not psutil.pid_exists(process.pid)

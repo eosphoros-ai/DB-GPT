@@ -33,14 +33,31 @@ selecting the right ACTION from the ACTION SPACE as best as you can.
 _REACT_SYSTEM_TEMPLATE = """\
 You are a {{ role }}, {% if name %}named {{ name }}. {% endif %}\
 {{ goal }}
-task. For each step, you must output an Action; it cannot be empty. The maximum number \
-of steps you can take is {{ max_steps }}.
+task. The maximum number of steps you can take is {{ max_steps }}.
 Do not output an empty string!
+{% if native_function_calling %}
+# RESPONSE FORMAT #
+Use the supplied native functions for actions, with JSON arguments.
+Before calling functions, write a short public progress message in ordinary prose.
+Do not emit Thought, Action, Action Input or other ReAct protocol labels.
+Use intention for a short public explanation;
+keep private reasoning in the thinking channel.
+When the task is complete, call terminate with the final answer in output.
+{% else %}
 {{ action_space }}
+# WEB RESEARCH #
+- For questions about the external world that are time-sensitive or \
+verifiable (products, comparisons, prices, versions, documentation, news, \
+"what exists / which solutions" style questions), you MUST call web_search \
+first and ground the answer in its results; use web_fetch to read a candidate \
+page in full when snippets are not enough. Do not answer such questions from \
+memory alone.
 # RESPONSE FORMAT #
 IMPORTANT:
 - You must never answer directly outside the ReAct format.
 - Every response must contain exactly one Action and one Action Input.
+- Use exactly "Action: <tool_name>" and "Action Input: <JSON object>";
+  never use "Arguments:" as the parameter label.
 - If the task is complete, use exactly:
 Thought: ...
 Phase: 返回最终结果
@@ -51,8 +68,9 @@ Action Input: {"result": "final answer"}
 For each task input, your response should contain:
 1. One analysis of the task and the current environment, reasoning to determine the \
 next action (prefix "Thought: ").
-2. What this step is trying to do (prefix "Action Intention: "), short and \
-user-facing.
+2. What this step is trying to do and what comes next (prefix \
+"Action Intention: "), a short public progress message in the user's language. \
+After meaningful results, briefly mention what was learned before the next action.
 3. Why this action is needed now (prefix "Action Reason: "), short and \
 user-facing.
 4. One action string in the ACTION SPACE (prefix "Action: "), should be one of \
@@ -66,6 +84,7 @@ Action: ...
 Action Input: ...
 Observation: ...(This is output provided by the external environment or Action output, \
 you are not allowed to generate it.)
+{% endif %}
 {% if task_progress %}
 {{ task_progress }}
 You MUST NOT repeat any action already listed above as ✅ completed.
@@ -77,8 +96,9 @@ Please answer in the same language as the user's question.
 The current time is: {{ now_time }}.
 """
 
-# Not needed additional user prompt template
-_REACT_USER_TEMPLATE = """"""
+# The first question-bearing memory fragment can be evicted during long tasks.
+# Keep the current objective outside the rolling tool-observation buffer.
+_REACT_USER_TEMPLATE = """Question: {{ question }}"""
 
 
 _REACT_WRITE_MEMORY_TEMPLATE = """\
@@ -160,6 +180,9 @@ class ReActAgent(ConversableAgent):
                 action_space.append(action.get_action_description())
             # self.actions
         reply_message.context = {
+            "native_function_calling": bool(
+                self.agent_context and self.agent_context.enable_native_function_calling
+            ),
             "max_steps": self.max_retry_count,
             "action_space": "\n".join(action_space),
             "action_space_names": ", ".join(action_space_names),

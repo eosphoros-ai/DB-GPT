@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import sys
 import time
 from concurrent.futures import Executor, ThreadPoolExecutor
 from datetime import datetime
@@ -97,6 +98,14 @@ class ConversableAgent(Role, Agent):
         llm_client = self.llm_client
         object.__setattr__(
             self,
+            "_context_configured_limit",
+            config.max_context_tokens
+            if config.context_window_source == "agent_config"
+            else (self.agent_context.max_context_tokens if self.agent_context else 0),
+        )
+        object.__setattr__(self, "_context_model_key", None)
+        object.__setattr__(
+            self,
             "_context_manager",
             ContextManager(
                 config=config,
@@ -110,6 +119,56 @@ class ConversableAgent(Role, Agent):
         # op_snapshots/. Falls back to DBGPT_HOME/workspace/persisted_results/.
         self._init_tool_result_storage(config)
         logger.info("Context management enabled for agent %s", self.name)
+
+    async def _manage_model_context(
+        self, messages: List[AgentMessage], model_name: str, tools: Any = None
+    ) -> List[AgentMessage]:
+        """Budget the final request against the model actually selected."""
+        from .context.budget import resolve_context_budget
+
+        ctx = self.not_null_agent_context
+        if self._context_manager is None and ctx.enable_context_management:
+            self.init_context_management()
+        manager = self._context_manager
+        if manager is None:
+            return messages
+        key = (model_name, ctx.max_new_tokens)
+        if getattr(self, "_context_model_key", None) != key:
+            await resolve_context_budget(
+                manager.config,
+                self.llm_config.llm_client if self.llm_config else None,
+                model_name,
+                configured_limit=getattr(
+                    self, "_context_configured_limit", manager.config.max_context_tokens
+                ),
+                max_new_tokens=ctx.max_new_tokens,
+            )
+            manager.tracker.model_name = model_name
+            object.__setattr__(self, "_context_model_key", key)
+        manager.tracker.extra_tokens = (
+            manager.tracker.count_text(json.dumps(tools, ensure_ascii=False))
+            if tools
+            else 0
+        )
+        managed = await manager.manage_context(
+            messages,
+            current_round=sum(
+                (message.content or "").lstrip().startswith("Observation:")
+                for message in messages
+            ),
+        )
+        if manager.tracker.count_messages(managed) >= manager.config.effective_budget:
+            raise ValueError(
+                "Context still exceeds the model input budget after compaction. "
+                "Reduce attached context/tools or start a new conversation."
+            )
+        return managed
+
+    def _request_max_new_tokens(self) -> int:
+        """Use the resolved output cap for the same model request."""
+        if self._context_manager is not None:
+            return self._context_manager.config.max_output_tokens
+        return self.not_null_agent_context.max_new_tokens
 
     def _init_tool_result_storage(self, config: ContextBudgetConfig) -> None:
         """Initialize the ToolResultStorage bound to this agent's conversation.
@@ -513,15 +572,25 @@ class ConversableAgent(Role, Agent):
             },
         )
         reply_message = None
+        started = time.monotonic()
+        deadline = started + self.max_timeout
+
+        async def within_deadline(awaitable):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                if hasattr(awaitable, "close"):
+                    awaitable.close()
+                raise asyncio.TimeoutError
+            return await asyncio.wait_for(awaitable, timeout=remaining)
 
         try:
             with root_tracer.start_span(
                 "agent.generate_reply._init_reply_message",
             ) as span:
                 # initialize reply message
-                a_reply_message: Optional[
-                    AgentMessage
-                ] = await self._a_init_reply_message(received_message=received_message)
+                a_reply_message: Optional[AgentMessage] = await within_deadline(
+                    self._a_init_reply_message(received_message=received_message)
+                )
                 if a_reply_message:
                     reply_message = a_reply_message
                 else:
@@ -532,16 +601,18 @@ class ConversableAgent(Role, Agent):
 
             fail_reason = None
             current_retry_counter = 0
-            start_time = time.time()
-            is_success = True
+            is_success = False
+            finished = False
             observation = received_message.content or ""
             while current_retry_counter < self.max_retry_count:
+                if time.monotonic() >= deadline:
+                    raise asyncio.TimeoutError
                 if current_retry_counter > 0:
-                    a_reply_message: Optional[
-                        AgentMessage
-                    ] = await self._a_init_reply_message(
-                        received_message=received_message,
-                        rely_messages=rely_messages,
+                    a_reply_message = await within_deadline(
+                        self._a_init_reply_message(
+                            received_message=received_message,
+                            rely_messages=rely_messages,
+                        )
                     )
                     if a_reply_message:
                         retry_message = a_reply_message
@@ -560,8 +631,8 @@ class ConversableAgent(Role, Agent):
                     # recorded.
                     # It is temporarily set to be initiated by the originating end to
                     # facilitate the organization of historical memory context.
-                    await sender.send(
-                        retry_message, self, reviewer, request_reply=False
+                    await within_deadline(
+                        sender.send(retry_message, self, reviewer, request_reply=False)
                     )
                     reply_message.rounds = retry_message.rounds + 1
 
@@ -569,15 +640,17 @@ class ConversableAgent(Role, Agent):
                 logger.info(
                     f"Depends on the number of historical messages:{len(rely_messages) if rely_messages else 0}！"  # noqa
                 )
-                thinking_messages, resource_info = await self._load_thinking_messages(
-                    received_message=received_message,
-                    sender=sender,
-                    observation=observation,
-                    rely_messages=rely_messages,
-                    historical_dialogues=historical_dialogues,
-                    context=reply_message.get_dict_context(),
-                    is_retry_chat=is_retry_chat,
-                    current_retry_counter=current_retry_counter,
+                thinking_messages, resource_info = await within_deadline(
+                    self._load_thinking_messages(
+                        received_message=received_message,
+                        sender=sender,
+                        observation=observation,
+                        rely_messages=rely_messages,
+                        historical_dialogues=historical_dialogues,
+                        context=reply_message.get_dict_context(),
+                        is_retry_chat=is_retry_chat,
+                        current_retry_counter=current_retry_counter,
+                    )
                 )
                 with root_tracer.start_span(
                     "agent.generate_reply.thinking",
@@ -590,20 +663,33 @@ class ConversableAgent(Role, Agent):
                 ) as span:
                     # 1.Think about how to do things
                     async def _llm_stream_callback(payload: Dict[str, Any]) -> None:
+                        if payload.get("action_start"):
+                            await _emit_stream(
+                                "action.start",
+                                {"round": current_retry_counter + 1, **payload},
+                            )
+                            return
                         await _emit_stream(
                             "thinking_chunk",
                             {
                                 "round": current_retry_counter + 1,
                                 "delta_text": payload.get("delta_text", ""),
+                                "public_text_stream": payload.get(
+                                    "public_text_stream", False
+                                ),
                                 "delta_thinking": payload.get("delta_thinking", ""),
+                                "delta_tool_calls": payload.get("delta_tool_calls")
+                                or [],
                             },
                         )
 
                     try:
-                        llm_reply, model_name = await self.thinking(
-                            thinking_messages,
-                            sender,
-                            stream_callback=_llm_stream_callback,
+                        llm_reply, model_name = await within_deadline(
+                            self.thinking(
+                                thinking_messages,
+                                sender,
+                                stream_callback=_llm_stream_callback,
+                            )
                         )
                     except LLMChatError as e:
                         # Layer 4: reactive compaction on context_too_long
@@ -620,13 +706,15 @@ class ConversableAgent(Role, Agent):
                                 "LLM context overflow detected — applying "
                                 "reactive compaction (Layer 4)"
                             )
-                            thinking_messages = await _ctx_mgr.reactive_compact(
-                                thinking_messages
+                            thinking_messages = await within_deadline(
+                                _ctx_mgr.reactive_compact(thinking_messages)
                             )
-                            llm_reply, model_name = await self.thinking(
-                                thinking_messages,
-                                sender,
-                                stream_callback=_llm_stream_callback,
+                            llm_reply, model_name = await within_deadline(
+                                self.thinking(
+                                    thinking_messages,
+                                    sender,
+                                    stream_callback=_llm_stream_callback,
+                                )
                             )
                         else:
                             raise
@@ -635,13 +723,15 @@ class ConversableAgent(Role, Agent):
                     reply_message.resource_info = resource_info
                     span.metadata["llm_reply"] = llm_reply
                     span.metadata["model_name"] = model_name
-                    await _emit_stream(
-                        "thinking",
-                        {
-                            "round": current_retry_counter + 1,
-                            "llm_reply": llm_reply,
-                            "model_name": model_name,
-                        },
+                    await within_deadline(
+                        _emit_stream(
+                            "thinking",
+                            {
+                                "round": current_retry_counter + 1,
+                                "llm_reply": llm_reply,
+                                "model_name": model_name,
+                            },
+                        )
                     )
 
                 with root_tracer.start_span(
@@ -649,7 +739,9 @@ class ConversableAgent(Role, Agent):
                     metadata={"llm_reply": llm_reply, "censored": self.name},
                 ) as span:
                     # 2.Review whether what is being done is legal
-                    approve, comments = await self.review(llm_reply, self)
+                    approve, comments = await within_deadline(
+                        self.review(llm_reply, self)
+                    )
                     reply_message.review_info = AgentReviewInfo(
                         approve=approve,
                         comments=comments,
@@ -673,25 +765,29 @@ class ConversableAgent(Role, Agent):
                     },
                 ) as span:
                     # 3.Act based on the results of your thinking
-                    act_out: ActionOutput = await self.act(
-                        message=reply_message,
-                        sender=sender,
-                        reviewer=reviewer,
-                        is_retry_chat=is_retry_chat,
-                        last_speaker_name=last_speaker_name,
-                        **act_extent_param,
+                    act_out: ActionOutput = await within_deadline(
+                        self.act(
+                            message=reply_message,
+                            sender=sender,
+                            reviewer=reviewer,
+                            is_retry_chat=is_retry_chat,
+                            last_speaker_name=last_speaker_name,
+                            **act_extent_param,
+                        )
                     )
                     if act_out:
                         reply_message.action_report = act_out
                     span.metadata["action_report"] = (
                         act_out.to_dict() if act_out else None
                     )
-                    await _emit_stream(
-                        "act",
-                        {
-                            "round": current_retry_counter + 1,
-                            "action_output": act_out.to_dict() if act_out else None,
-                        },
+                    await within_deadline(
+                        _emit_stream(
+                            "act",
+                            {
+                                "round": current_retry_counter + 1,
+                                "action_output": act_out.to_dict() if act_out else None,
+                            },
+                        )
                     )
 
                 with root_tracer.start_span(
@@ -703,8 +799,8 @@ class ConversableAgent(Role, Agent):
                     },
                 ) as span:
                     # 4.Reply information verification
-                    check_pass, reason = await self.verify(
-                        reply_message, sender, reviewer
+                    check_pass, reason = await within_deadline(
+                        self.verify(reply_message, sender, reviewer)
                     )
                     is_success = check_pass
                     span.metadata["check_pass"] = check_pass
@@ -719,53 +815,92 @@ class ConversableAgent(Role, Agent):
                         break
                     fail_reason = reason
                     observation = fail_reason
-                    await self.write_memories(
-                        question=question,
-                        ai_message=ai_message,
-                        action_output=act_out,
-                        check_pass=check_pass,
-                        check_fail_reason=fail_reason,
-                        current_retry_counter=current_retry_counter,
+                    await within_deadline(
+                        self.write_memories(
+                            question=question,
+                            ai_message=ai_message,
+                            action_output=act_out,
+                            check_pass=check_pass,
+                            check_fail_reason=fail_reason,
+                            current_retry_counter=current_retry_counter,
+                        )
                     )
                 else:
                     # Successful reply
-                    observation = act_out.observations
-                    await self.write_memories(
-                        question=question,
-                        ai_message=ai_message,
-                        action_output=act_out,
-                        check_pass=check_pass,
-                        current_retry_counter=current_retry_counter,
+                    observation = act_out.content or act_out.observations
+                    await within_deadline(
+                        self.write_memories(
+                            question=question,
+                            ai_message=ai_message,
+                            action_output=act_out,
+                            check_pass=check_pass,
+                            current_retry_counter=current_retry_counter,
+                        )
                     )
                     if self.run_mode != AgentRunMode.LOOP or act_out.terminate:
+                        finished = True
                         logger.debug(f"Agent {self.name} reply success!{reply_message}")
                         break
-                time_cost = time.time() - start_time
-                if time_cost > self.max_timeout:
-                    logger.warning(
-                        f"Agent {self.name} run time out!{time_cost} > "
-                        f"{self.max_timeout}"
-                    )
-                    break
+                if time.monotonic() >= deadline:
+                    raise asyncio.TimeoutError
 
                 # Continue to run the next round
                 current_retry_counter += 1
                 # Send error messages and issue new problem-solving instructions
                 if current_retry_counter < self.max_retry_count:
-                    await self.send(
-                        reply_message, sender, reviewer, request_reply=False
+                    await within_deadline(
+                        self.send(reply_message, sender, reviewer, request_reply=False)
                     )
 
+            if is_success and not finished:
+                is_success = False
+                reason = (
+                    "AGENT_STEP_LIMIT: reached "
+                    f"{self.max_retry_count}"
+                    " steps without completing the "
+                    "task"
+                )
+                reply_message.context = {
+                    **reply_message.get_dict_context(),
+                    "execution_status": "step_limit",
+                    "execution_error": reason,
+                }
+                reply_message.content = reason
             reply_message.success = is_success
             # 6.final message adjustment
-            await self.adjust_final_message(is_success, reply_message)
+            await within_deadline(self.adjust_final_message(is_success, reply_message))
             return reply_message
 
+        except asyncio.TimeoutError:
+            reason = (
+                "AGENT_TIMEOUT: execution exceeded "
+                f"{self.max_timeout}"
+                " seconds; completed artifacts are "
+                "retained"
+            )
+            logger.warning(
+                "Agent %s timed out after %.2fs", self.name, time.monotonic() - started
+            )
+            if reply_message is None:
+                reply_message = AgentMessage()
+            reply_message.success = False
+            reply_message.content = reason
+            reply_message.context = {
+                **reply_message.get_dict_context(),
+                "execution_status": "timeout",
+                "execution_error": reason,
+            }
+            if reply_message.action_report:
+                reply_message.action_report.have_retry = False
+            return reply_message
         except Exception as e:
             logger.exception("Generate reply exception!")
-            err_message = AgentMessage(content=str(e))
-            err_message.success = False
-            return err_message
+            reply_message = AgentMessage(
+                content=str(e),
+                success=False,
+                context={"execution_status": "failed", "execution_error": str(e)},
+            )
+            return reply_message
         finally:
             if reply_message:
                 root_span.metadata["reply_message"] = reply_message.to_dict()
@@ -788,13 +923,18 @@ class ConversableAgent(Role, Agent):
         last_err = None
         retry_count = 0
         llm_messages = [message.to_llm_message() for message in messages]
+        if prompt:
+            llm_messages = _new_system_message(prompt) + llm_messages
         # LLM inference automatically retries 3 times to reduce interruption
         # probability caused by speed limit and network stability
         while retry_count < 3:
             llm_model = await self._a_select_llm_model(last_model)
             try:
-                if prompt:
-                    llm_messages = _new_system_message(prompt) + llm_messages
+                managed = await self._manage_model_context(
+                    [AgentMessage.from_llm_message(item) for item in llm_messages],
+                    llm_model,
+                )
+                llm_messages = [item.to_llm_message() for item in managed]
 
                 if not self.llm_client:
                     raise ValueError("LLM client is not initialized!")
@@ -802,7 +942,7 @@ class ConversableAgent(Role, Agent):
                     context=llm_messages[-1].pop("context", None),
                     messages=llm_messages,
                     llm_model=llm_model,
-                    max_new_tokens=self.not_null_agent_context.max_new_tokens,
+                    max_new_tokens=self._request_max_new_tokens(),
                     temperature=self.not_null_agent_context.temperature,
                     verbose=self.not_null_agent_context.verbose,
                     memory=self.memory.gpts_memory,
@@ -1046,22 +1186,29 @@ class ConversableAgent(Role, Agent):
             return True
 
     def _print_received_message(self, message: AgentMessage, sender: Agent):
+        # Console logging is observational: a Windows GBK terminal must not
+        # abort an agent turn when a tool result contains an emoji.
+        stream = getattr(sys.stdout, "wrapped", sys.stdout)
+        encoding = getattr(stream, "encoding", None) or "utf-8"
+
+        def console_text(value: str) -> str:
+            return value.encode(encoding, errors="backslashreplace").decode(encoding)
+
         # print the message received
         print("\n", "-" * 80, flush=True, sep="")
         _print_name = self.name if self.name else self.role
         print(
-            colored(
-                sender.name if sender.name else sender.role,
-                "yellow",
+            console_text(
+                colored(sender.name if sender.name else sender.role, "yellow")
             ),
             "(to",
-            f"{_print_name})-[{message.model_name or ''}]:\n",
+            console_text(f"{_print_name})-[{message.model_name or ''}]:\n"),
             flush=True,
         )
 
         content = json.dumps(message.content, ensure_ascii=False)
         if content is not None:
-            print(content, flush=True)
+            print(console_text(content), flush=True)
 
         review_info = message.review_info
         if review_info:
@@ -1069,7 +1216,7 @@ class ConversableAgent(Role, Agent):
             pass_msg = "Pass" if review_info.approve else "Reject"
             review_msg = f"{pass_msg}({review_info.comments})"
             approve_print = f">>>>>>>>{name} Review info: \n{review_msg}"
-            print(colored(approve_print, "green"), flush=True)
+            print(console_text(colored(approve_print, "green")), flush=True)
 
         action_report = message.action_report
         if action_report:
@@ -1081,7 +1228,7 @@ class ConversableAgent(Role, Agent):
             )
             action_report_msg = f"{action_msg},\n{action_report.content}"
             action_print = f">>>>>>>>{name} Action report: \n{action_report_msg}"
-            print(colored(action_print, "blue"), flush=True)
+            print(console_text(colored(action_print, "blue")), flush=True)
 
         print("\n", "-" * 80, flush=True, sep="")
 
@@ -1198,8 +1345,23 @@ class ConversableAgent(Role, Agent):
                 can_uses = self._excluded_models(all_model_names, None, excluded_models)
             if can_uses and len(can_uses) > 0:
                 return can_uses[0]
-            else:
-                return "deepseek-chat"
+            # A client can retain a model name that was removed from the
+            # server configuration.  Do not fall back to the historical
+            # hard-coded ``deepseek-chat`` name: it may not exist either.
+            # Use another healthy model advertised by the worker manager.
+            fallback_models = self._excluded_models(
+                all_model_names, None, excluded_models
+            )
+            if fallback_models:
+                logger.warning(
+                    "Requested LLM priority %s is unavailable; falling back to %s",
+                    priority
+                    if self.not_null_llm_config.llm_strategy == LLMStrategyType.Priority
+                    else None,
+                    fallback_models[0],
+                )
+                return fallback_models[0]
+            raise ValueError("No healthy LLM model is available")
         except Exception as e:
             logger.error(f"{self.role} get next llm failed!{str(e)}")
             raise ValueError(f"Failed to allocate model service,{str(e)}!")
@@ -1427,15 +1589,6 @@ class ConversableAgent(Role, Agent):
         if memory_list:
             agent_messages.extend(memory_list)
 
-        # Multi-layer context management: compress if budget exceeded
-        ctx_mgr: Optional[ContextManager] = getattr(self, "_context_manager", None)
-        if ctx_mgr is not None:
-            agent_messages = await ctx_mgr.manage_context(
-                messages=agent_messages,
-                current_round=current_retry_counter or 0,
-                task_progress=task_progress,
-            )
-
         # Current user input information
         if not user_prompt and (not memory_list or not current_retry_counter):
             # The user prompt is empty, and the current retry count is 0 or the memory
@@ -1448,6 +1601,7 @@ class ConversableAgent(Role, Agent):
                     role=ModelMessageRoleType.HUMAN,
                 )
             )
+        # Manage the final payload in thinking(), after actual model selection.
         return agent_messages, resource_references
 
 

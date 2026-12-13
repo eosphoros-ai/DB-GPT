@@ -5,12 +5,15 @@
 import asyncio
 import base64
 import io
+import json
 import os
+import posixpath
 import shutil
 import tarfile
 import tempfile
 import time
-from pathlib import Path, PurePosixPath
+from dataclasses import replace
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Dict, List, Optional
 
 try:
@@ -34,10 +37,40 @@ class DockerSandboxSession(SandboxSession):
     """异步 Docker 沙箱会话实现"""
 
     def __init__(self, session_id: str, config: SessionConfig, docker_client):
+        # Linux containers cannot use Windows drive paths. Keep host paths for
+        # archive IO and translate only the container-facing paths/environment.
+        environment = {
+            key: self._container_path(value)
+            for key, value in config.environment_vars.items()
+        }
+        self._file_mapping = None
+        mapping_path = config.environment_vars.get("FILES_JSON")
+        if mapping_path and PureWindowsPath(mapping_path).drive:
+            mapping = json.loads(Path(mapping_path).read_text(encoding="utf-8"))
+            self._file_mapping = json.dumps(
+                {key: self._container_path(value) for key, value in mapping.items()}
+            ).encode("utf-8")
+            environment["FILES_JSON"] = "/tmp/dbgpt-inputs/files.json"
+        config = replace(
+            config,
+            working_dir=self._container_path(config.working_dir),
+            environment_vars=environment,
+        )
         super().__init__(session_id, config)
         self.docker_client = docker_client
         self.container = None
         self.image_name = config.image or self._get_image_name(config.language)
+        # Resolved working dir, recorded before any session code runs.
+        self._workspace_root: Optional[str] = None
+
+    @staticmethod
+    def _container_path(path: str) -> str:
+        """Preserve POSIX paths; map Windows drive/UNC paths deterministically."""
+        windows = PureWindowsPath(path)
+        if not windows.drive or not windows.is_absolute():
+            return path
+        drive = windows.drive.rstrip(":").replace("\\", "/").strip("/")
+        return str(PurePosixPath("/workspace/host", drive, *windows.parts[1:]))
 
     def _get_image_name(self, language: str) -> str:
         return LANGUAGE_IMAGES.get(language, "python:3.11-slim")
@@ -75,6 +108,9 @@ class DockerSandboxSession(SandboxSession):
             self._is_active = True
 
             await self._setup_environment()
+            self._workspace_root = await asyncio.to_thread(
+                self._resolve_in_container, self.config.working_dir
+            )
             if self.config.host_working_dir:
                 # Archive transfer also works with a remote Docker daemon;
                 # never bind-mount the server's entire temporary directory.
@@ -82,6 +118,12 @@ class DockerSandboxSession(SandboxSession):
                     [self.config.host_working_dir, *self.config.input_files]
                 ):
                     await asyncio.to_thread(self._upload_path, path)
+            if self._file_mapping is not None:
+                await asyncio.to_thread(
+                    self._upload_bytes,
+                    self.config.environment_vars["FILES_JSON"],
+                    self._file_mapping,
+                )
             return True
         except Exception as e:
             print(f"启动 Docker 容器失败: {e}")
@@ -127,9 +169,8 @@ class DockerSandboxSession(SandboxSession):
             raise FileNotFoundError(source)
         if source.is_symlink():
             raise ValueError(f"Sandbox input must not be a symlink: {source}")
-        result = self.container.exec_run(
-            ["mkdir", "-p", "--", str(source.parent)], workdir="/"
-        )
+        parent = str(PurePosixPath(self._container_path(str(source))).parent)
+        result = self.container.exec_run(["mkdir", "-p", "--", parent], workdir="/")
         if result.exit_code:
             raise RuntimeError(f"Cannot prepare sandbox input dir: {source.parent}")
         with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as archive:
@@ -142,8 +183,24 @@ class DockerSandboxSession(SandboxSession):
                     ),
                 )
             archive.seek(0)
-            if not self.container.put_archive(str(source.parent), archive):
+            if not self.container.put_archive(parent, archive):
                 raise RuntimeError(f"Cannot upload sandbox input: {source}")
+
+    def _upload_bytes(self, path: str, data: bytes) -> None:
+        target = PurePosixPath(path)
+        result = self.container.exec_run(
+            ["mkdir", "-p", "--", str(target.parent)], workdir="/"
+        )
+        if result.exit_code:
+            raise RuntimeError(f"Cannot prepare sandbox manifest: {target}")
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w") as tar:
+            member = tarfile.TarInfo(target.name)
+            member.size = len(data)
+            tar.addfile(member, io.BytesIO(data))
+        archive.seek(0)
+        if not self.container.put_archive(str(target.parent), archive):
+            raise RuntimeError(f"Cannot upload sandbox manifest: {target}")
 
     async def collect_artifacts(self) -> None:
         """Copy workspace files back without extracting links or escaping cwd."""
@@ -334,22 +391,69 @@ class DockerSandboxSession(SandboxSession):
         finally:
             self._is_active = False
 
+    @staticmethod
+    def _is_inside(root: str, path: str) -> bool:
+        """Return True if ``path`` is strictly below the ``root`` directory."""
+        return path.startswith(root.rstrip("/") + "/")
+
+    def _workspace_file_path(self, filename: str) -> Optional[str]:
+        """Join ``filename`` onto the working dir, or None if it escapes.
+
+        The container is Linux, so paths are normalized with POSIX semantics.
+        Absolute paths and ``..`` segments are allowed only when the result
+        still lies under the session working directory.
+        """
+        root = posixpath.normpath(self.config.working_dir)
+        candidate = posixpath.normpath(posixpath.join(root, filename))
+        return candidate if self._is_inside(root, candidate) else None
+
+    def _resolve_in_container(self, path: str) -> Optional[str]:
+        """Resolve symlinks for ``path`` inside the container."""
+        result = self.container.exec_run(["readlink", "-f", path])
+        output = result.output
+        if isinstance(output, tuple):
+            output = output[0]
+        # Drop only readlink's line terminator; names may end in whitespace.
+        resolved = (output or b"").decode("utf-8", "replace").removesuffix("\n")
+        if result.exit_code != 0 or not resolved.startswith("/"):
+            return None
+        return resolved
+
+    @staticmethod
+    def _file_error(message: str) -> DisplayResult:
+        """Build the error result returned by ``get_file_content``."""
+        return DisplayResult(
+            status="error",
+            output="",
+            error=message,
+            execution_time=0,
+            exit_code=-1,
+        )
+
     async def get_file_content(self, filename: str) -> Optional[DisplayResult]:
         """从容器内获取文件内容"""
         if not self.container or not self._is_active:
             return None
 
-        file_path = os.path.join(self.config.working_dir, filename)
+        outside = f"File is outside the sandbox working directory: {filename}"
+        file_path = self._workspace_file_path(filename)
+        if file_path is None:
+            return self._file_error(outside)
 
-        check = self.container.exec_run(f"test -f {file_path}")
+        # Session code can create symlinks in the workspace (or replace the
+        # workspace itself), so check the resolved path against the root
+        # recorded at start-up before reading anything.
+        root = self._workspace_root or posixpath.normpath(self.config.working_dir)
+        real_path = self._resolve_in_container(file_path)
+        if real_path is None:
+            return self._file_error(f"文件不存在: {filename}")
+        if not self._is_inside(root, real_path):
+            return self._file_error(outside)
+        file_path = real_path
+
+        check = self.container.exec_run(["test", "-f", file_path])
         if check.exit_code != 0:
-            return DisplayResult(
-                status="error",
-                output="",
-                error=f"文件不存在: {filename}",
-                execution_time=0,
-                exit_code=-1,
-            )
+            return self._file_error(f"文件不存在: {filename}")
 
         try:
             bits, stat = self.container.get_archive(file_path)
@@ -359,7 +463,7 @@ class DockerSandboxSession(SandboxSession):
             file_data.seek(0)
 
             with tarfile.open(fileobj=file_data) as tar:
-                basename = os.path.basename(filename)
+                basename = posixpath.basename(file_path)
 
                 member = next((m for m in tar.getmembers() if m.name == basename), None)
 
