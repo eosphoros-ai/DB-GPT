@@ -307,7 +307,7 @@ class RecursiveCharacterTextSplitter(TextSplitter):
         # Now go merging things, recursively splitting longer texts.
         _good_splits = []
         for s in splits:
-            if self._length_function(s) < self._chunk_size:
+            if self._length_function(s) <= self._chunk_size:
                 _good_splits.append(s)
             else:
                 if _good_splits:
@@ -319,8 +319,10 @@ class RecursiveCharacterTextSplitter(TextSplitter):
                     )
                     final_chunks.extend(merged_text)
                     _good_splits = []
-                other_info = self.split_text(s)
-                final_chunks.extend(other_info)
+                if s == text:
+                    final_chunks.append(s)
+                else:
+                    final_chunks.extend(self.split_text(s))
         if _good_splits:
             merged_text = self._merge_splits(
                 _good_splits,
