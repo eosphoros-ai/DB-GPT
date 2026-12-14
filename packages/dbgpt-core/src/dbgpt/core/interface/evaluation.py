@@ -87,7 +87,7 @@ class EvaluationMetric(ABC, Generic[P, C]):
     @classmethod
     def describe(cls) -> str:
         """Describe."""
-        return f"This is an evaluation result index calculation tool, named {cls.name} "
+        return f"Evaluation metric: {cls.name()}"
 
     async def compute(
         self,
@@ -300,10 +300,11 @@ class MetricManage:
         """Get all metric infos."""
         result = []
         for name, cls in self.metrics.items():
+            description = cls.describe
             result.append(
                 {
                     "name": name,
-                    "describe": cls.describe,
+                    "describe": description() if callable(description) else description,
                 }
             )
         return result
