@@ -1,10 +1,10 @@
 # Atlas Cloud
 
-### [Atlas Cloud](https://atlascloud.ai) serves models from DeepSeek, Qwen, Moonshot, Z.AI, Anthropic and OpenAI behind a single OpenAI-compatible endpoint and API key.
+### [Atlas Cloud](https://atlascloud.ai?utm_source=github&utm_medium=link&utm_campaign=DB-GPT) serves models from DeepSeek, Qwen, Moonshot, Z.AI, Anthropic and OpenAI behind a single OpenAI-compatible endpoint and API key.
 
 ### This section describes how to use the Atlas Cloud provider with DB-GPT.
 
-1. Sign up at [Atlas Cloud](https://atlascloud.ai) and create an API key from the [API keys page](https://atlascloud.ai/docs/api-keys).
+1. Sign up at [Atlas Cloud](https://atlascloud.ai?utm_source=github&utm_medium=link&utm_campaign=DB-GPT) and create an API key from the [API keys page](https://atlascloud.ai/docs/api-keys?utm_source=github&utm_medium=link&utm_campaign=DB-GPT).
 2. Set the environment variable `ATLASCLOUD_API_KEY` with your key.
 3. Use the `configs/dbgpt-proxy-atlascloud.toml` configuration when starting DB-GPT.
 
@@ -16,7 +16,7 @@ The catalog endpoint is public, so you can list the available ids without a key:
 curl https://api.atlascloud.ai/v1/models
 ```
 
-### You can look up models at [https://atlascloud.ai/models](https://atlascloud.ai/models)
+### You can look up models at [https://atlascloud.ai/models?utm_source=github&utm_medium=link&utm_campaign=DB-GPT](https://atlascloud.ai/models?utm_source=github&utm_medium=link&utm_campaign=DB-GPT)
 
 ### Or you can use docker/base/Dockerfile to run DB-GPT with Atlas Cloud:
 

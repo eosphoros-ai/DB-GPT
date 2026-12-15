@@ -34,7 +34,7 @@ _ATLASCLOUD_DEFAULT_MODEL = "deepseek-ai/deepseek-v4-flash"
     category=ResourceCategory.LLM_CLIENT,
     tags={"order": TAGS_ORDER_HIGH},
     description=_("Atlas Cloud proxy LLM configuration."),
-    documentation_url="https://atlascloud.ai/docs",
+    documentation_url="https://atlascloud.ai/docs?utm_source=github&utm_medium=link&utm_campaign=DB-GPT",
     show_in_ui=False,
 )
 @dataclass
@@ -187,7 +187,7 @@ register_proxy_model_adapter(
             context_length=163_840,
             max_output_length=163_840,
             description="DeepSeek V3.2 models served by Atlas Cloud",
-            link="https://atlascloud.ai/models",
+            link="https://atlascloud.ai/models?utm_source=github&utm_medium=link&utm_campaign=DB-GPT",
             function_calling=True,
         ),
         ModelMetadata(
@@ -198,7 +198,7 @@ register_proxy_model_adapter(
             context_length=1_048_576,
             max_output_length=393_216,
             description="DeepSeek V4 models served by Atlas Cloud",
-            link="https://atlascloud.ai/models",
+            link="https://atlascloud.ai/models?utm_source=github&utm_medium=link&utm_campaign=DB-GPT",
             function_calling=True,
         ),
         ModelMetadata(
@@ -206,7 +206,7 @@ register_proxy_model_adapter(
             context_length=1_000_000,
             max_output_length=65_536,
             description="Qwen3.6 models served by Atlas Cloud",
-            link="https://atlascloud.ai/models",
+            link="https://atlascloud.ai/models?utm_source=github&utm_medium=link&utm_campaign=DB-GPT",
             function_calling=True,
         ),
         ModelMetadata(
@@ -218,7 +218,7 @@ register_proxy_model_adapter(
             context_length=262_144,
             max_output_length=262_144,
             description="Moonshot Kimi K2 models served by Atlas Cloud",
-            link="https://atlascloud.ai/models",
+            link="https://atlascloud.ai/models?utm_source=github&utm_medium=link&utm_campaign=DB-GPT",
             function_calling=True,
         ),
         ModelMetadata(
@@ -226,7 +226,7 @@ register_proxy_model_adapter(
             context_length=1_048_576,
             max_output_length=1_048_576,
             description="Moonshot Kimi K3 served by Atlas Cloud",
-            link="https://atlascloud.ai/models",
+            link="https://atlascloud.ai/models?utm_source=github&utm_medium=link&utm_campaign=DB-GPT",
             function_calling=True,
         ),
         ModelMetadata(
@@ -234,7 +234,7 @@ register_proxy_model_adapter(
             context_length=202_752,
             max_output_length=202_752,
             description="Z.AI GLM models served by Atlas Cloud",
-            link="https://atlascloud.ai/models",
+            link="https://atlascloud.ai/models?utm_source=github&utm_medium=link&utm_campaign=DB-GPT",
             function_calling=True,
         ),
         ModelMetadata(
@@ -242,7 +242,7 @@ register_proxy_model_adapter(
             context_length=1_048_576,
             max_output_length=131_072,
             description="Z.AI GLM 5.x models served by Atlas Cloud",
-            link="https://atlascloud.ai/models",
+            link="https://atlascloud.ai/models?utm_source=github&utm_medium=link&utm_campaign=DB-GPT",
             function_calling=True,
         ),
     ],
