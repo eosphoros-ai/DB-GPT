@@ -89,16 +89,15 @@ def contains_same_rows(std: List[List[str]], tgt: List[List[str]]) -> bool:
     pairs = [(col, tgt_by_values.get(tuple(sorted(col)), [])) for col in std]
     # Start with the columns that have the fewest candidates.
     pairs.sort(key=lambda pair: len(pair[1]))
+    used = set()
     steps = 0
 
-    def match(depth: int, std_rows: List[int], tgt_rows: List[int], used: set) -> bool:
-        """Pair the remaining columns.
+    def options(depth: int, std_rows: List[int], tgt_rows: List[int]):
+        """Yield each target column that can pair with the standard one at depth.
 
         Two rows have the same number when they agree on all paired columns.
         """
         nonlocal steps
-        if depth == len(pairs):
-            return True
         std_col, candidates = pairs[depth]
         tried = set()
         for idx in candidates:
@@ -118,14 +117,28 @@ def contains_same_rows(std: List[List[str]], tgt: List[List[str]]) -> bool:
             next_tgt = [
                 numbers.setdefault(row, len(numbers)) for row in zip(tgt_rows, tgt_col)
             ]
-            if Counter(next_std) == Counter(next_tgt) and match(
-                depth + 1, next_std, next_tgt, used | {idx}
-            ):
-                return True
-        return False
+            if Counter(next_std) == Counter(next_tgt):
+                yield idx, next_std, next_tgt
 
+    # Depth-first search with its own stack, so a wide table does not reach
+    # Python's recursion limit. ``chosen`` holds the pick of each finished depth.
     start = [0] * len(std[0])
-    return match(0, start, start, set())
+    stack = [options(0, start, start)]
+    chosen: List[int] = []
+    while stack:
+        if len(chosen) == len(stack):
+            used.discard(chosen.pop())
+        option = next(stack[-1], None)
+        if option is None:
+            stack.pop()
+            continue
+        if len(stack) == len(pairs):
+            return True
+        idx, next_std, next_tgt = option
+        used.add(idx)
+        chosen.append(idx)
+        stack.append(options(len(stack), next_std, next_tgt))
+    return False
 
 
 class DataCompareService:

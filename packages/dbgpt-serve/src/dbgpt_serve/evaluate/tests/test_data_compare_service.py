@@ -7,6 +7,7 @@ answers which only look like the standard one are not scored as right.
 """
 
 import random
+import sys
 from collections import Counter
 from itertools import permutations
 from typing import Dict, List
@@ -258,6 +259,17 @@ def test_unordered_compare_agrees_with_brute_force(strategy):
         )
         assert verdict == expected, (std, tgt)
     assert seen == {RIGHT, WRONG}
+
+
+@pytest.mark.parametrize("strategy", ["EXACT_MATCH", "CONTAIN_MATCH"])
+def test_unordered_compare_handles_more_columns_than_the_recursion_limit(strategy):
+    n_columns = sys.getrecursionlimit() + 100
+    standard = {f"c{i}": [str(i), str(i + 1)] for i in range(n_columns)}
+    shuffled = {name: col[::-1] for name, col in reversed(standard.items())}
+    assert _compare(standard, shuffled, False, strategy) == RIGHT
+    # The last column pairs its rows the other way round.
+    other_rows = {**shuffled, "c0": ["0", "1"]}
+    assert _compare(standard, other_rows, False, strategy) == WRONG
 
 
 def test_unordered_compare_stops_searching_when_columns_stay_ambiguous(monkeypatch):
