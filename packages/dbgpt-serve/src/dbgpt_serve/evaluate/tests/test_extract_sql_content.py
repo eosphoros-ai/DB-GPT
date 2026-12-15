@@ -116,6 +116,13 @@ CTE = "WITH c AS (SELECT 1 AS x) SELECT x FROM c"
             "```sql\n-- select the rows with a value\nSELECT a FROM t\n```",
             "SELECT a FROM t",
         ),
+        # A comment on the fence line, after the label or without one.
+        ("```sql -- select the rows\nSELECT a FROM t;\n```", "SELECT a FROM t;"),
+        ("```sql-- select the rows\nSELECT a FROM t;\n```", "SELECT a FROM t;"),
+        ("```sql /* select it */\nSELECT a FROM t\n```", "SELECT a FROM t"),
+        ("```-- select the rows\nSELECT a FROM t\n```", "SELECT a FROM t"),
+        (f"```sql -- with a CTE\n{CTE}\n```", CTE),
+        (f"```text select the columns```\n```sql\n{CTE}\n```", CTE),
     ],
 )
 def test_the_sql_block_is_used_before_other_blocks(service, content, expected):
@@ -132,6 +139,11 @@ def test_the_sql_block_is_used_before_other_blocks(service, content, expected):
         "WITH RECURSIVE /* n */ c(x) AS (SELECT 1) SELECT x FROM c",
         'WITH "a""b" AS (SELECT 1 AS x) SELECT x FROM "a""b"',
         "WITH `a``b` AS (SELECT 1 AS x) SELECT x FROM `a``b`",
+        'WITH c("a)b") AS (SELECT 1) SELECT * FROM c',
+        'WITH c(x, "a ""(b)""") AS (SELECT 1, 2) SELECT x FROM c',
+        "WITH c(`a)b`, [c)d]) AS (SELECT 1, 2) SELECT `a)b` FROM c",
+        "WITH c('a)b') AS (SELECT 1) SELECT * FROM c",
+        "WITH c(/* a) */ x, -- b)\n y) AS (SELECT 1, 2) SELECT x FROM c",
     ],
 )
 def test_cte_with_comments_or_escaped_names_is_kept(service, sql, prefix):

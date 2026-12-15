@@ -34,8 +34,6 @@ from .sql_guard import validate_read_only_sql
 
 logger = logging.getLogger(__name__)
 
-# A fenced block such as ```sql ... ``` in the model reply: (label, body).
-_CODE_BLOCK_PATTERN = re.compile(r"```(?:([\w+#.-]*)[^\S\n]*\n)?(.*?)```", re.DOTALL)
 # Labels of blocks that hold SQL, besides every label that contains "sql".
 _SQL_BLOCK_LABELS = {"", "hql", "hiveql", "hive", "duckdb", "presto", "trino", "oracle"}
 # Labels of blocks that hold prose, never a statement.
@@ -43,6 +41,16 @@ _PROSE_BLOCK_LABELS = {"text", "txt", "plain", "plaintext", "markdown", "md"}
 
 # White space and SQL comments.
 _SQL_GAP = r"(?:\s|/\*(?:[^*]|\*(?!/))*\*/|--[^\n]*\n)"
+# A table or column name, plain or quoted. A quoted name can contain brackets.
+_SQL_NAME = r"(?:\"(?:[^\"]|\"\")+\"|`(?:[^`]|``)+`|'(?:[^']|'')+'|\[[^\]]+\]|[\w$]+)"
+# A fenced block such as ```sql ... ``` in the model reply: (label, body). The
+# label ends at the line break, or before a statement on the same line that may
+# have comments in front of it. "--" starts a comment, so no label contains it.
+_CODE_BLOCK_PATTERN = re.compile(
+    r"```(?:((?:(?!--)[\w+#.-])*)"
+    rf"(?:[^\S\n]*\n|(?={_SQL_GAP}+(?:WITH|SELECT)\b)))?(.*?)```",
+    re.DOTALL | re.IGNORECASE,
+)
 # A code block body that already starts with the statement.
 _SQL_LEADING_KEYWORD_PATTERN = re.compile(
     rf"{_SQL_GAP}*\b(WITH|SELECT)\b", re.IGNORECASE
@@ -51,8 +59,8 @@ _SQL_LEADING_KEYWORD_PATTERN = re.compile(
 # MATERIALIZED (", not the English word "with".
 _SQL_CTE_START_PATTERN = re.compile(
     rf"\b(WITH)\b{_SQL_GAP}*(?:RECURSIVE\b{_SQL_GAP}*)?"
-    r"(?:\"(?:[^\"]|\"\")+\"|`(?:[^`]|``)+`|\[[^\]]+\]|\w+)"
-    rf"{_SQL_GAP}*(?:\([^)]*\){_SQL_GAP}*)?AS\b{_SQL_GAP}*"
+    rf"{_SQL_NAME}{_SQL_GAP}*(?:\({_SQL_GAP}*{_SQL_NAME}{_SQL_GAP}*"
+    rf"(?:,{_SQL_GAP}*{_SQL_NAME}{_SQL_GAP}*)*\){_SQL_GAP}*)?AS\b{_SQL_GAP}*"
     rf"(?:(?:NOT\b{_SQL_GAP}*)?MATERIALIZED\b{_SQL_GAP}*)?\(",
     re.IGNORECASE,
 )
