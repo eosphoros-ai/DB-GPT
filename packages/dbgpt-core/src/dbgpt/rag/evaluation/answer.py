@@ -186,7 +186,7 @@ class AnswerRelevancyMetric(LLMEvaluationMetric):
                 to no range check with a custom prompt, which may use another
                 scale.
         """
-        if score_range is None and prompt_template is None:
+        if score_range is None and not prompt_template:
             score_range = DEFAULT_ANSWER_RELEVANCY_SCORE_RANGE
         self._score_range = score_range
         self._llm_client = llm_client
@@ -312,13 +312,8 @@ class AnswerEvaluatorOperator(JoinOperator[List[EvaluationResult]]):
             contexts = [contexts]
         tasks = []
         for metric in self.evaluation_metrics:
-            tasks.append(
-                metric.compute(
-                    prediction=prediction,  # type: ignore[arg-type]
-                    contexts=contexts,
-                    query=query,
-                )
-            )
+            # Positional: subclasses name the second parameter differently.
+            tasks.append(metric.compute(prediction, contexts, query))  # type: ignore # noqa
         task_results = await asyncio.gather(*tasks)
         results = []
         for result, metric in zip(task_results, self.evaluation_metrics):

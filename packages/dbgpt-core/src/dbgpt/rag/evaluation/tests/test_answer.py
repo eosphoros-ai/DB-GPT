@@ -4,6 +4,7 @@ from typing import Callable, List, Union
 
 import pytest
 
+from dbgpt.core.interface.evaluation import EvaluationResult, FunctionMetric
 from dbgpt.core.interface.llm import ModelMetadata, ModelOutput, ModelRequest
 from dbgpt.rag.evaluation.answer import AnswerEvaluatorOperator, AnswerRelevancyMetric
 
@@ -96,6 +97,37 @@ async def test_custom_prompt_keeps_its_own_scale():
     result = await _judge("nan", prompt_template=TEMPLATE)
     assert result.score is None
     assert result.passing is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prompt_template", [None, ""])
+async def test_built_in_prompt_always_checks_its_range(prompt_template):
+    # An empty template also selects the built-in 0 to 5 prompt.
+    result = await _judge("7", prompt_template=prompt_template)
+    assert result.score is None
+    assert result.passing is False
+
+
+class AnyMatchMetric(FunctionMetric):
+    """Function metric whose compute names its second parameter ``context``."""
+
+    def __init__(self):
+        super().__init__(name="any_match", func=self._match)
+
+    @classmethod
+    def name(cls) -> str:
+        return cls.__name__
+
+    @staticmethod
+    def _match(prediction, context):
+        return EvaluationResult(prediction=prediction, score=prediction in context)
+
+
+@pytest.mark.asyncio
+async def test_operator_runs_a_function_metric():
+    operator = AnswerEvaluatorOperator(evaluation_metrics=[AnyMatchMetric()])
+    [result] = await operator._do_evaluation("Capital?", "Paris", ["Paris"])
+    assert result.score == 1.0
 
 
 def _grade_by_answer(prompt: str) -> str:

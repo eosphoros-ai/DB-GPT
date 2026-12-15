@@ -6,10 +6,14 @@ equal on purpose (number scale, NULL spelling, column order) and check that
 answers which only look like the standard one are not scored as right.
 """
 
+import random
+from collections import Counter
+from itertools import permutations
 from typing import Dict, List
 
 import pytest
 
+from ..service.benchmark import data_compare_service
 from ..service.benchmark.data_compare_service import DataCompareService
 from ..service.benchmark.models import (
     AnswerExecuteModel,
@@ -182,3 +186,92 @@ def test_unordered_compare_with_ties_still_rejects_other_rows():
     standard = {"a": ["1", "1", "2"], "b": ["x", "y", "x"]}
     target = {"a": ["1", "1", "2"], "b": ["x", "x", "y"]}
     assert _compare(standard, target, order_by=False) == WRONG
+
+
+@pytest.mark.parametrize("extra", [["0", "", ""], ["3", "2", "1"], ["1", "2", "3"]])
+def test_extra_column_does_not_change_an_unordered_contain_match(extra):
+    standard = {"a": ["1", "1", "2"], "b": ["x", "y", "x"]}
+    target = {**standard, "extra": extra}
+    assert _compare(standard, target, False, "CONTAIN_MATCH") == RIGHT
+    assert _compare(standard, target, False, "EXACT_MATCH") == WRONG
+
+
+@pytest.mark.parametrize("strategy", ["EXACT_MATCH", "CONTAIN_MATCH"])
+@pytest.mark.parametrize("columns", list(permutations("abc")))
+def test_unordered_verdict_does_not_depend_on_column_order(columns, strategy):
+    # All three columns hold the same values, so none of them identifies itself.
+    standard = {
+        "a": ["0", "0", "1", "2"],
+        "b": ["0", "1", "0", "2"],
+        "c": ["1", "0", "2", "0"],
+    }
+    same_rows = {name: standard[name] for name in columns}
+    assert _compare(standard, same_rows, False, strategy) == RIGHT
+    other_rows = {**same_rows, "c": ["0", "1", "2", "0"]}
+    assert _compare(standard, other_rows, False, strategy) == WRONG
+
+
+def test_unordered_compare_tries_every_matching_target_column():
+    standard = {
+        "c0": ["0", "0", "1"],
+        "c1": ["0", "1", "0"],
+        "c2": ["1", "0", "0"],
+        "c3": ["1", "0", "0"],
+    }
+    target = {
+        "c0": ["1", "0", "0"],
+        "c1": ["0", "0", "1"],
+        "c2": ["0", "1", "0"],
+        "c3": ["0", "0", "1"],
+    }
+    assert _compare(standard, target, order_by=False) == RIGHT
+
+
+@pytest.mark.parametrize("strategy", ["EXACT_MATCH", "CONTAIN_MATCH"])
+def test_unordered_compare_agrees_with_brute_force(strategy):
+    rng = random.Random(0)
+    seen = set()
+    for _ in range(2000):
+        n_rows, n_std = rng.randint(1, 4), rng.randint(1, 4)
+        n_tgt = n_std + rng.randint(0, 1)
+        std = [[rng.choice("01") for _ in range(n_rows)] for _ in range(n_std)]
+        if rng.random() < 0.5:
+            rows = rng.sample(range(n_rows), n_rows)
+            tgt = [[col[i] for i in rows] for col in std]
+            tgt += [[rng.choice("01") for _ in rows] for _ in range(n_tgt - n_std)]
+            rng.shuffle(tgt)
+        else:
+            tgt = [[rng.choice("01") for _ in range(n_rows)] for _ in range(n_tgt)]
+        found = any(
+            Counter(zip(*std)) == Counter(zip(*chosen))
+            for chosen in permutations(tgt, n_std)
+        )
+        if strategy == "EXACT_MATCH":
+            found = found and n_tgt == n_std
+        expected = RIGHT if found else WRONG
+        seen.add(expected)
+        verdict = _compare(
+            {f"s{i}": col for i, col in enumerate(std)},
+            {f"t{i}": col for i, col in enumerate(tgt)},
+            order_by=False,
+            strategy=strategy,
+        )
+        assert verdict == expected, (std, tgt)
+    assert seen == {RIGHT, WRONG}
+
+
+def test_unordered_compare_stops_searching_when_columns_stay_ambiguous(monkeypatch):
+    monkeypatch.setattr(data_compare_service, "MAX_COLUMN_MATCH_STEPS", 1)
+    standard = {"a": ["0", "1"], "b": ["1", "0"]}
+    model = AnswerExecuteModel(
+        serialNo=1,
+        analysisModelId="m",
+        question="q",
+        llmOutput=None,
+        executeResult=None,
+        strategyConfig=DataCompareStrategyConfig(
+            strategy="EXACT_MATCH", order_by=False, standard_result=[standard]
+        ),
+    )
+    result = DataCompareService().compare(model, standard)
+    assert result.compare_result == DataCompareResultEnum.EXCEPTION
