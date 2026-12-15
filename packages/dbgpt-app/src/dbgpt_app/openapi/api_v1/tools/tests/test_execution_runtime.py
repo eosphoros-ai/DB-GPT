@@ -145,7 +145,9 @@ async def test_agent_tools_surface_setup_failure_without_local_execution(
     monkeypatch.setattr(_execution.RuntimeFactory, "create", create)
     state = {"conv_id": "container-error"}
     if subagent:
-        tool = make_react_tools(state)[tool_name]
+        tool = make_react_tools(state)[
+            "code" if tool_name == "code_interpreter" else "bash"
+        ]
     else:
         factory = (
             make_code_interpreter
@@ -200,15 +202,25 @@ async def test_execution_exception_never_replays_locally(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_artifact_failure_keeps_stdout_and_does_not_replay(tmp_path, monkeypatch):
-    runtime = _fake_runtime(ExecutionResult(ExecutionStatus.SUCCESS, output="ran once"))
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (ExecutionStatus.SUCCESS, ExecutionStatus.ERROR),
+        (ExecutionStatus.TIMEOUT, ExecutionStatus.TIMEOUT),
+        (ExecutionStatus.RESOURCE_LIMIT, ExecutionStatus.RESOURCE_LIMIT),
+    ],
+)
+async def test_artifact_failure_keeps_stdout_and_does_not_replay(
+    tmp_path, monkeypatch, status, expected
+):
+    runtime = _fake_runtime(ExecutionResult(status, output="ran once"))
     runtime.session.collect_artifacts.side_effect = OSError("download failed")
     create = Mock(return_value=runtime)
     monkeypatch.setattr(_execution.RuntimeFactory, "create", create)
     result = await _execution.run_code(
         "code", language="python", work_dir=str(tmp_path)
     )
-    assert result.status == ExecutionStatus.ERROR
+    assert result.status == expected
     assert result.output == "ran once"
     assert "download failed" in result.error
     create.assert_called_once_with()
@@ -343,11 +355,7 @@ async def test_main_and_subagent_python_analyze_upload_and_return_image(
     source = tmp_path / "sales.csv"
     source.write_text("sales\n2\n3\n")
     state = {"conv_id": "analysis", "file_path": str(source)}
-    tool = (
-        make_react_tools(state)["code_interpreter"]
-        if subagent
-        else make_code_interpreter(state)
-    )
+    tool = make_react_tools(state)["code"] if subagent else make_code_interpreter(state)
     output = json.loads(
         await tool(
             code="df = pd.read_csv(FILE_PATH)\nprint(int(df.sales.sum()))\n"
@@ -389,9 +397,7 @@ async def test_main_and_subagent_shell_use_configured_factory(
     monkeypatch.setattr(_execution.RuntimeFactory, "create", create)
     state = {"conv_id": "shell"}
     tool = (
-        make_react_tools(state)["shell_interpreter"]
-        if subagent
-        else make_shell_interpreter(state)
+        make_react_tools(state)["bash"] if subagent else make_shell_interpreter(state)
     )
     output = json.loads(await tool(code="echo test"))
     assert {"output_type": "text", "content": expected} in output["chunks"]
