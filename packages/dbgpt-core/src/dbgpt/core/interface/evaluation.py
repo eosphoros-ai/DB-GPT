@@ -86,8 +86,9 @@ class EvaluationMetric(ABC, Generic[P, C]):
 
     @classmethod
     def describe(cls) -> str:
-        """Describe."""
-        return f"Evaluation metric: {cls.name()}"
+        """Fall back to the class name when name is an instance property."""
+        name = cls.name
+        return f"Evaluation metric: {name() if callable(name) else cls.__name__}"
 
     async def compute(
         self,
@@ -151,11 +152,6 @@ class FunctionMetric(EvaluationMetric[P, C], Generic[P, C]):
     def name(self) -> str:  # type: ignore # noqa
         """Name of the metric."""
         return self._name
-
-    @classmethod
-    def describe(cls) -> str:
-        """Use the class name because the configured name belongs to an instance."""
-        return f"Evaluation metric: {cls.__name__}"
 
     async def compute(
         self,

@@ -20,6 +20,20 @@ def test_function_metric_instance_description():
     assert metric.name == "custom"
 
 
+def test_function_metric_description_uses_registered_name():
+    class NamedMetric(FunctionMetric):
+        @classmethod
+        def name(cls) -> str:
+            return "custom-score"
+
+    registry = MetricManage()
+    registry.register_metric(NamedMetric)
+
+    assert registry.all_metric_infos() == [
+        {"name": "custom-score", "describe": "Evaluation metric: custom-score"}
+    ]
+
+
 def test_metric_info_is_json_serializable():
     registry = MetricManage()
     registry.register_metric(ExactMatchMetric)
