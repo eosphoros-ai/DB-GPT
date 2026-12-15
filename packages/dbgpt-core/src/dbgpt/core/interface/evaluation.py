@@ -152,6 +152,11 @@ class FunctionMetric(EvaluationMetric[P, C], Generic[P, C]):
         """Name of the metric."""
         return self._name
 
+    @classmethod
+    def describe(cls) -> str:
+        """Use the class name because the configured name belongs to an instance."""
+        return f"Evaluation metric: {cls.__name__}"
+
     async def compute(
         self,
         prediction: P,

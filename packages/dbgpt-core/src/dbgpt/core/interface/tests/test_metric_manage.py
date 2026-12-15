@@ -2,7 +2,22 @@
 
 import json
 
-from dbgpt.core.interface.evaluation import ExactMatchMetric, MetricManage
+from dbgpt.core.interface.evaluation import (
+    ExactMatchMetric,
+    FunctionMetric,
+    MetricManage,
+)
+
+
+def test_function_metric_class_description():
+    assert FunctionMetric.describe() == "Evaluation metric: FunctionMetric"
+
+
+def test_function_metric_instance_description():
+    metric = FunctionMetric(name="custom", func=lambda *_: None)
+
+    assert metric.describe() == "Evaluation metric: FunctionMetric"
+    assert metric.name == "custom"
 
 
 def test_metric_info_is_json_serializable():
