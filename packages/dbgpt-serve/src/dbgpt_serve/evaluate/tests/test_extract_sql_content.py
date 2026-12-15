@@ -5,19 +5,18 @@ its result is compared with the standard answer, so a wrong extraction turns
 a correct answer into a wrong one.
 """
 
-from unittest.mock import Mock
+import sqlite3
 
 import pytest
 
-from ..service.benchmark.models import FileParseTypeEnum
 from ..service.benchmark.user_input_execute_service import UserInputExecuteService
 
 
 @pytest.fixture
 def service():
-    return UserInputExecuteService(
-        compare_service=Mock(), file_type=FileParseTypeEnum.GITHUB
-    )
+    # The extraction reads no service state. Running __init__ would create the
+    # benchmark manager singleton and its directories.
+    return UserInputExecuteService.__new__(UserInputExecuteService)
 
 
 @pytest.mark.parametrize(
@@ -91,3 +90,51 @@ def test_existing_formats_still_extract(service, content, expected):
 )
 def test_prose_around_the_sql_is_ignored(service, content, expected):
     assert service._extract_sql_content(content) == expected
+
+
+CTE = "WITH c AS (SELECT 1 AS x) SELECT x FROM c"
+
+
+@pytest.mark.parametrize(
+    "content, expected",
+    [
+        (f"```text\nselect the required columns\n```\n```sql\n{CTE}\n```", CTE),
+        (f"```python\n# select the rows\n```\n```\n{CTE}\n```", CTE),
+        (f"```Markdown\nselect the columns\n```\n{CTE}", CTE),
+        (f"```json\n{{}}\n```\n```sqlite\n{CTE}\n```", CTE),
+        # No SQL block: a statement inside another kind of code is still used.
+        (
+            'I will select it:\n```json\n[{"sql": "SELECT a FROM t"}]\n```',
+            "SELECT a FROM t",
+        ),
+        ("I will select it: ```sql SELECT a FROM t```", "SELECT a FROM t"),
+        (
+            "```sql SELECT a\nFROM t WHERE a IN (SELECT b FROM u)```",
+            "SELECT a\nFROM t WHERE a IN (SELECT b FROM u)",
+        ),
+        (
+            "```sql\n-- select the rows with a value\nSELECT a FROM t\n```",
+            "SELECT a FROM t",
+        ),
+    ],
+)
+def test_the_sql_block_is_used_before_other_blocks(service, content, expected):
+    assert service._extract_sql_content(content) == expected
+
+
+@pytest.mark.parametrize("prefix", ["", "Orders with a total:\n"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "WITH /* source */ c AS (SELECT 1 AS x) SELECT x FROM c",
+        "WITH/* a * b */c /* d */ AS /* e */ (SELECT 1 AS x) SELECT x FROM c",
+        "WITH -- source\n c AS (SELECT 1 AS x) SELECT x FROM c",
+        "WITH RECURSIVE /* n */ c(x) AS (SELECT 1) SELECT x FROM c",
+        'WITH "a""b" AS (SELECT 1 AS x) SELECT x FROM "a""b"',
+        "WITH `a``b` AS (SELECT 1 AS x) SELECT x FROM `a``b`",
+    ],
+)
+def test_cte_with_comments_or_escaped_names_is_kept(service, sql, prefix):
+    extracted = service._extract_sql_content(prefix + sql)
+    assert extracted == sql
+    assert sqlite3.connect(":memory:").execute(extracted).fetchall() == [(1,)]
