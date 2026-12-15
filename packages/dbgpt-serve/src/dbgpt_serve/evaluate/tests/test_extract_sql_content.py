@@ -143,6 +143,9 @@ def test_the_sql_block_is_used_before_other_blocks(service, content, expected):
         'WITH c(x, "a ""(b)""") AS (SELECT 1, 2) SELECT x FROM c',
         "WITH c(`a)b`, [c)d]) AS (SELECT 1, 2) SELECT `a)b` FROM c",
         "WITH c('a)b') AS (SELECT 1) SELECT * FROM c",
+        'WITH c("") AS (SELECT 1) SELECT * FROM c',
+        "WITH c(😀) AS (SELECT 1) SELECT * FROM c",
+        'WITH c(x, 😀, "") AS (SELECT 1, 2, 3) SELECT x FROM c',
         "WITH c(/* a) */ x, -- b)\n y) AS (SELECT 1, 2) SELECT x FROM c",
     ],
 )

@@ -41,8 +41,12 @@ _PROSE_BLOCK_LABELS = {"text", "txt", "plain", "plaintext", "markdown", "md"}
 
 # White space and SQL comments.
 _SQL_GAP = r"(?:\s|/\*(?:[^*]|\*(?!/))*\*/|--[^\n]*\n)"
-# A table or column name, plain or quoted. A quoted name can contain brackets.
-_SQL_NAME = r"(?:\"(?:[^\"]|\"\")+\"|`(?:[^`]|``)+`|'(?:[^']|'')+'|\[[^\]]+\]|[\w$]+)"
+# A table or column name, plain or quoted. A quoted name can be empty or contain
+# brackets. A plain name can hold any non-ASCII character, as in SQLite.
+_SQL_NAME = (
+    r"(?:\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`|'(?:[^']|'')*'|\[[^\]]*\]"
+    r"|[^\s\x00-#%-/:-@\[-^`{-\x7f]+)"
+)
 # A fenced block such as ```sql ... ``` in the model reply: (label, body). The
 # label ends at the line break, or before a statement on the same line that may
 # have comments in front of it. "--" starts a comment, so no label contains it.
