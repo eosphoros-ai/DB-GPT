@@ -4,10 +4,12 @@ import logging
 import sys
 import time
 from collections import OrderedDict
-from typing import TYPE_CHECKING, List, Optional, Union
+from typing import TYPE_CHECKING, List, Optional, Sequence, Union
+
+from dbgpt.core.interface.message import BaseMessage, ModelMessage
 
 if TYPE_CHECKING:
-    from dbgpt.core.interface.message import BaseMessage, ModelMessage
+    from tiktoken import Encoding
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +17,7 @@ logger = logging.getLogger(__name__)
 class ProxyTokenizerWrapper:
     def __init__(self) -> None:
         self._support_encoding = True
-        self._encoding_model = None
+        self._encoding_model: Optional[Encoding] = None
 
     def count_token(
         self,
@@ -30,7 +32,8 @@ class ProxyTokenizerWrapper:
             model_name (Optional[str], optional): model name. Defaults to None.
 
         Returns:
-            int: token count, -1 if failed
+            int: total text tokens, or -1 if encoding is unavailable or
+            any message has non-text content.
         """
         if not self._support_encoding:
             logger.warning(
@@ -38,24 +41,32 @@ class ProxyTokenizerWrapper:
             )
             return -1
         encoding = self._get_or_create_encoding_model(model_name)
-        cnt = 0
+        if encoding is None:
+            return -1
         if isinstance(messages, str):
-            cnt = len(encoding.encode(messages, disallowed_special=()))
-        elif isinstance(messages, BaseMessage):
-            cnt = len(encoding.encode(messages.content, disallowed_special=()))
-        elif isinstance(messages, ModelMessage):
-            cnt = len(encoding.encode(messages.content, disallowed_special=()))
+            return len(encoding.encode(messages, disallowed_special=()))
+
+        items: Sequence[Union[BaseMessage, ModelMessage]]
+        if isinstance(messages, (BaseMessage, ModelMessage)):
+            items = [messages]
         elif isinstance(messages, list):
-            for message in messages:
-                cnt += len(encoding.encode(message.content, disallowed_special=()))
+            items = messages
         else:
             logger.warning(
                 "unsupported type of messages, can't count token, returning -1"
             )
             return -1
+
+        cnt = 0
+        for message in items:
+            if not isinstance(message.content, str):
+                return -1
+            cnt += len(encoding.encode(message.content, disallowed_special=()))
         return cnt
 
-    def _get_or_create_encoding_model(self, model_name: Optional[str] = None):
+    def _get_or_create_encoding_model(
+        self, model_name: Optional[str] = None
+    ) -> Optional[Encoding]:
         """Get or create encoding model for given model name
         More detail see: https://github.com/openai/openai-cookbook/blob/main/examples/How_to_count_tokens_with_tiktoken.ipynb
         """
@@ -72,7 +83,7 @@ class ProxyTokenizerWrapper:
         except ImportError:
             self._support_encoding = False
             logger.warning("tiktoken not installed, cannot count tokens, returning -1")
-            return -1
+            return None
         try:
             if not model_name:
                 model_name = "gpt-3.5-turbo"
@@ -100,7 +111,7 @@ class LRUTokenCache:
         # Ensure max_size is at least 1
         self.max_size = max(1, max_size)
         self.max_memory_bytes = max_memory_mb * 1024 * 1024  # Convert to bytes
-        self.cache = OrderedDict()  # {key: (value, size_in_bytes, last_access_time)}
+        self.cache: OrderedDict[str, tuple[int, int, float]] = OrderedDict()
         self.current_memory = 0  # Current total memory usage (bytes)
 
     def get(self, key):

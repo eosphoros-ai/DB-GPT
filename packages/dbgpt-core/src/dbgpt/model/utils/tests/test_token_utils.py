@@ -2,7 +2,36 @@ import sys
 import time
 from collections import OrderedDict
 
-from dbgpt.model.utils.token_utils import LRUTokenCache
+from dbgpt.core.interface.message import HumanMessage, ModelMessage
+from dbgpt.model.utils.token_utils import LRUTokenCache, ProxyTokenizerWrapper
+
+
+def test_proxy_tokenizer_counts_message_text():
+    class Encoding:
+        def encode(self, text, *, disallowed_special):
+            assert disallowed_special == ()
+            return text.split()
+
+    tokenizer = ProxyTokenizerWrapper()
+    tokenizer._encoding_model = Encoding()
+    user = ModelMessage(role="human", content="hello world")
+    reply = ModelMessage(role="ai", content="hi")
+
+    assert tokenizer.count_token("plain text") == 2
+    assert tokenizer.count_token(HumanMessage(content="hello")) == 1
+    assert tokenizer.count_token(user) == 2
+    assert tokenizer.count_token([user, reply]) == 3
+    assert tokenizer.count_token([]) == 0
+    media = ModelMessage(role="human", content=[])
+    assert tokenizer.count_token([user, media]) == -1
+
+
+def test_proxy_tokenizer_without_tiktoken(monkeypatch):
+    monkeypatch.setitem(sys.modules, "tiktoken", None)
+    tokenizer = ProxyTokenizerWrapper()
+
+    assert tokenizer.count_token("first request") == -1
+    assert tokenizer.count_token("second request") == -1
 
 
 class TestLRUTokenCache:
