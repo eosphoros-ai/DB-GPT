@@ -1,0 +1,24 @@
+[system]
+language = "${env:DBGPT_LANG:-en}"
+api_keys = []
+encrypt_key = "your_secret_key"
+
+[service.web]
+host = "0.0.0.0"
+port = 5670
+
+[service.web.database]
+type = "sqlite"
+path = "pilot/meta_data/dbgpt.db"
+
+[rag.storage]
+[rag.storage.vector]
+type = "chroma"
+persist_path = "pilot/data"
+
+[models]
+[[models.llms]]
+name = "${env:LLM_MODEL_NAME:-mlx-community/Qwen3.5-4B-MLX-4bit}"
+provider = "proxy/rapidmlx"
+api_base = "${env:RAPIDMLX_API_BASE:-http://localhost:8000/v1}"
+api_key = "${env:RAPIDMLX_API_KEY:-}"
