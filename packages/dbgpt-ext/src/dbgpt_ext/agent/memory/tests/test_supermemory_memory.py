@@ -13,7 +13,7 @@ from unittest.mock import call, create_autospec
 
 import pytest
 
-supermemory = pytest.importorskip("supermemory")
+supermemory = pytest.importorskip("supermemory", minversion="5.0.1")
 
 from supermemory import AsyncSupermemory  # noqa: E402
 from supermemory.documents.client import AsyncDocumentsClient  # noqa: E402
@@ -38,6 +38,8 @@ from dbgpt_ext.agent.memory import SupermemoryMemory  # noqa: E402
 from dbgpt_ext.agent.memory import supermemory_memory as supermemory_memory_module  # noqa: E402
 
 SESSION = "conv1_Comedians_Joy"
+# The id of user_a's supermemory document for SESSION.
+DOCUMENT = f"user_a.{SESSION}"
 
 
 def _profile(static: Iterable[str] = (), dynamic: Iterable[str] = ()) -> Any:
@@ -60,7 +62,7 @@ def _results(*memories: str) -> Any:
 def _deleted(*errors: str) -> Any:
     return SimpleNamespace(
         count=0 if errors else 1,
-        errors=[SimpleNamespace(id=SESSION, error=error) for error in errors],
+        errors=[SimpleNamespace(id=DOCUMENT, error=error) for error in errors],
     )
 
 
@@ -76,7 +78,7 @@ def client() -> Any:
     client = create_autospec(AsyncSupermemory, instance=True)
     client.profile.return_value = _profile()
     client.search.return_value = _results()
-    client.add.return_value = SimpleNamespace(id=SESSION, status="queued")
+    client.add.return_value = SimpleNamespace(id=DOCUMENT, status="queued")
     client.documents = create_autospec(AsyncDocumentsClient, instance=True)
     client.documents.delete.return_value = _deleted()
     return client
@@ -102,6 +104,7 @@ def test_rejects_an_invalid_user_id(client, user_id):
         {"timeout": 0},
         {"clear_timeout": 0},
         {"clear_timeout": -1},
+        {"buffer_size": -1},
     ],
 )
 def test_rejects_invalid_settings(client, settings):
@@ -140,7 +143,7 @@ async def test_write_appends_each_step_to_the_session_document(client):
     client.add.assert_awaited_once_with(
         "user_a",
         content="Question: hi\nThought: hello",
-        id=SESSION,
+        id=DOCUMENT,
         metadata={"source": "dbgpt"},
     )
 
@@ -308,7 +311,7 @@ async def test_clear_deletes_the_session_document(client):
 
     assert await memory.clear() == [step]
 
-    client.documents.delete.assert_awaited_once_with("user_a", ids=[SESSION])
+    client.documents.delete.assert_awaited_once_with("user_a", ids=[DOCUMENT])
     assert await memory.read("hi") == []
 
 
@@ -374,7 +377,7 @@ async def test_clear_raises_a_runtime_error_when_the_request_fails(client):
 @pytest.mark.asyncio
 async def test_clear_raises_and_keeps_the_buffer_when_the_delete_fails(client):
     client.documents.delete.return_value = _deleted("Delete failed")
-    client.documents.get.return_value = SimpleNamespace(id=SESSION)
+    client.documents.get.return_value = SimpleNamespace(id=DOCUMENT)
     memory = _memory(client)
     step = AgentMemoryFragment("Question: hi")
     await memory.write(step)
@@ -406,8 +409,19 @@ async def test_a_memory_without_a_session_uses_its_own_document(client):
     await memory.clear()
 
     document_id = client.add.await_args.kwargs["id"]
-    assert document_id.startswith("dbgpt_")
+    assert document_id.startswith("user_a.dbgpt_")
     client.documents.delete.assert_awaited_once_with("user_a", ids=[document_id])
+
+
+@pytest.mark.asyncio
+async def test_users_who_share_a_session_id_write_to_different_documents(client):
+    await _memory(client, "user_a").write(AgentMemoryFragment("Question: hi"))
+    await _memory(client, "user_b").write(AgentMemoryFragment("Question: hey"))
+
+    assert [c.kwargs["id"] for c in client.add.await_args_list] == [
+        f"user_a.{SESSION}",
+        f"user_b.{SESSION}",
+    ]
 
 
 @pytest.mark.asyncio
@@ -441,7 +455,7 @@ async def test_structure_clone_keeps_the_user_session_and_settings(client):
 
     assert await clone.read("again") == [step]
     assert client.add.await_args == call(
-        "user_a", content="Question: again", id=SESSION, metadata={"source": "dbgpt"}
+        "user_a", content="Question: again", id=DOCUMENT, metadata={"source": "dbgpt"}
     )
     assert client.search.await_args.kwargs["limit"] == 7
 
@@ -536,7 +550,7 @@ async def test_an_agent_answers_with_what_supermemory_remembers(client, offline_
     assert "About the user:\n- Name is Bob" in prompt
     client.add.assert_awaited_once()
     assert client.add.await_args.args == ("bob",)
-    assert client.add.await_args.kwargs["id"] == SESSION
+    assert client.add.await_args.kwargs["id"] == f"bob.{SESSION}"
 
 
 @tool

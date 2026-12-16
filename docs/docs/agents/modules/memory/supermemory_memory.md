@@ -142,9 +142,10 @@ About the user:
 
 When the agent writes a memory fragment, which is one step of the conversation:
 1. The step goes into the short-term buffer.
-2. It is saved to supermemory in the user's namespace. All the steps of a memory
-session go into one supermemory document, and DB-GPT names a memory session after the
-conversation and the agent.
+2. Its text, including tool results such as SQL rows, is sent to supermemory's API
+and saved in the user's namespace. All the steps of a memory session go into one
+supermemory document, and DB-GPT names a memory session after the conversation and
+the agent.
 3. supermemory extracts facts from the document in the background and keeps the
 user's profile up to date.
 
@@ -161,8 +162,8 @@ step too, so the agent keeps it.
 When DB-GPT restores a conversation's earlier steps with `write_batch`, they only go
 into the short-term buffer, because supermemory already has them.
 
-A failed or slow supermemory call never fails the agent: it is logged, and the agent
-goes on without long-term memory for that step.
+A failed or slow supermemory call in a read or write never fails the agent: it is
+logged, and the agent goes on without long-term memory for that step.
 
 ## Clear The Memory
 

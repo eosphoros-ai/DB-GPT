@@ -126,7 +126,7 @@ About the user:
 
 智能体写入一个记忆片段（即对话中的一个步骤）时：
 1. 该步骤进入短期缓冲区。
-2. 该步骤会保存到 supermemory 中该用户的命名空间。同一个记忆会话（memory session）的所有步骤都保存在同一个 supermemory 文档中，DB-GPT 根据对话和智能体为记忆会话命名。
+2. 该步骤的文本（包括 SQL 查询结果等工具结果）会发送到 supermemory 的 API，并保存到 supermemory 中该用户的命名空间。同一个记忆会话（memory session）的所有步骤都保存在同一个 supermemory 文档中，DB-GPT 根据对话和智能体为记忆会话命名。
 3. supermemory 在后台从文档中提取事实，并持续更新该用户的画像。
 
 智能体读取记忆时：
@@ -135,7 +135,7 @@ About the user:
 
 DB-GPT 通过 `write_batch` 恢复对话之前的步骤时，这些步骤只会写入短期缓冲区，因为 supermemory 中已经保存过这些步骤。
 
-supermemory 调用失败或超时不会导致智能体出错：错误会记录到日志，这一步智能体会在没有长期记忆的情况下继续运行。
+读写时 supermemory 调用失败或超时不会导致智能体出错：错误会记录到日志，这一步智能体会在没有长期记忆的情况下继续运行。
 
 ## 清除记忆
 

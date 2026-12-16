@@ -52,10 +52,12 @@ _T = TypeVar("_T")
 # supermemory's namespace format, from the path parameter of its /ns/{namespace}
 # routes.
 _NAMESPACE_PATTERN = re.compile(r"[a-zA-Z0-9_:-]{1,100}")
-# Session ids used as supermemory document ids as they are. Others, such as ids
-# with spaces or over the 255 characters a document id allows, are hashed, since
-# document ids also go into URL paths.
-_DOCUMENT_ID_PATTERN = re.compile(r"[a-zA-Z0-9_:-]{1,255}")
+# Document ids are unique across the whole supermemory org, not per namespace, so
+# each one is the user's namespace, a "." (which no namespace contains) and the
+# session id: users who share a session id never write to the same document. Ids
+# that don't fit, such as ids with spaces or over the 255 characters a document id
+# allows, are hashed, since document ids also go into URL paths.
+_DOCUMENT_ID_PATTERN = re.compile(r"[a-zA-Z0-9_.:-]{1,255}")
 # Only the start of a long observation, such as a large tool result, is used as the
 # search query.
 _MAX_QUERY_LENGTH = 1000
@@ -133,7 +135,8 @@ class SupermemoryMemory(Memory[AgentMemoryFragment]):
             client(Optional[AsyncSupermemory]): A configured ``AsyncSupermemory``
                 client to use instead of building one from ``api_key``. It is
                 used as is, so create it in the event loop that runs the agents.
-            buffer_size(int): How many recent steps the short-term buffer keeps.
+            buffer_size(int): How many recent steps the short-term buffer keeps, 0
+                or more.
             search_limit(int): How many matching memories each read retrieves,
                 1 to 100.
             timeout(float): Seconds ``read`` and ``write`` wait for each
@@ -160,6 +163,8 @@ class SupermemoryMemory(Memory[AgentMemoryFragment]):
             raise ValueError(f"timeout must be positive, got {timeout}.")
         if clear_timeout <= 0:
             raise ValueError(f"clear_timeout must be positive, got {clear_timeout}.")
+        if buffer_size < 0:
+            raise ValueError(f"buffer_size must be 0 or more, got {buffer_size}.")
         if user_id is not None and client is None:
             _import_supermemory()
             api_key = api_key or os.getenv("SUPERMEMORY_API_KEY")
@@ -235,7 +240,7 @@ class SupermemoryMemory(Memory[AgentMemoryFragment]):
         if user_id is not None and op == WriteOperation.ADD:
             content = _step_text(memory_fragment)
             if content:
-                document_id = self._document_id()
+                document_id = self._document_id(user_id)
                 # Reusing the document id appends the step to the session's
                 # document.
                 await self._call(
@@ -303,12 +308,13 @@ class SupermemoryMemory(Memory[AgentMemoryFragment]):
             await self._delete_document(self._user_id)
         return await self._short_term.clear()
 
-    def _document_id(self) -> str:
-        """Return the id of the supermemory document for this memory session."""
+    def _document_id(self, namespace: str) -> str:
+        """Return the id of the user's supermemory document for this session."""
         session_id = self.session_id or self._fallback_document_id
-        if _DOCUMENT_ID_PATTERN.fullmatch(session_id):
-            return session_id
-        return "dbgpt_" + hashlib.sha256(session_id.encode("utf-8")).hexdigest()
+        document_id = f"{namespace}.{session_id}"
+        if _DOCUMENT_ID_PATTERN.fullmatch(document_id):
+            return document_id
+        return "dbgpt_" + hashlib.sha256(document_id.encode("utf-8")).hexdigest()
 
     def _supermemory(self) -> "AsyncSupermemory":
         if self._client is not None:
@@ -372,7 +378,7 @@ class SupermemoryMemory(Memory[AgentMemoryFragment]):
             return ""
 
     async def _delete_document(self, namespace: str) -> None:
-        document_id = self._document_id()
+        document_id = self._document_id(namespace)
         errors: List[str] = []
         failure = (
             f"supermemory could not delete document {document_id!r} in namespace "
@@ -430,7 +436,7 @@ def _import_supermemory() -> Any:
     except ImportError as e:
         raise ImportError(
             "Please install supermemory to use SupermemoryMemory: "
-            "pip install supermemory"
+            'pip install "supermemory>=5.0.1"'
         ) from e
     return supermemory
 
