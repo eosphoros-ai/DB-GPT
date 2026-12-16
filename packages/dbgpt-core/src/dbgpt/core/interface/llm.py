@@ -1101,8 +1101,12 @@ class LLMClient(ABC):
         """
 
     async def list_model_names(self) -> List[str]:
-        """List selectable names in the client's usual model order."""
-        return [name for entry in await self.models() for name in entry.model_names]
+        """List names and aliases in cached catalog order.
+
+        Clients with a live registry can override this method for dynamic selection.
+        """
+        models = await self.cached_models()
+        return [name for entry in models for name in entry.model_names]
 
     @abstractmethod
     async def count_token(self, model: str, prompt: str) -> int:
