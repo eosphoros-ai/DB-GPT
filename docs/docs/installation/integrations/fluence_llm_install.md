@@ -6,7 +6,7 @@
 
 1. Create an API key at [inference.fluence.cloud](https://inference.fluence.cloud).
 2. Set the environment variable `FLUENCE_API_KEY` with your key.
-3. Start DB-GPT with `configs/dbgpt-proxy-fluence.toml` (if you also use RAG knowledge bases, uncomment the `[rag.storage]` and `[[models.embeddings]]` sections in that file and configure an embedding model).
+3. Start DB-GPT with `configs/dbgpt-proxy-fluence.toml` (if you also use RAG knowledge bases, uncomment the `[rag.storage]`, `[rag.storage.vector]` and `[[models.embeddings]]` sections in that file and configure an embedding model).
 
 ### You can look up available models at [https://inference.fluence.cloud/models](https://inference.fluence.cloud/models)
 
