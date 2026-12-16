@@ -4,12 +4,10 @@ import logging
 import re
 import time
 import weakref
-from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FutureTimeoutError
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import wraps
-from threading import Event
+from threading import Event, Timer
 from typing import (
     Any,
     Dict,
@@ -615,17 +613,31 @@ class RDBMSConnector(BaseConnector):
                         return _execute_query(session, sql_with_timeout, params)
 
                     elif self.dialect == "duckdb":
-                        # DuckDB: Use ThreadPoolExecutor for timeout
-                        with ThreadPoolExecutor(max_workers=1) as executor:
-                            future = executor.submit(
-                                _execute_query, session, sql, params
-                            )
-                            try:
-                                return future.result(timeout=timeout)
-                            except FutureTimeoutError:
+                        # DuckDB has no statement timeout setting. Interrupt the
+                        # running statement on this connection when time is up.
+                        raw_connection = session.connection().connection
+                        duckdb_connection = getattr(
+                            raw_connection, "driver_connection", raw_connection
+                        )
+                        timed_out = Event()
+
+                        def _interrupt():
+                            timed_out.set()
+                            duckdb_connection.interrupt()
+
+                        timer = Timer(timeout, _interrupt)
+                        timer.daemon = True
+                        timer.start()
+                        try:
+                            return _execute_query(session, sql, params)
+                        except SQLAlchemyError as e:
+                            if timed_out.is_set():
                                 raise TimeoutError(
                                     f"Query exceeded timeout of {timeout} seconds"
-                                )
+                                ) from e
+                            raise
+                        finally:
+                            timer.cancel()
 
                     else:
                         logger.warning(
