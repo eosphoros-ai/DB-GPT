@@ -44,6 +44,15 @@ def test_simple_encryption():
     assert decrypted_data == data
 
 
+def test_simple_encryption_round_trips_multibyte_text():
+    encryption = SimpleEncryption("key")
+    salt = "salt"
+    for text in ("p" * 40, "é" * 31, "你好" * 20, ""):
+        encrypted = encryption.encrypt(text, salt)
+        assert len(base64.b64decode(encrypted)) == len(text.encode())
+        assert encryption.decrypt(encrypted, salt) == text
+
+
 def test_storage_variables_provider():
     storage = InMemoryStorage()
     encryption = SimpleEncryption()
