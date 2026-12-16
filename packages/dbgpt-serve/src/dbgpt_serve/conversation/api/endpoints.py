@@ -11,6 +11,7 @@ from starlette.responses import JSONResponse, StreamingResponse
 from dbgpt.component import SystemApp
 from dbgpt.util import PaginationResult
 from dbgpt_serve.core import Result
+from dbgpt_serve.utils.auth import UserRequest, get_user_from_headers
 
 from ..config import SERVE_SERVICE_COMPONENT_NAME, ServeConfig
 from ..service.service import Service
@@ -150,14 +151,27 @@ async def dialogue_new(
     "/delete",
     dependencies=[Depends(check_api_key)],
 )
-async def delete(con_uid: str, service: Service = Depends(get_service)):
-    """Delete a Conversation entity
+async def delete(
+    con_uid: str,
+    sys_code: Optional[str] = None,
+    service: Service = Depends(get_service),
+    user_token: UserRequest = Depends(get_user_from_headers),
+):
+    """Delete a Conversation entity owned by the caller.
 
     Args:
         con_uid (str): The conversation UID
+        sys_code (str): The system code
         service (Service): The service
+        user_token (UserRequest): The caller identity
     """
-    service.delete(ServeRequest(conv_uid=con_uid))
+    user_name = user_token.user_id or user_token.user_name
+    if not user_name:
+        raise HTTPException(status_code=401, detail="Authenticated user id is required")
+    request = ServeRequest(conv_uid=con_uid, user_name=user_name, sys_code=sys_code)
+    deleted = service.delete(request)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Conversation not found")
     return Result.succ(None)
 
 
@@ -167,15 +181,25 @@ async def delete(con_uid: str, service: Service = Depends(get_service)):
 )
 async def clear(
     con_uid: str,
+    sys_code: Optional[str] = None,
     service: Service = Depends(get_service),
+    user_token: UserRequest = Depends(get_user_from_headers),
 ):
-    """Clear a Conversation entity
+    """Clear a Conversation entity owned by the caller.
 
     Args:
         con_uid (str): The conversation UID
+        sys_code (str): The system code
         service (Service): The service
+        user_token (UserRequest): The caller identity
     """
-    service.clear(ServeRequest(conv_uid=con_uid))
+    user_name = user_token.user_id or user_token.user_name
+    if not user_name:
+        raise HTTPException(status_code=401, detail="Authenticated user id is required")
+    request = ServeRequest(conv_uid=con_uid, user_name=user_name, sys_code=sys_code)
+    cleared = service.clear(request)
+    if not cleared:
+        raise HTTPException(status_code=404, detail="Conversation not found")
     return Result.succ(None)
 
 
