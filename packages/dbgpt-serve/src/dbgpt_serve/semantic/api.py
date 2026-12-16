@@ -15,6 +15,7 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Body, HTTPException, Query
 
 from dbgpt_serve.core import Result
+from dbgpt_serve.semantic.maintenance import SemanticMaintenance
 from dbgpt_serve.semantic.service import SemanticService
 from dbgpt_serve.semantic.sync import SemanticSyncService
 
@@ -174,14 +175,7 @@ async def list_entries(ds_id: int, status: Optional[str] = Query(default=None)):
 
 @router.post("/v1/semantic/spaces/{ds_id}/entries")
 async def create_entry(ds_id: int, payload: Dict[str, Any] = Body(...)):
-    return Result.succ(
-        get_semantic_service().create_entry(
-            ds_id,
-            payload,
-            user=payload.get("user"),
-            provenance=payload.get("provenance", "manual"),
-        )
-    )
+    return _save_asset(ds_id, "entries", payload)
 
 
 @router.post("/v1/semantic/entries/{entry_id}/review")
@@ -227,14 +221,7 @@ async def get_published_metric_version(ds_id: int, metric_id: int, version: int)
 
 @router.post("/v1/semantic/spaces/{ds_id}/metrics")
 async def create_metric(ds_id: int, payload: Dict[str, Any] = Body(...)):
-    metric = get_semantic_service().create_metric(
-        ds_id,
-        payload,
-        user=payload.get("user"),
-        provenance=payload.get("provenance", "manual"),
-        suite_id=payload.get("suite_id"),
-    )
-    return Result.succ({"id": metric.id, "metric_name": metric.metric_name})
+    return _save_asset(ds_id, "metrics", payload)
 
 
 @router.post("/v1/semantic/metrics/{metric_id}/publish")
@@ -255,6 +242,13 @@ async def publish_metric(metric_id: int, payload: Dict[str, Any] = Body(default=
 # ---- L4/L5/L6 ----
 @router.post("/v1/semantic/spaces/{ds_id}/examples")
 async def create_example(ds_id: int, payload: Dict[str, Any] = Body(...)):
+    if not get_semantic_service().get_space(ds_id):
+        raise HTTPException(status_code=404, detail="semantic space not found")
+    for key in ("question", "sql_text"):
+        if not isinstance(payload.get(key), str) or not payload[key].strip():
+            raise HTTPException(status_code=400, detail=f"{key} is required")
+    if payload.get("status", "verified") not in {"draft", "verified"}:
+        raise HTTPException(status_code=400, detail="status must be draft or verified")
     return Result.succ(
         get_semantic_service().create_example(
             ds_id,
@@ -265,9 +259,51 @@ async def create_example(ds_id: int, payload: Dict[str, Any] = Body(...)):
     )
 
 
+def _save_asset(
+    ds_id: int, kind: str, payload: Dict[str, Any], asset_id: Optional[int] = None
+):
+    try:
+        return Result.succ(
+            SemanticMaintenance(get_semantic_service()).save(
+                ds_id, kind, payload, asset_id
+            )
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/v1/semantic/spaces/{ds_id}/relations")
+async def create_relation(ds_id: int, payload: Dict[str, Any] = Body(...)):
+    return _save_asset(ds_id, "relations", payload)
+
+
+@router.post("/v1/semantic/spaces/{ds_id}/rules")
+async def create_rule(ds_id: int, payload: Dict[str, Any] = Body(...)):
+    return _save_asset(ds_id, "rules", payload)
+
+
+@router.patch("/v1/semantic/spaces/{ds_id}/{kind}/{asset_id}")
+async def update_asset(
+    ds_id: int, kind: str, asset_id: int, payload: Dict[str, Any] = Body(...)
+):
+    return _save_asset(ds_id, kind, payload, asset_id)
+
+
+@router.delete("/v1/semantic/spaces/{ds_id}/{kind}/{asset_id}")
+async def delete_asset(ds_id: int, kind: str, asset_id: int):
+    try:
+        return Result.succ(
+            SemanticMaintenance(get_semantic_service()).delete(ds_id, kind, asset_id)
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
 @router.get("/v1/semantic/spaces/{ds_id}/relations")
 async def list_relations(ds_id: int):
-    return Result.succ(get_semantic_service().list_relations(ds_id))
+    return Result.succ(get_semantic_service().list_relations(ds_id, status=None))
 
 
 @router.get("/v1/semantic/spaces/{ds_id}/examples")
