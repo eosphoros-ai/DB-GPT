@@ -22,13 +22,13 @@ class LLMStrategyPriority(LLMStrategy):
         try:
             if not excluded_models:
                 excluded_models = []
-            all_models = await self._llm_client.models()
+            all_models = await self._llm_client.list_model_names()
             if not self._context:
                 raise ValueError("No context provided for priority strategy!")
             priority: List[str] = json.loads(self._context)
             can_uses = self._excluded_models(all_models, excluded_models, priority)
             if can_uses and len(can_uses) > 0:
-                return can_uses[0].model
+                return can_uses[0]
             else:
                 raise ValueError("No model service available!")
 

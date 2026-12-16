@@ -788,9 +788,7 @@ async def test_built_agent_can_terminate_during_native_protocol_repair(
         )
 
     llm_client = MagicMock(spec=LLMClient)
-    llm_client.models = AsyncMock(
-        return_value=[ModelMetadata(model="synthetic", function_calling=True)]
-    )
+    llm_client.list_model_names = AsyncMock(return_value=["synthetic"])
     llm_client.get_model_metadata = AsyncMock(
         return_value=ModelMetadata(model="synthetic", context_length=128000)
     )
