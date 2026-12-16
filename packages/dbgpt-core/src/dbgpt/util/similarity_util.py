@@ -14,7 +14,7 @@ def cosine_similarity(embedding1: List[float], embedding2: List[float]) -> float
         embedding2(List[float]): The second vector.
 
     Returns:
-        float: The cosine similarity.
+        float: The cosine similarity, or 0.0 if either vector has zero norm.
     """
     try:
         import numpy as np
@@ -23,8 +23,9 @@ def cosine_similarity(embedding1: List[float], embedding2: List[float]) -> float
     dot_product = np.dot(embedding1, embedding2)
     norm1 = np.linalg.norm(embedding1)
     norm2 = np.linalg.norm(embedding2)
-    similarity = dot_product / (norm1 * norm2)
-    return similarity
+    if norm1 == 0 or norm2 == 0:
+        return 0.0
+    return dot_product / (norm1 * norm2)
 
 
 def sigmoid_function(x: float) -> float:
@@ -60,7 +61,7 @@ def calculate_cosine_similarity(
         contexts(Sequence[str]): The contexts.
 
     Returns:
-        numpy.ndarray: The cosine similarity.
+        numpy.ndarray: One score per context, with 0.0 for zero-norm pairs.
     """
     try:
         import numpy as np
@@ -78,4 +79,4 @@ def calculate_cosine_similarity(
     norm = np.linalg.norm(context_list_vec, axis=1) * np.linalg.norm(
         prediction_vec, axis=1
     )
-    return dot / norm
+    return np.divide(dot, norm, out=np.zeros_like(norm), where=norm != 0)
