@@ -7,7 +7,7 @@ import weakref
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import wraps
-from threading import Event, Timer
+from threading import Event, Lock, Timer
 from typing import (
     Any,
     Dict,
@@ -620,16 +620,24 @@ class RDBMSConnector(BaseConnector):
                             raw_connection, "driver_connection", raw_connection
                         )
                         timed_out = Event()
+                        # Held while interrupting, so that once the query is
+                        # done no late timer callback can interrupt the next
+                        # statement on this pooled connection.
+                        interrupt_lock = Lock()
+                        query_done = False
 
                         def _interrupt():
-                            timed_out.set()
-                            duckdb_connection.interrupt()
+                            with interrupt_lock:
+                                if query_done:
+                                    return
+                                timed_out.set()
+                                duckdb_connection.interrupt()
 
                         timer = Timer(timeout, _interrupt)
                         timer.daemon = True
                         timer.start()
                         try:
-                            return _execute_query(session, sql, params)
+                            result = _execute_query(session, sql, params)
                         except SQLAlchemyError as e:
                             if timed_out.is_set():
                                 raise TimeoutError(
@@ -638,6 +646,15 @@ class RDBMSConnector(BaseConnector):
                             raise
                         finally:
                             timer.cancel()
+                            with interrupt_lock:
+                                query_done = True
+                        # An interrupt that lands before the statement starts
+                        # is cleared by DuckDB, so the query can finish anyway.
+                        if timed_out.is_set():
+                            raise TimeoutError(
+                                f"Query exceeded timeout of {timeout} seconds"
+                            )
+                        return result
 
                     else:
                         logger.warning(
