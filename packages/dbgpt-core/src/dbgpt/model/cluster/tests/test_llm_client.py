@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from dbgpt.agent import LLMConfig
+from dbgpt.agent.core.memory.llm import BaseLLMCaller
 from dbgpt.agent.expand.tool_calling_agent import ToolCallingReActAgent
 from dbgpt.agent.util.llm.llm import LLMStrategyType
 from dbgpt.agent.util.llm.strategy.priority import LLMStrategyPriority
@@ -78,6 +79,31 @@ async def test_generation_reads_only_the_target_workers_metadata(manager):
         await client.get_model_metadata("DeepSeek-V3")
     with pytest.raises(ValueError, match="Model removed not found"):
         await client.get_model_metadata("removed")
+
+
+@pytest.mark.asyncio
+async def test_memory_caller_reselects_after_initial_metadata_failure(manager):
+    client = DefaultLLMClient(manager)
+    caller = BaseLLMCaller()
+    with pytest.raises(RuntimeError, match="DeepSeek metadata unavailable"):
+        await caller.call_llm("Hello", client)
+
+    instances = manager.get_all_model_instances.return_value
+    instances[:] = [i for i in instances if i.worker_key != "DeepSeek-V3@llm"]
+    manager.generate.side_effect = lambda params: ModelOutput.build(params["model"])
+
+    assert await caller.call_llm("Hello", client) == "qwen-plus"
+    assert caller.model == "qwen-plus"
+
+
+@pytest.mark.asyncio
+async def test_memory_caller_preserves_explicit_model_after_metadata_failure(manager):
+    caller = BaseLLMCaller(model="DeepSeek-V3")
+    with pytest.raises(RuntimeError, match="DeepSeek metadata unavailable"):
+        await caller.call_llm("Hello", DefaultLLMClient(manager))
+
+    assert caller.model == "DeepSeek-V3"
+    manager.get_all_model_instances.assert_not_awaited()
 
 
 @pytest.mark.asyncio

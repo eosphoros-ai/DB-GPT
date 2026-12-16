@@ -57,10 +57,12 @@ class BaseLLMCaller(BaseModel):
         model_output = await llm_client.generate(model_request)
         if not model_output.success:
             raise ValueError("Call LLM failed.")
+        if not self.model:
+            self.model = model
         return model_output.text
 
     async def get_model(self, llm_client: LLMClient) -> str:
-        """Get the model.
+        """Select a candidate model without saving it until generation succeeds.
 
         Args:
             llm_client(LLMClient): LLM client
@@ -71,8 +73,7 @@ class BaseLLMCaller(BaseModel):
         names = await llm_client.list_model_names()
         if not names:
             raise ValueError("No models available.")
-        self.model = names[0]
-        return self.model
+        return names[0]
 
     @staticmethod
     def _parse_list(text: str) -> List[str]:
