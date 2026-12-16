@@ -32,7 +32,7 @@ import useBaseUrl from '@docusaurus/useBaseUrl';
 | --- | --- |
 | 国际模型厂商 | OpenAI、GitHub Copilot、Anthropic (Claude)、Google Gemini、xAI (Grok)、Mistral AI、NVIDIA NIM |
 | 国内模型厂商 | DeepSeek、智谱 AI (GLM)、Kimi (Moonshot)、通义千问、火山引擎 (豆包)、MiniMax、百川、零一万物 (Yi)、讯飞星火、百度千帆 (文心) |
-| 网关与聚合 | OrcaRouter (orcarouter.ai)、Inference.net、Vercel AI Gateway、SiliconFlow、LiteLLM、Groq、AIML API、BurnCloud、Gitee AI、无问芯穹 |
+| 网关与聚合 | OrcaRouter (orcarouter.ai)、Inference.net、Fluence、Vercel AI Gateway、SiliconFlow、LiteLLM、Groq、AIML API、BurnCloud、Gitee AI、无问芯穹 |
 | 本地 | Ollama（本地模型，无需 API Key） |
 
 部分提供商说明：
