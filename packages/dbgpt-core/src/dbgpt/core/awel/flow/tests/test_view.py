@@ -167,10 +167,19 @@ def test_auto_register_scalar_union_parameter_is_common():
         title: str = "hello"
 
     metadata_name = f"_resource_metadata_{ScalarUnionResource.__name__}"
-    resource_metadata: ResourceMetadata = getattr(
-        ScalarUnionResource, metadata_name
-    )
+    resource_metadata: ResourceMetadata = getattr(ScalarUnionResource, metadata_name)
     parameters = {param.name: param for param in resource_metadata.parameters}
     assert parameters["count"].category == "common"
     assert parameters["count"].type_name == "integer, string"
+    assert parameters["count"].type_cls == "builtins.int,builtins.str"
     assert parameters["title"].category == "common"
+
+    # Round-tripping through the UI dict keeps it a common parameter,
+    # and a value typed into the UI is converted to a member type.
+    restored = Parameter.build_from_ui(parameters["count"].to_dict())
+    assert restored.category == "common"
+    assert restored.type_cls == "builtins.int,builtins.str"
+    restored.value = "2"
+    assert restored.get_typed_value() == 2
+    restored.value = "two"
+    assert restored.get_typed_value() == "two"

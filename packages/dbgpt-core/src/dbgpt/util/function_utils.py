@@ -42,6 +42,7 @@ TYPE_STRING_TO_TYPE = {
     "string": str,
     "str": str,
     "float": float,
+    "number": float,
     "boolean": bool,
     "bool": bool,
     "any": Any,

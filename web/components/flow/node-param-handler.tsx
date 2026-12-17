@@ -86,6 +86,25 @@ const NodeParamHandler: React.FC<NodeParamHandlerProps> = ({ formValuesChange, n
             <Checkbox className='ml-2 nodrag' />
           </Form.Item>
         );
+
+      default:
+        // Scalar union parameters report every member, for example
+        // integer, string. Render a plain input so they stay editable.
+        if (!data.type_name?.includes(',')) {
+          return null;
+        }
+        return (
+          <Form.Item
+            className='mb-2 text-sm'
+            name={data.name}
+            initialValue={defaultValue}
+            rules={[{ required: !data.optional }]}
+            label={<span className='text-neutral-500'>{data.label}</span>}
+            tooltip={data.description ? { title: data.description, icon: <InfoCircleOutlined /> } : ''}
+          >
+            <Input className='w-full nodrag' />
+          </Form.Item>
+        );
     }
   }
 
