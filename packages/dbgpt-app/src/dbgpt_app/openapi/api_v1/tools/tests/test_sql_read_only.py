@@ -90,3 +90,52 @@ async def test_chart_query_rejects_cte_write_without_touching_sqlite(tmp_path, s
             "SELECT id, balance FROM accounts ORDER BY id"
         ).fetchall()
     assert remaining == [(1, 100), (2, 200)]
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT 'x' /*!50000 INTO OUTFILE '/tmp/p' */",
+        "SELECT 1 /*!50000 ; DELETE FROM users */",
+        "SELECT 1 /*! INTO DUMPFILE '/tmp/p' */",
+        "SELECT 1 /*M!100100 INTO OUTFILE '/tmp/p' */",
+        "SELECT query_to_xml('WITH d AS (DELETE FROM users RETURNING id) "
+        "SELECT * FROM d', true, false, '')",
+        "SELECT table_to_xml('users', true, false, '')",
+        "SELECT database_to_xml(true, false, '')",
+        "SELECT schema_to_xml('public', true, false, '')",
+        "SELECT set_config('default_transaction_read_only', 'off', false)",
+        "SELECT pg_catalog.set_config('role', 'postgres', false)",
+        "SELECT U&\"set_\\0063onfig\"('role', 'postgres', false)",
+        "SELECT pg_read_file('/etc/passwd')",
+        "SELECT ('/etc/passwd'::text).pg_read_file",
+        "SELECT pg_terminate_backend(1234)",
+        "SELECT pg_create_logical_replication_slot('s', 'pgoutput')",
+        "SELECT pg_start_backup('label')",
+        "SELECT lo_import('/etc/passwd')",
+        "SELECT LOAD_FILE('/etc/passwd')",
+        "SELECT `LOAD_FILE`('/etc/passwd')",
+        "SELECT * FROM read_text('/etc/passwd')",
+        "SELECT getenv('HOME')",
+        "SELECT * FROM duckdb_secrets()",
+        "SELECT * FROM file('/etc/passwd', 'LineAsString')",
+        "SELECT load_extension('/tmp/evil.so')",
+    ],
+)
+def test_rejects_executable_comments_and_side_effect_functions(sql):
+    with pytest.raises(ReadOnlySqlError):
+        read_only_sql(sql)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT '/*!50000 not executable inside string */' AS literal",
+        "SELECT 1 /* ordinary block comment */ FROM accounts",
+        "SELECT file, url, system, sleep FROM downloads WHERE file = 'a.csv'",
+        "WITH file (id, url) AS (SELECT 1, 'https://example.com') "
+        "SELECT id, url FROM file",
+    ],
+)
+def test_accepts_benign_comments_and_column_or_cte_identifiers(sql):
+    assert read_only_sql(sql)
