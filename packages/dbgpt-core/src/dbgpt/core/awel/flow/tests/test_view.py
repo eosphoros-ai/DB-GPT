@@ -1,8 +1,18 @@
+from dataclasses import dataclass
+from typing import Union
+
 import pytest
 
 from dbgpt.core.awel.operators.common_operator import MapOperator
 
-from ..base import IOField, Parameter, ResourceMetadata, ViewMetadata, register_resource
+from ..base import (
+    IOField,
+    Parameter,
+    ResourceMetadata,
+    ViewMetadata,
+    auto_register_resource,
+    register_resource,
+)
 
 
 def test_show_metadata():
@@ -147,3 +157,20 @@ async def test_create_with_resource():
     new_task = MyLLMOperator.build_from(view_metadata, resource_data)
     assert new_task is not None
     assert await new_task.call("hello") == "User: hello\nAI: Hello"
+
+
+def test_auto_register_scalar_union_parameter_is_common():
+    @auto_register_resource(label="Scalar Union Resource", name="scalar_union_resource")
+    @dataclass
+    class ScalarUnionResource:
+        count: Union[int, str] = 1
+        title: str = "hello"
+
+    metadata_name = f"_resource_metadata_{ScalarUnionResource.__name__}"
+    resource_metadata: ResourceMetadata = getattr(
+        ScalarUnionResource, metadata_name
+    )
+    parameters = {param.name: param for param in resource_metadata.parameters}
+    assert parameters["count"].category == "common"
+    assert parameters["count"].type_name == "integer, string"
+    assert parameters["title"].category == "common"

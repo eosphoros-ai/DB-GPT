@@ -1153,12 +1153,27 @@ def auto_register_resource(
                 if skip_fields and fd.param_name in skip_fields:
                     continue
                 param_type = fd.param_type
+                # A union of basic types is reported as a comma separated
+                # list of type names, e.g. "integer, string". It is still
+                # a plain parameter, not a resource.
+                is_scalar_union = (
+                    isinstance(param_type, str)
+                    and "," in param_type
+                    and all(
+                        part.strip() in TYPE_STRING_TO_TYPE
+                        for part in param_type.split(",")
+                    )
+                )
                 if param_type in TYPE_STRING_TO_TYPE:
                     # Basic type
                     param_type = TYPE_STRING_TO_TYPE[param_type]
                     type_name = param_type.__qualname__
                     type_cls = _get_type_name(param_type)
                     p_category = ParameterCategory.get_category(param_type)
+                elif is_scalar_union:
+                    type_name = param_type
+                    type_cls = fd.param_class
+                    p_category = ParameterCategory.COMMON
                 else:
                     # Custom type
                     # We not register the custom type now.
