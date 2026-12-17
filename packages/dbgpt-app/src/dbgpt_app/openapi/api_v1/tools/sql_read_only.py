@@ -98,6 +98,53 @@ _BLOCKED_FUNCTION_PREFIXES = (
 )
 
 
+_PG_IMPLICIT_CALL_FUNCTIONS = frozenset(
+    {
+        "dblink",
+        "dblink_exec",
+        "lo_export",
+        "lo_import",
+        "pg_cancel_backend",
+        "pg_create_restore_point",
+        "pg_logdir_ls",
+        "pg_ls_dir",
+        "pg_notify",
+        "pg_promote",
+        "pg_read_binary_file",
+        "pg_read_file",
+        "pg_reload_conf",
+        "pg_rotate_logfile",
+        "pg_sleep",
+        "pg_start_backup",
+        "pg_stat_file",
+        "pg_stop_backup",
+        "pg_switch_wal",
+        "pg_terminate_backend",
+        "set_config",
+        "ts_stat",
+    }
+)
+_PG_IMPLICIT_CALL_PREFIXES = (
+    "cursor_to_xml",
+    "database_to_xml",
+    "dblink_",
+    "lo_",
+    "pg_backup_",
+    "pg_copy_",
+    "pg_create_",
+    "pg_drop_replication",
+    "pg_logical_",
+    "pg_ls_",
+    "pg_read_",
+    "pg_replication_",
+    "pg_sleep",
+    "pg_stat_reset",
+    "query_to_xml",
+    "schema_to_xml",
+    "table_to_xml",
+)
+
+
 class ReadOnlySqlError(ValueError):
     """Raised when SQL is not one read-only SELECT/WITH statement."""
 
@@ -106,6 +153,13 @@ def _is_blocked_function(name: str) -> bool:
     lowered = name.lower()
     return lowered in _BLOCKED_FUNCTIONS or lowered.startswith(
         _BLOCKED_FUNCTION_PREFIXES
+    )
+
+
+def _is_blocked_pg_implicit_call(name: str) -> bool:
+    lowered = name.lower()
+    return lowered in _PG_IMPLICIT_CALL_FUNCTIONS or lowered.startswith(
+        _PG_IMPLICIT_CALL_PREFIXES
     )
 
 
@@ -367,6 +421,60 @@ _CLAUSE_KEYWORDS = frozenset(
 )
 
 
+def _is_from_or_join_token(tok: Token) -> bool:
+    norm = tok.normalized
+    return norm == "FROM" or norm == "JOIN" or norm.endswith(" JOIN")
+
+
+def _preceded_by_table_source_clause(tokens: Sequence[Token], base_idx: int) -> bool:
+    """Return True when ``tokens[base_idx]`` sits at the start of a table reference."""
+    # Skip optional schema.table qualification.
+    while (
+        base_idx >= 2
+        and tokens[base_idx - 1].ttype is T.Punctuation
+        and tokens[base_idx - 1].value == "."
+    ):
+        base_idx -= 2
+    # Skip optional PostgreSQL ``ONLY`` modifier before table name.
+    if base_idx >= 1 and tokens[base_idx - 1].normalized == "ONLY":
+        base_idx -= 1
+    if base_idx < 1:
+        return False
+    prev = tokens[base_idx - 1]
+    if _is_from_or_join_token(prev):
+        return True
+    # Comma-separated table references in a FROM clause: walk back to find FROM/JOIN
+    # before any clause keyword that ends the FROM clause.
+    if prev.ttype is T.Punctuation and prev.value == ",":
+        depth = 0
+        for j in range(base_idx - 2, -1, -1):
+            t = tokens[j]
+            if t.ttype is T.Punctuation and t.value == ")":
+                depth += 1
+            elif t.ttype is T.Punctuation and t.value == "(":
+                if depth == 0:
+                    return False
+                depth -= 1
+            elif depth == 0:
+                if _is_from_or_join_token(t):
+                    return True
+                if t.normalized in {
+                    "SELECT",
+                    "WHERE",
+                    "GROUP",
+                    "HAVING",
+                    "ORDER",
+                    "LIMIT",
+                    "OFFSET",
+                    "WINDOW",
+                    "UNION",
+                    "INTERSECT",
+                    "EXCEPT",
+                }:
+                    return False
+    return False
+
+
 def _is_table_alias_column_list(
     tokens: Sequence[Token], alias_start_idx: int, open_paren_idx: int
 ) -> bool:
@@ -376,11 +484,25 @@ def _is_table_alias_column_list(
     prev_idx = alias_start_idx - 1
     if prev_idx < 0:
         return False
+    # Skip optional ``WITH ORDINALITY`` before ``[AS] alias(c1, ...)``.
+    if (
+        prev_idx >= 2
+        and tokens[prev_idx].normalized == "AS"
+        and tokens[prev_idx - 1].normalized == "ORDINALITY"
+        and tokens[prev_idx - 2].normalized == "WITH"
+    ):
+        return True
+    if (
+        prev_idx >= 1
+        and tokens[prev_idx].normalized == "ORDINALITY"
+        and tokens[prev_idx - 1].normalized == "WITH"
+    ):
+        return True
     prev_tok = tokens[prev_idx]
     # ``... ) alias(c1, ...)``
     if prev_tok.ttype is T.Punctuation and prev_tok.value == ")":
         return True
-    # ``... ) AS alias(c1, ...)`` or ``FROM tbl AS alias(c1, ...)``
+    # ``... ) AS alias(c1, ...)`` or ``FROM/JOIN tbl AS alias(c1, ...)``
     if prev_tok.normalized == "AS" and prev_idx >= 1:
         before_as = tokens[prev_idx - 1]
         if before_as.ttype is T.Punctuation and before_as.value == ")":
@@ -390,33 +512,39 @@ def _is_table_alias_column_list(
             and before_as.ttype not in T.Operator
             and before_as.normalized not in _CLAUSE_KEYWORDS
         ):
-            # Confirm ``tbl AS alias(...)`` follows FROM / JOIN (with optional schema.)
-            base_idx = prev_idx - 1
-            while (
-                base_idx >= 2
-                and tokens[base_idx - 1].ttype is T.Punctuation
-                and tokens[base_idx - 1].value == "."
-            ):
-                base_idx -= 2
-            if base_idx >= 1 and tokens[base_idx - 1].normalized in {"FROM", "JOIN"}:
-                return True
+            return _preceded_by_table_source_clause(tokens, prev_idx - 1)
         return False
-    # ``FROM tbl alias(c1, ...)`` without AS
+    # ``FROM/JOIN tbl alias(c1, ...)`` without AS
     if (
         prev_tok.ttype not in T.Punctuation
         and prev_tok.ttype not in T.Operator
         and prev_tok.normalized not in _CLAUSE_KEYWORDS
     ):
-        base_idx = prev_idx
-        while (
-            base_idx >= 2
-            and tokens[base_idx - 1].ttype is T.Punctuation
-            and tokens[base_idx - 1].value == "."
-        ):
-            base_idx -= 2
-        if base_idx >= 1 and tokens[base_idx - 1].normalized in {"FROM", "JOIN"}:
-            return True
+        return _preceded_by_table_source_clause(tokens, prev_idx)
     return False
+
+
+def _is_infix_glob_operator(
+    tokens: Sequence[Token], fn_name: str, fn_start_idx: int
+) -> bool:
+    """Return True for SQLite infix ``<expr> [NOT] GLOB (<pattern>)``."""
+    if fn_name.lower() != "glob" or fn_start_idx <= 0:
+        return False
+    prev_idx = fn_start_idx - 1
+    if tokens[prev_idx].normalized == "NOT":
+        prev_idx -= 1
+    if prev_idx < 0:
+        return False
+    prev = tokens[prev_idx]
+    if prev.ttype is T.Punctuation and prev.value == ")":
+        return True
+    if prev.ttype in T.Literal:
+        return True
+    return (
+        prev.ttype not in T.Punctuation
+        and prev.ttype not in T.Operator
+        and prev.normalized not in _CLAUSE_KEYWORDS
+    )
 
 
 def is_executable_comment(token: Token) -> bool:
@@ -463,6 +591,7 @@ def read_only_sql(sql: str) -> str:
                 if (
                     fn_name
                     and not _is_table_alias_column_list(significant, fn_start, idx)
+                    and not _is_infix_glob_operator(significant, fn_name, fn_start)
                     and _is_blocked_function(fn_name)
                 ):
                     raise ReadOnlySqlError(
@@ -476,7 +605,7 @@ def read_only_sql(sql: str) -> str:
                 and significant[idx - 2].value == ")"
             ):
                 fn_name, _ = _parse_identifier_forward(significant, idx)
-                if fn_name and _is_blocked_function(fn_name):
+                if fn_name and _is_blocked_pg_implicit_call(fn_name):
                     raise ReadOnlySqlError(
                         f"查询中不允许调用高危或副作用函数: {fn_name}。"
                     )

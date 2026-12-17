@@ -119,6 +119,7 @@ async def test_chart_query_rejects_cte_write_without_touching_sqlite(tmp_path, s
         "SELECT LOAD_FILE('/etc/passwd')",
         "SELECT `LOAD_FILE`('/etc/passwd')",
         "SELECT * FROM read_text('/etc/passwd')",
+        "SELECT * FROM glob('/etc/*')",
         "SELECT getenv('HOME')",
         "SELECT * FROM duckdb_secrets()",
         "SELECT * FROM file('/etc/passwd', 'LineAsString')",
@@ -142,6 +143,14 @@ def test_rejects_executable_comments_and_side_effect_functions(sql):
         "SELECT * FROM (VALUES (1)) AS file(id)",
         "SELECT * FROM (VALUES (1)) file(id)",
         "SELECT * FROM accounts AS file(id, balance)",
+        "SELECT * FROM accounts a LEFT JOIN accounts AS file(id) ON TRUE",
+        "SELECT * FROM accounts a LEFT JOIN accounts file(id) ON TRUE",
+        "SELECT * FROM ONLY accounts AS file(id)",
+        "SELECT * FROM orders, accounts AS file(id)",
+        "SELECT * FROM generate_series(1, 2) WITH ORDINALITY AS file(val, ord)",
+        "SELECT 'abc' GLOB ('a*')",
+        "SELECT 'abc' NOT GLOB ('b*')",
+        "SELECT (q).file FROM (SELECT 1 AS file) AS q",
     ],
 )
 def test_accepts_benign_comments_and_column_or_cte_identifiers(sql):
