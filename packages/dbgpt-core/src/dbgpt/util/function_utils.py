@@ -42,6 +42,7 @@ TYPE_STRING_TO_TYPE = {
     "string": str,
     "str": str,
     "float": float,
+    "number": float,
     "boolean": bool,
     "bool": bool,
     "any": Any,
@@ -184,8 +185,14 @@ def type_to_string(obj: Any, default_type: str = "unknown") -> Tuple[str, List[s
             obj = origin
             origin = origin.__origin__
         elif _is_typing(origin) and isinstance(obj, _UnionGenericAlias):
-            # Remove NoneType from Union
-            return type_to_string(obj.__args__[0], default_type)
+            # Remove NoneType from Union, keep every remaining type
+            args = [t for t in obj.__args__ if t is not type(None)]
+            if not args:
+                return "null", []
+            if len(args) == 1:
+                return type_to_string(args[0], default_type)
+            subtypes = ", ".join(type_to_string(t, default_type)[0] for t in args)
+            return subtypes, []
         # Handle special cases like List[int]
         if origin is Union and hasattr(obj, "__args__"):
             subtypes = ", ".join(

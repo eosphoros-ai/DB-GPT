@@ -86,6 +86,38 @@ const NodeParamHandler: React.FC<NodeParamHandlerProps> = ({ formValuesChange, n
             <Checkbox className='ml-2 nodrag' />
           </Form.Item>
         );
+
+      default:
+        // Union parameters report every member, for example
+        // integer, string. Keep them editable, and keep the option
+        // list when the parameter has one, like the str case above.
+        if (!data.type_name?.includes(',')) {
+          return null;
+        }
+        const memberTypes = data.type_name.split(',').map((item) => item.trim());
+        const isNumericUnion = memberTypes.every((item) => item === 'integer' || item === 'number');
+        return (
+          <Form.Item
+            className='mb-2 text-sm'
+            name={data.name}
+            initialValue={defaultValue}
+            rules={[{ required: !data.optional }]}
+            normalize={
+              data.optional && isNumericUnion ? (value: any) => (value === '' ? null : value) : undefined
+            }
+            label={<span className='text-neutral-500'>{data.label}</span>}
+            tooltip={data.description ? { title: data.description, icon: <InfoCircleOutlined /> } : ''}
+          >
+            {data.options?.length > 0 ? (
+              <Select
+                className='w-full nodrag'
+                options={data.options.map((item: any) => ({ label: item.label, value: item.value }))}
+              />
+            ) : (
+              <Input className='w-full nodrag' />
+            )}
+          </Form.Item>
+        );
     }
   }
 

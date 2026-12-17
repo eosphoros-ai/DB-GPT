@@ -98,6 +98,30 @@ def _get_type_cls(type_name: str) -> Type[Any]:
         raise ValueError(f"Type {type_name} not registered.")
 
 
+_BASIC_TYPE_CLS_NAMES = {_get_type_name(t) for t in _BASIC_TYPES}
+
+
+def _is_basic_union_type_cls(type_cls: str) -> bool:
+    """Whether type_cls is a comma separated list of basic type names.
+
+    Basic union parameters store their member types this way, for example
+    builtins.int,builtins.str for Union[int, str].
+    """
+    if not isinstance(type_cls, str) or "," not in type_cls:
+        return False
+    return all(part.strip() in _BASIC_TYPE_CLS_NAMES for part in type_cls.split(","))
+
+
+def _is_numeric_union_type_cls(type_cls: str) -> bool:
+    """Whether type_cls is a union of only int and float members."""
+    if not _is_basic_union_type_cls(type_cls):
+        return False
+    return all(
+        part.strip() in ("builtins.int", "builtins.float")
+        for part in type_cls.split(",")
+    )
+
+
 # Register the basic types.
 for t in _BASIC_TYPES:
     _get_type_name(t)
@@ -406,7 +430,16 @@ class Parameter(BaseDynamic, TypeMetadata, Serializable):
         is_list = values.get("is_list") or False
         if type_cls:
             for k, v in to_handle_values.items():
-                if v:
+                if (
+                    v == ""
+                    and values.get("optional")
+                    and _is_numeric_union_type_cls(type_cls)
+                ):
+                    # Clearing the UI input for an optional numeric union
+                    # stores an empty string. Treat it as unset, like the
+                    # null InputNumber emits, so the default can take over.
+                    values[k] = None
+                elif v:
                     handled_v = cls._covert_to_real_type(type_cls, v, is_list)
                     values[k] = handled_v
         return values
@@ -424,30 +457,76 @@ class Parameter(BaseDynamic, TypeMetadata, Serializable):
 
     @classmethod
     def _covert_to_real_type(cls, type_cls: str, v: Any, is_list: bool) -> Any:
-        def _parse_single_value(vv: Any) -> Any:
+        def _parse_single_value(vv: Any, cls_name: str = type_cls) -> Any:
+            if _is_basic_union_type_cls(cls_name):
+                member_names = [part.strip() for part in cls_name.split(",")]
+                member_types = [_get_type_cls(name) for name in member_names]
+                # Values from the UI arrive as strings, so let those fall
+                # through to member conversion in declaration order.
+                if not isinstance(vv, str) and type(vv) in member_types:
+                    return vv
+                for member_name, member_type in zip(member_names, member_types):
+                    if member_name == "builtins.bool" and str(vv).lower() not in [
+                        "true",
+                        "false",
+                        "1",
+                        "0",
+                        "yes",
+                        "no",
+                        "on",
+                        "off",
+                    ]:
+                        continue
+                    if member_name in (
+                        "builtins.list",
+                        "builtins.dict",
+                        "builtins.set",
+                    ) and not isinstance(vv, member_type):
+                        # A literal that is not a list, dict or set does not
+                        # match that member, so let a later member try. For
+                        # example "auto" in Union[List[int], str] is the
+                        # string member, not a list.
+                        continue
+                    try:
+                        return _parse_single_value(vv, member_name)
+                    except (ValueError, TypeError, ValidationError):
+                        continue
+                # No member accepted the value. Variable placeholders still
+                # pass through, because pre_fill converts value and default
+                # during construction, before get_typed_value checks them.
+                from ...interface.variables import is_variable_string
+
+                if isinstance(vv, str) and is_variable_string(vv):
+                    return vv
+                raise ValueError(f"Value '{vv}' is not valid for type {cls_name}")
             typed_value: Any = vv
             try:
                 # Try to convert the value to the type.
-                if type_cls == "builtins.str":
+                if cls_name == "builtins.str":
                     typed_value = str(vv)
-                elif type_cls == "builtins.int":
+                elif cls_name == "builtins.int":
                     typed_value = int(vv)
-                elif type_cls == "builtins.float":
+                elif cls_name == "builtins.float":
                     typed_value = float(vv)
-                elif type_cls == "builtins.bool":
+                elif cls_name == "builtins.bool":
                     if str(vv).lower() in ["false", "0", "", "no", "off"]:
                         return False
                     typed_value = bool(vv)
                 return typed_value
             except ValueError:
-                raise ValidationError(f"Value '{vv}' is not valid for type {type_cls}")
+                # ValueError, not ValidationError: pydantic wraps it into a
+                # ValidationError when this runs from the pre_fill validator,
+                # and ValidationError itself cannot be built from a message.
+                raise ValueError(f"Value '{vv}' is not valid for type {cls_name}")
 
         if type_cls and v is not None:
             if not is_list:
+                if _is_basic_union_type_cls(type_cls):
+                    return _parse_single_value(v)
                 _parse_single_value(v)
             else:
                 if not isinstance(v, list):
-                    raise ValidationError(f"Value '{v}' is not a list.")
+                    raise ValueError(f"Value '{v}' is not a list.")
                 return [_parse_single_value(vv) for vv in v]
         return v
 
@@ -460,6 +539,14 @@ class Parameter(BaseDynamic, TypeMetadata, Serializable):
         """
         from ...interface.variables import VariablesPlaceHolder, is_variable_string
 
+        if (
+            self.value == ""
+            and self.optional
+            and _is_numeric_union_type_cls(self.type_cls)
+        ):
+            # An empty string here means the optional numeric union was
+            # cleared in the UI, so it counts as unset.
+            return None
         is_variables = is_variable_string(self.value) if self.value else False
         if is_variables and self.value is not None and isinstance(self.value, str):
             return VariablesPlaceHolder(self.name, self.value)
@@ -531,8 +618,12 @@ class Parameter(BaseDynamic, TypeMetadata, Serializable):
         """
         type_str = data["type_cls"]
         type_name = data["type_name"]
-        # Build and check the type.
-        category = ParameterCategory.get_category(_get_type_cls(type_str))
+        # Build and check the type. A basic union stores its member types
+        # as a comma separated list and stays a common parameter.
+        if _is_basic_union_type_cls(type_str):
+            category = ParameterCategory.COMMON
+        else:
+            category = ParameterCategory.get_category(_get_type_cls(type_str))
         return cls(
             label=data["label"],
             name=data["name"],
@@ -1153,12 +1244,37 @@ def auto_register_resource(
                 if skip_fields and fd.param_name in skip_fields:
                     continue
                 param_type = fd.param_type
+                # A union of basic types is reported as a comma separated
+                # list of type names, e.g. "integer, string" or
+                # "array, string". It is still a plain parameter, not a
+                # resource, including when a member is a list or a dict.
+                basic_union_types = (
+                    [
+                        TYPE_STRING_TO_TYPE[part.strip()]
+                        for part in param_type.split(",")
+                    ]
+                    if isinstance(param_type, str)
+                    and "," in param_type
+                    and all(
+                        part.strip() in TYPE_STRING_TO_TYPE
+                        and TYPE_STRING_TO_TYPE[part.strip()] in _BASIC_TYPES
+                        for part in param_type.split(",")
+                    )
+                    else []
+                )
+                is_basic_union = bool(basic_union_types)
                 if param_type in TYPE_STRING_TO_TYPE:
                     # Basic type
                     param_type = TYPE_STRING_TO_TYPE[param_type]
                     type_name = param_type.__qualname__
                     type_cls = _get_type_name(param_type)
                     p_category = ParameterCategory.get_category(param_type)
+                elif is_basic_union:
+                    type_name = param_type
+                    # Store the member types, not the owning dataclass, so
+                    # reconstruction keeps this a common parameter.
+                    type_cls = ",".join(_get_type_name(t) for t in basic_union_types)
+                    p_category = ParameterCategory.COMMON
                 else:
                     # Custom type
                     # We not register the custom type now.
