@@ -104,7 +104,7 @@ _BASIC_TYPE_CLS_NAMES = {_get_type_name(t) for t in _BASIC_TYPES}
 def _is_basic_union_type_cls(type_cls: str) -> bool:
     """Whether type_cls is a comma separated list of basic type names.
 
-    Scalar union parameters store their member types this way, for example
+    Basic union parameters store their member types this way, for example
     builtins.int,builtins.str for Union[int, str].
     """
     if not isinstance(type_cls, str) or "," not in type_cls:
@@ -446,7 +446,7 @@ class Parameter(BaseDynamic, TypeMetadata, Serializable):
                 # through to member conversion in declaration order.
                 if not isinstance(vv, str) and type(vv) in member_types:
                     return vv
-                for member_name in member_names:
+                for member_name, member_type in zip(member_names, member_types):
                     if member_name == "builtins.bool" and str(vv).lower() not in [
                         "true",
                         "false",
@@ -458,11 +458,28 @@ class Parameter(BaseDynamic, TypeMetadata, Serializable):
                         "off",
                     ]:
                         continue
+                    if member_name in (
+                        "builtins.list",
+                        "builtins.dict",
+                        "builtins.set",
+                    ) and not isinstance(vv, member_type):
+                        # A literal that is not a list, dict or set does not
+                        # match that member, so let a later member try. For
+                        # example "auto" in Union[List[int], str] is the
+                        # string member, not a list.
+                        continue
                     try:
                         return _parse_single_value(vv, member_name)
                     except (ValueError, TypeError, ValidationError):
                         continue
-                return vv
+                # No member accepted the value. Variable placeholders still
+                # pass through, because pre_fill converts value and default
+                # during construction, before get_typed_value checks them.
+                from ...interface.variables import is_variable_string
+
+                if isinstance(vv, str) and is_variable_string(vv):
+                    return vv
+                raise ValueError(f"Value '{vv}' is not valid for type {cls_name}")
             typed_value: Any = vv
             try:
                 # Try to convert the value to the type.
@@ -478,7 +495,10 @@ class Parameter(BaseDynamic, TypeMetadata, Serializable):
                     typed_value = bool(vv)
                 return typed_value
             except ValueError:
-                raise ValidationError(f"Value '{vv}' is not valid for type {cls_name}")
+                # ValueError, not ValidationError: pydantic wraps it into a
+                # ValidationError when this runs from the pre_fill validator,
+                # and ValidationError itself cannot be built from a message.
+                raise ValueError(f"Value '{vv}' is not valid for type {cls_name}")
 
         if type_cls and v is not None:
             if not is_list:
@@ -487,7 +507,7 @@ class Parameter(BaseDynamic, TypeMetadata, Serializable):
                 _parse_single_value(v)
             else:
                 if not isinstance(v, list):
-                    raise ValidationError(f"Value '{v}' is not a list.")
+                    raise ValueError(f"Value '{v}' is not a list.")
                 return [_parse_single_value(vv) for vv in v]
         return v
 
@@ -571,7 +591,7 @@ class Parameter(BaseDynamic, TypeMetadata, Serializable):
         """
         type_str = data["type_cls"]
         type_name = data["type_name"]
-        # Build and check the type. A scalar union stores its member types
+        # Build and check the type. A basic union stores its member types
         # as a comma separated list and stays a common parameter.
         if _is_basic_union_type_cls(type_str):
             category = ParameterCategory.COMMON
@@ -1198,9 +1218,10 @@ def auto_register_resource(
                     continue
                 param_type = fd.param_type
                 # A union of basic types is reported as a comma separated
-                # list of type names, e.g. "integer, string". It is still
-                # a plain parameter, not a resource.
-                scalar_union_types = (
+                # list of type names, e.g. "integer, string" or
+                # "array, string". It is still a plain parameter, not a
+                # resource, including when a member is a list or a dict.
+                basic_union_types = (
                     [
                         TYPE_STRING_TO_TYPE[part.strip()]
                         for part in param_type.split(",")
@@ -1209,24 +1230,23 @@ def auto_register_resource(
                     and "," in param_type
                     and all(
                         part.strip() in TYPE_STRING_TO_TYPE
-                        and TYPE_STRING_TO_TYPE[part.strip()]
-                        in _DYNAMIC_PARAMETER_TYPES
+                        and TYPE_STRING_TO_TYPE[part.strip()] in _BASIC_TYPES
                         for part in param_type.split(",")
                     )
                     else []
                 )
-                is_scalar_union = bool(scalar_union_types)
+                is_basic_union = bool(basic_union_types)
                 if param_type in TYPE_STRING_TO_TYPE:
                     # Basic type
                     param_type = TYPE_STRING_TO_TYPE[param_type]
                     type_name = param_type.__qualname__
                     type_cls = _get_type_name(param_type)
                     p_category = ParameterCategory.get_category(param_type)
-                elif is_scalar_union:
+                elif is_basic_union:
                     type_name = param_type
                     # Store the member types, not the owning dataclass, so
                     # reconstruction keeps this a common parameter.
-                    type_cls = ",".join(_get_type_name(t) for t in scalar_union_types)
+                    type_cls = ",".join(_get_type_name(t) for t in basic_union_types)
                     p_category = ParameterCategory.COMMON
                 else:
                     # Custom type

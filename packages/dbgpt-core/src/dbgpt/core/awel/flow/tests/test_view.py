@@ -1,8 +1,9 @@
-from dataclasses import dataclass
-from typing import Union
+from dataclasses import dataclass, field
+from typing import Dict, List, Union
 
 import pytest
 
+from dbgpt._private.pydantic import ValidationError
 from dbgpt.core.awel.operators.common_operator import MapOperator
 
 from ..base import (
@@ -183,3 +184,108 @@ def test_auto_register_scalar_union_parameter_is_common():
     assert restored.get_typed_value() == 2
     restored.value = "two"
     assert restored.get_typed_value() == "two"
+
+
+def _int_float_union_parameter(**kwargs):
+    values = {
+        "label": "Amount",
+        "name": "amount",
+        "type_name": "integer, number",
+        "type_cls": "builtins.int,builtins.float",
+        "category": "common",
+        "optional": True,
+        "default": 1,
+    }
+    values.update(kwargs)
+    return Parameter(**values)
+
+
+def test_union_parameter_rejects_value_matching_no_member():
+    # A value no member can convert is rejected, the same way a plain
+    # int parameter rejects it, instead of passing through as a string.
+    with pytest.raises(ValidationError):
+        _int_float_union_parameter(value="abc")
+
+    parameter = _int_float_union_parameter()
+    parameter.value = "abc"
+    with pytest.raises(ValueError):
+        parameter.get_typed_value()
+
+    # Values a later member accepts still convert to that member.
+    parameter.value = "1.5"
+    assert parameter.get_typed_value() == 1.5
+    parameter.value = "2"
+    assert parameter.get_typed_value() == 2
+    assert isinstance(parameter.get_typed_value(), int)
+
+
+def test_union_parameter_keeps_variable_placeholder():
+    # pre_fill converts value and default during construction, before
+    # get_typed_value checks for placeholders, so both must survive.
+    placeholder = "${dbgpt.core.flow.params:amount@global}"
+    parameter = _int_float_union_parameter(value=placeholder, default=placeholder)
+    assert parameter.value == placeholder
+    assert parameter.default == placeholder
+    assert parameter.get_typed_default() == placeholder
+    assert type(parameter.get_typed_value()).__name__ == "VariablesPlaceHolder"
+
+
+def test_auto_register_list_and_dict_union_parameters_are_common():
+    @auto_register_resource(label="Mode Resource", name="mode_union_resource")
+    @dataclass
+    class ModeResource:
+        mode: Union[List[int], str] = "auto"
+        cfg: Union[str, Dict[str, int]] = "auto"
+        ratio: Union[int, List[int]] = 1
+        choice: Union[str, int] = field(
+            default="auto", metadata={"valid_values": ["auto", 1]}
+        )
+
+    metadata_name = f"_resource_metadata_{ModeResource.__name__}"
+    resource_metadata: ResourceMetadata = getattr(ModeResource, metadata_name)
+    parameters = {param.name: param for param in resource_metadata.parameters}
+
+    assert parameters["mode"].category == "common"
+    assert parameters["mode"].type_name == "array, string"
+    assert parameters["mode"].type_cls == "builtins.list,builtins.str"
+    assert parameters["cfg"].category == "common"
+    assert parameters["cfg"].type_name == "string, object"
+    assert parameters["cfg"].type_cls == "builtins.str,builtins.dict"
+    assert parameters["ratio"].category == "common"
+    assert parameters["ratio"].type_name == "integer, array"
+    assert parameters["ratio"].type_cls == "builtins.int,builtins.list"
+
+    # With other resources configured, the literal value passes through
+    # unchanged instead of being read as a resource id.
+    resources = {"other": resource_metadata}
+    instances = {"other": object()}
+    assert parameters["mode"].to_runnable_parameter(
+        "auto", resources=resources, key_to_resource_instance=instances
+    ) == {"mode": "auto"}
+    assert parameters["cfg"].to_runnable_parameter(
+        "auto", resources=resources, key_to_resource_instance=instances
+    ) == {"cfg": "auto"}
+
+    # Round-tripping through the UI dict keeps them common parameters,
+    # and each member type still accepts its own values.
+    restored = Parameter.build_from_ui(parameters["mode"].to_dict())
+    assert restored.category == "common"
+    assert restored.type_cls == "builtins.list,builtins.str"
+    restored.value = [1, 2]
+    assert restored.get_typed_value() == [1, 2]
+    restored.value = "auto"
+    assert restored.get_typed_value() == "auto"
+
+    parameters["cfg"].value = {"a": 1}
+    assert parameters["cfg"].get_typed_value() == {"a": 1}
+
+    # A string that is neither an int nor a list matches no member.
+    parameters["ratio"].value = "abc"
+    with pytest.raises(ValueError):
+        parameters["ratio"].get_typed_value()
+
+    # The option list survives, so the UI can render a select for it.
+    assert parameters["choice"].category == "common"
+    assert [
+        (option.label, option.value) for option in parameters["choice"].options
+    ] == [("auto", "auto"), ("1", 1)]

@@ -88,8 +88,9 @@ const NodeParamHandler: React.FC<NodeParamHandlerProps> = ({ formValuesChange, n
         );
 
       default:
-        // Scalar union parameters report every member, for example
-        // integer, string. Render a plain input so they stay editable.
+        // Union parameters report every member, for example
+        // integer, string. Keep them editable, and keep the option
+        // list when the parameter has one, like the str case above.
         if (!data.type_name?.includes(',')) {
           return null;
         }
@@ -102,7 +103,14 @@ const NodeParamHandler: React.FC<NodeParamHandlerProps> = ({ formValuesChange, n
             label={<span className='text-neutral-500'>{data.label}</span>}
             tooltip={data.description ? { title: data.description, icon: <InfoCircleOutlined /> } : ''}
           >
-            <Input className='w-full nodrag' />
+            {data.options?.length > 0 ? (
+              <Select
+                className='w-full nodrag'
+                options={data.options.map((item: any) => ({ label: item.label, value: item.value }))}
+              />
+            ) : (
+              <Input className='w-full nodrag' />
+            )}
           </Form.Item>
         );
     }
