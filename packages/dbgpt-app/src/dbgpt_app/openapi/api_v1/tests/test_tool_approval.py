@@ -136,6 +136,9 @@ def test_read_sql_with_comments_passes_approval(sql, arg_key):
         "EXPLAIN ANALYZE DELETE FROM orders",
         "-- metadata\nSHOW TABLES; DROP TABLE orders",
         "SHOW TABLES DROP TABLE orders",
+        "SELECT 1 /*!50000 ; DELETE FROM orders */",
+        "SHOW TABLES /*!50000 ; DROP TABLE orders */",
+        "SELECT set_config('role', 'postgres', false)",
         "",
     ],
 )
