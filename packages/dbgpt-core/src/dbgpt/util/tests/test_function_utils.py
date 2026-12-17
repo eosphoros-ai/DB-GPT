@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import pytest
 
@@ -237,6 +237,29 @@ def test_optional_type_to_string():
         [],
     ), "Failed with optional type"
     assert type_to_string(Optional[None]) == ("null", []), "Failed with optional type"
+
+
+def test_union_type_to_string():
+    assert type_to_string(Union[int, str]) == (
+        "integer, string",
+        [],
+    ), "Failed with union type"
+    assert type_to_string(Union[str, int, float]) == (
+        "string, integer, number",
+        [],
+    ), "Failed with union type"
+    assert type_to_string(Union[None, int]) == (
+        "integer",
+        [],
+    ), "Failed with union type"
+    assert type_to_string(Union[int, None, str]) == (
+        "integer, string",
+        [],
+    ), "Failed with union type"
+    assert type_to_string(int | str) == (
+        "integer, string",
+        [],
+    ), "Failed with union type"
 
 
 def test_complex_optional_type_to_string():
