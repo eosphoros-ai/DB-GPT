@@ -94,12 +94,17 @@ const NodeParamHandler: React.FC<NodeParamHandlerProps> = ({ formValuesChange, n
         if (!data.type_name?.includes(',')) {
           return null;
         }
+        const memberTypes = data.type_name.split(',').map((item) => item.trim());
+        const isNumericUnion = memberTypes.every((item) => item === 'integer' || item === 'number');
         return (
           <Form.Item
             className='mb-2 text-sm'
             name={data.name}
             initialValue={defaultValue}
             rules={[{ required: !data.optional }]}
+            normalize={
+              data.optional && isNumericUnion ? (value: any) => (value === '' ? null : value) : undefined
+            }
             label={<span className='text-neutral-500'>{data.label}</span>}
             tooltip={data.description ? { title: data.description, icon: <InfoCircleOutlined /> } : ''}
           >

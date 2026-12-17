@@ -112,6 +112,16 @@ def _is_basic_union_type_cls(type_cls: str) -> bool:
     return all(part.strip() in _BASIC_TYPE_CLS_NAMES for part in type_cls.split(","))
 
 
+def _is_numeric_union_type_cls(type_cls: str) -> bool:
+    """Whether type_cls is a union of only int and float members."""
+    if not _is_basic_union_type_cls(type_cls):
+        return False
+    return all(
+        part.strip() in ("builtins.int", "builtins.float")
+        for part in type_cls.split(",")
+    )
+
+
 # Register the basic types.
 for t in _BASIC_TYPES:
     _get_type_name(t)
@@ -420,7 +430,16 @@ class Parameter(BaseDynamic, TypeMetadata, Serializable):
         is_list = values.get("is_list") or False
         if type_cls:
             for k, v in to_handle_values.items():
-                if v:
+                if (
+                    v == ""
+                    and values.get("optional")
+                    and _is_numeric_union_type_cls(type_cls)
+                ):
+                    # Clearing the UI input for an optional numeric union
+                    # stores an empty string. Treat it as unset, like the
+                    # null InputNumber emits, so the default can take over.
+                    values[k] = None
+                elif v:
                     handled_v = cls._covert_to_real_type(type_cls, v, is_list)
                     values[k] = handled_v
         return values
@@ -520,6 +539,14 @@ class Parameter(BaseDynamic, TypeMetadata, Serializable):
         """
         from ...interface.variables import VariablesPlaceHolder, is_variable_string
 
+        if (
+            self.value == ""
+            and self.optional
+            and _is_numeric_union_type_cls(self.type_cls)
+        ):
+            # An empty string here means the optional numeric union was
+            # cleared in the UI, so it counts as unset.
+            return None
         is_variables = is_variable_string(self.value) if self.value else False
         if is_variables and self.value is not None and isinstance(self.value, str):
             return VariablesPlaceHolder(self.name, self.value)

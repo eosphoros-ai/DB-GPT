@@ -230,6 +230,42 @@ def test_union_parameter_keeps_variable_placeholder():
     assert type(parameter.get_typed_value()).__name__ == "VariablesPlaceHolder"
 
 
+def test_optional_numeric_union_treats_empty_string_as_unset():
+    # Clearing the UI input stores an empty string instead of the null
+    # InputNumber used to emit. It must count as unset so the default
+    # fallback in to_runnable_parameter can run.
+    parameter = _int_float_union_parameter(value="")
+    assert parameter.value is None
+    assert parameter.get_typed_value() is None
+    assert parameter.to_runnable_parameter(parameter.get_typed_value()) == {
+        "amount": 1
+    }
+
+    # The same holds when the empty string is assigned after construction,
+    # as happens with a saved flow.
+    parameter.value = ""
+    assert parameter.get_typed_value() is None
+
+    # A union with a string member keeps the empty string as a real value.
+    text_parameter = Parameter(
+        label="Count",
+        name="count",
+        type_name="integer, string",
+        type_cls="builtins.int,builtins.str",
+        category="common",
+        optional=True,
+        default=1,
+        value="",
+    )
+    assert text_parameter.value == ""
+    assert text_parameter.get_typed_value() == ""
+
+    # A required numeric union still rejects the empty string.
+    required = _int_float_union_parameter(optional=False, default=None, value="")
+    with pytest.raises(ValueError):
+        required.get_typed_value()
+
+
 def test_auto_register_list_and_dict_union_parameters_are_common():
     @auto_register_resource(label="Mode Resource", name="mode_union_resource")
     @dataclass
