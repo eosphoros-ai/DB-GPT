@@ -139,6 +139,7 @@ _PG_IMPLICIT_CALL_PREFIXES = (
     "pg_replication_",
     "pg_sleep",
     "pg_stat_reset",
+    "postgres_",
     "query_to_xml",
     "schema_to_xml",
     "table_to_xml",
@@ -540,6 +541,8 @@ def _is_infix_glob_operator(
         return True
     if prev.ttype in T.Literal:
         return True
+    if prev.ttype in T.Keyword or _is_from_or_join_token(prev):
+        return False
     return (
         prev.ttype not in T.Punctuation
         and prev.ttype not in T.Operator

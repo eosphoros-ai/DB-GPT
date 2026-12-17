@@ -120,6 +120,8 @@ async def test_chart_query_rejects_cte_write_without_touching_sqlite(tmp_path, s
         "SELECT `LOAD_FILE`('/etc/passwd')",
         "SELECT * FROM read_text('/etc/passwd')",
         "SELECT * FROM glob('/etc/*')",
+        "SELECT * FROM (VALUES (1)) AS a(x) LEFT JOIN glob('/etc/*') AS g ON TRUE",
+        "SELECT ('server'::text).postgres_fdw_disconnect",
         "SELECT getenv('HOME')",
         "SELECT * FROM duckdb_secrets()",
         "SELECT * FROM file('/etc/passwd', 'LineAsString')",
