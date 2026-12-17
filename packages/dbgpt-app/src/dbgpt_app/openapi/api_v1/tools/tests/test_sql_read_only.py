@@ -108,7 +108,10 @@ async def test_chart_query_rejects_cte_write_without_touching_sqlite(tmp_path, s
         "SELECT pg_catalog.set_config('role', 'postgres', false)",
         "SELECT U&\"set_\\0063onfig\"('role', 'postgres', false)",
         "SELECT pg_read_file('/etc/passwd')",
+        "SELECT 1, pg_read_file('/etc/passwd') AS x",
         "SELECT ('/etc/passwd'::text).pg_read_file",
+        "SELECT ('/etc/passwd'::text).U&\"pg_read_\\0066ile\"",
+        "SELECT ('/etc/passwd'::text).U&\"pg_read_!0066ile\" UESCAPE '!'",
         "SELECT pg_terminate_backend(1234)",
         "SELECT pg_create_logical_replication_slot('s', 'pgoutput')",
         "SELECT pg_start_backup('label')",
@@ -135,6 +138,10 @@ def test_rejects_executable_comments_and_side_effect_functions(sql):
         "SELECT file, url, system, sleep FROM downloads WHERE file = 'a.csv'",
         "WITH file (id, url) AS (SELECT 1, 'https://example.com') "
         "SELECT id, url FROM file",
+        "WITH c1 AS (SELECT 1), glob (id) AS (SELECT 2) SELECT id FROM glob",
+        "SELECT * FROM (VALUES (1)) AS file(id)",
+        "SELECT * FROM (VALUES (1)) file(id)",
+        "SELECT * FROM accounts AS file(id, balance)",
     ],
 )
 def test_accepts_benign_comments_and_column_or_cte_identifiers(sql):

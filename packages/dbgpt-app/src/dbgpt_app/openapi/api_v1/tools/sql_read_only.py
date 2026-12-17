@@ -139,27 +139,69 @@ def _decode_pg_unicode_ident(text: str, escape_char: str = "\\") -> str:
     return pattern.sub(_replace, text)
 
 
-def _extract_identifier_at(tokens: Sequence[Token], idx: int) -> Optional[str]:
-    if idx < 0:
-        return None
-    tok = tokens[idx]
+def _parse_identifier_forward(
+    tokens: Sequence[Token], start_idx: int
+) -> tuple[Optional[str], int]:
+    """Parse one SQL identifier starting at ``start_idx`` (including ``U&"..."``)."""
+    n = len(tokens)
+    if start_idx < 0 or start_idx >= n:
+        return None, start_idx
+    if (
+        start_idx + 2 < n
+        and tokens[start_idx].value.upper() == "U"
+        and tokens[start_idx + 1].value == "&"
+        and tokens[start_idx + 2].value.startswith('"')
+        and tokens[start_idx + 2].value.endswith('"')
+    ):
+        raw_quoted = tokens[start_idx + 2].value
+        next_idx = start_idx + 3
+        escape_char = "\\"
+        if (
+            next_idx + 1 < n
+            and tokens[next_idx].normalized == "UESCAPE"
+            and len(tokens[next_idx + 1].value) >= 3
+            and tokens[next_idx + 1].value.startswith("'")
+            and tokens[next_idx + 1].value.endswith("'")
+        ):
+            escape_char = tokens[next_idx + 1].value[1:-1]
+            next_idx += 2
+        decoded = _decode_pg_unicode_ident(
+            _strip_quotes(raw_quoted), escape_char=escape_char
+        )
+        return decoded, next_idx
+
+    tok = tokens[start_idx]
     raw = tok.value
-    # Optional PostgreSQL UESCAPE '<char>' clause after U&"..."
+    if (
+        tok.ttype is T.Punctuation
+        or tok.ttype in T.Operator
+        or tok.ttype in T.Literal.Number
+        or tok.ttype is T.Wildcard
+        or (raw.startswith("'") and raw.endswith("'"))
+    ):
+        return None, start_idx
+    return _strip_quotes(raw), start_idx + 1
+
+
+def _extract_identifier_before(
+    tokens: Sequence[Token], open_paren_idx: int
+) -> tuple[Optional[str], int]:
+    """Extract the identifier ending at ``open_paren_idx - 1`` and its start index."""
+    idx = open_paren_idx - 1
+    if idx < 0:
+        return None, idx
     escape_char = "\\"
     if (
         idx >= 2
         and tokens[idx - 1].normalized == "UESCAPE"
-        and len(raw) >= 3
-        and raw[0] == "'"
-        and raw[-1] == "'"
+        and len(tokens[idx].value) >= 3
+        and tokens[idx].value.startswith("'")
+        and tokens[idx].value.endswith("'")
     ):
-        escape_char = raw[1:-1]
+        escape_char = tokens[idx].value[1:-1]
         idx -= 2
-        tok = tokens[idx]
-        raw = tok.value
-    if tok.ttype is T.Punctuation or tok.ttype in T.Operator:
-        return None
-    unquoted = _strip_quotes(raw)
+    tok = tokens[idx]
+    raw = tok.value
     if (
         idx >= 2
         and tokens[idx - 1].value == "&"
@@ -167,18 +209,20 @@ def _extract_identifier_at(tokens: Sequence[Token], idx: int) -> Optional[str]:
         and raw.startswith('"')
         and raw.endswith('"')
     ):
-        return _decode_pg_unicode_ident(unquoted, escape_char=escape_char)
-    return unquoted
+        decoded = _decode_pg_unicode_ident(_strip_quotes(raw), escape_char=escape_char)
+        return decoded, idx - 2
+    if (
+        tok.ttype is T.Punctuation
+        or tok.ttype in T.Operator
+        or tok.ttype in T.Literal.Number
+        or tok.ttype is T.Wildcard
+        or (raw.startswith("'") and raw.endswith("'"))
+    ):
+        return None, idx
+    return _strip_quotes(raw), idx
 
 
-def _is_cte_column_list(tokens: Sequence[Token], open_paren_idx: int) -> bool:
-    """Return True when ``<name> ( ... )`` is a CTE column-alias declaration."""
-    name_idx = open_paren_idx - 1
-    if name_idx <= 0:
-        return False
-    prev_tok = tokens[name_idx - 1]
-    if prev_tok.normalized not in {"WITH", "RECURSIVE"} and prev_tok.value != ",":
-        return False
+def _find_matching_paren(tokens: Sequence[Token], open_paren_idx: int) -> Optional[int]:
     depth = 0
     for j in range(open_paren_idx, len(tokens)):
         if tokens[j].ttype is T.Punctuation and tokens[j].value == "(":
@@ -186,14 +230,192 @@ def _is_cte_column_list(tokens: Sequence[Token], open_paren_idx: int) -> bool:
         elif tokens[j].ttype is T.Punctuation and tokens[j].value == ")":
             depth -= 1
             if depth == 0:
-                next_idx = j + 1
-                if next_idx < len(tokens) and tokens[next_idx].normalized in {
-                    "AS",
-                    "MATERIALIZED",
-                    "NOT",
-                }:
-                    return True
-                return False
+                return j
+    return None
+
+
+def _match_column_alias_list(
+    tokens: Sequence[Token], open_paren_idx: int
+) -> Optional[int]:
+    """Match ``(col1, col2, ...)`` containing only 1+ plain column identifiers."""
+    n = len(tokens)
+    if (
+        open_paren_idx >= n
+        or tokens[open_paren_idx].ttype is not T.Punctuation
+        or tokens[open_paren_idx].value != "("
+    ):
+        return None
+    pos = open_paren_idx + 1
+    count = 0
+    while pos < n:
+        ident, next_pos = _parse_identifier_forward(tokens, pos)
+        if not ident:
+            return None
+        count += 1
+        pos = next_pos
+        if pos >= n or tokens[pos].ttype is not T.Punctuation:
+            return None
+        if tokens[pos].value == ")":
+            return pos if count >= 1 else None
+        if tokens[pos].value == ",":
+            pos += 1
+            continue
+        return None
+    return None
+
+
+def _collect_cte_column_list_parens(tokens: Sequence[Token]) -> set[int]:
+    """Return indices of ``(`` tokens that declare CTE column-alias lists."""
+    exempt: set[int] = set()
+    n = len(tokens)
+    i = 0
+    while i < n:
+        can_start_with = (
+            i == 0
+            or (tokens[i - 1].ttype is T.Punctuation and tokens[i - 1].value == "(")
+            or tokens[i - 1].normalized in {"EXPLAIN", "ANALYZE", "PLAN"}
+        )
+        if tokens[i].normalized == "WITH" and can_start_with:
+            pos = i + 1
+            if pos < n and tokens[pos].normalized == "RECURSIVE":
+                pos += 1
+            while pos < n:
+                cte_name, pos = _parse_identifier_forward(tokens, pos)
+                if not cte_name:
+                    break
+                col_paren: Optional[int] = None
+                if (
+                    pos < n
+                    and tokens[pos].ttype is T.Punctuation
+                    and tokens[pos].value == "("
+                ):
+                    close_cols = _match_column_alias_list(tokens, pos)
+                    if close_cols is None:
+                        break
+                    col_paren = pos
+                    pos = close_cols + 1
+                if pos >= n or tokens[pos].normalized != "AS":
+                    break
+                pos += 1
+                if pos < n and tokens[pos].normalized == "NOT":
+                    pos += 1
+                if pos < n and tokens[pos].normalized == "MATERIALIZED":
+                    pos += 1
+                if (
+                    pos >= n
+                    or tokens[pos].ttype is not T.Punctuation
+                    or tokens[pos].value != "("
+                ):
+                    break
+                if col_paren is not None:
+                    exempt.add(col_paren)
+                body_close = _find_matching_paren(tokens, pos)
+                if body_close is None:
+                    break
+                pos = body_close + 1
+                if (
+                    pos < n
+                    and tokens[pos].ttype is T.Punctuation
+                    and tokens[pos].value == ","
+                ):
+                    pos += 1
+                    continue
+                break
+        i += 1
+    return exempt
+
+
+_CLAUSE_KEYWORDS = frozenset(
+    {
+        "ALL",
+        "AND",
+        "AS",
+        "BY",
+        "CASE",
+        "CROSS",
+        "DISTINCT",
+        "ELSE",
+        "EXCEPT",
+        "FROM",
+        "FULL",
+        "GROUP",
+        "HAVING",
+        "IN",
+        "INNER",
+        "INTERSECT",
+        "JOIN",
+        "LATERAL",
+        "LEFT",
+        "LIMIT",
+        "NATURAL",
+        "NOT",
+        "OFFSET",
+        "ON",
+        "OR",
+        "ORDER",
+        "OUTER",
+        "RIGHT",
+        "SELECT",
+        "THEN",
+        "UNION",
+        "USING",
+        "WHEN",
+        "WHERE",
+        "WINDOW",
+        "WITH",
+    }
+)
+
+
+def _is_table_alias_column_list(
+    tokens: Sequence[Token], alias_start_idx: int, open_paren_idx: int
+) -> bool:
+    """Return True for ``FROM (VALUES (1)) [AS] alias(c1, ...)`` table aliases."""
+    if _match_column_alias_list(tokens, open_paren_idx) is None:
+        return False
+    prev_idx = alias_start_idx - 1
+    if prev_idx < 0:
+        return False
+    prev_tok = tokens[prev_idx]
+    # ``... ) alias(c1, ...)``
+    if prev_tok.ttype is T.Punctuation and prev_tok.value == ")":
+        return True
+    # ``... ) AS alias(c1, ...)`` or ``FROM tbl AS alias(c1, ...)``
+    if prev_tok.normalized == "AS" and prev_idx >= 1:
+        before_as = tokens[prev_idx - 1]
+        if before_as.ttype is T.Punctuation and before_as.value == ")":
+            return True
+        if (
+            before_as.ttype not in T.Punctuation
+            and before_as.ttype not in T.Operator
+            and before_as.normalized not in _CLAUSE_KEYWORDS
+        ):
+            # Confirm ``tbl AS alias(...)`` follows FROM / JOIN (with optional schema.)
+            base_idx = prev_idx - 1
+            while (
+                base_idx >= 2
+                and tokens[base_idx - 1].ttype is T.Punctuation
+                and tokens[base_idx - 1].value == "."
+            ):
+                base_idx -= 2
+            if base_idx >= 1 and tokens[base_idx - 1].normalized in {"FROM", "JOIN"}:
+                return True
+        return False
+    # ``FROM tbl alias(c1, ...)`` without AS
+    if (
+        prev_tok.ttype not in T.Punctuation
+        and prev_tok.ttype not in T.Operator
+        and prev_tok.normalized not in _CLAUSE_KEYWORDS
+    ):
+        base_idx = prev_idx
+        while (
+            base_idx >= 2
+            and tokens[base_idx - 1].ttype is T.Punctuation
+            and tokens[base_idx - 1].value == "."
+        ):
+            base_idx -= 2
+        if base_idx >= 1 and tokens[base_idx - 1].normalized in {"FROM", "JOIN"}:
+            return True
     return False
 
 
@@ -230,14 +452,19 @@ def read_only_sql(sql: str) -> str:
             if not token.is_whitespace and token.ttype not in T.Comment:
                 significant.append(token)
 
+        cte_col_parens = _collect_cte_column_list_parens(significant)
         for idx, token in enumerate(significant):
             if (
                 token.ttype is T.Punctuation
                 and token.value == "("
-                and not _is_cte_column_list(significant, idx)
+                and idx not in cte_col_parens
             ):
-                fn_name = _extract_identifier_at(significant, idx - 1)
-                if fn_name and _is_blocked_function(fn_name):
+                fn_name, fn_start = _extract_identifier_before(significant, idx)
+                if (
+                    fn_name
+                    and not _is_table_alias_column_list(significant, fn_start, idx)
+                    and _is_blocked_function(fn_name)
+                ):
                     raise ReadOnlySqlError(
                         f"查询中不允许调用高危或副作用函数: {fn_name}。"
                     )
@@ -248,7 +475,7 @@ def read_only_sql(sql: str) -> str:
                 and significant[idx - 2].ttype is T.Punctuation
                 and significant[idx - 2].value == ")"
             ):
-                fn_name = _extract_identifier_at(significant, idx)
+                fn_name, _ = _parse_identifier_forward(significant, idx)
                 if fn_name and _is_blocked_function(fn_name):
                     raise ReadOnlySqlError(
                         f"查询中不允许调用高危或副作用函数: {fn_name}。"
