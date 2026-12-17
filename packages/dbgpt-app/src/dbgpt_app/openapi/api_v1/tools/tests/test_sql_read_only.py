@@ -141,7 +141,7 @@ def test_rejects_executable_comments_and_side_effect_functions(sql):
         "SELECT file, url, system, sleep FROM downloads WHERE file = 'a.csv'",
         "WITH file (id, url) AS (SELECT 1, 'https://example.com') "
         "SELECT id, url FROM file",
-        "WITH c1 AS (SELECT 1), glob (id) AS (SELECT 2) SELECT id FROM glob",
+        "WITH c1 AS (SELECT 1), file (id) AS (SELECT 2) SELECT id FROM file",
         "SELECT * FROM (VALUES (1)) AS file(id)",
         "SELECT * FROM (VALUES (1)) file(id)",
         "SELECT * FROM accounts AS file(id, balance)",
