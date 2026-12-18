@@ -120,3 +120,72 @@ async def test_pending_confirms_allows_all_without_api_keys(
     response = await client.get("/pending-confirms")
     assert response.status_code == 200
     assert response.json() == [_PENDING_ENTRY]
+
+
+_CONNECTOR_INSTANCE_REQUESTS = [
+    (
+        "post",
+        "/",
+        {
+            "connector_type": "feishu",
+            "display_name": "alice_conn",
+            "credentials": {},
+        },
+    ),
+    ("get", "/", None),
+    ("get", "/conn-1", None),
+    ("put", "/conn-1", {}),
+    ("delete", "/conn-1", None),
+    ("post", "/conn-1/test", None),
+    ("get", "/conn-1/tools", None),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "client, asystem_app, config",
+    [({"app_caller": client_init_caller}, _APP_CONFIG, {"api_keys": "secret1"})],
+    indirect=["client", "asystem_app", "config"],
+)
+@pytest.mark.parametrize("method, path, body", _CONNECTOR_INSTANCE_REQUESTS)
+async def test_connector_instance_routes_require_api_key(
+    client: AsyncClient, asystem_app, config, method, path, body
+):
+    request_kwargs = {"json": body} if body is not None else {}
+    response = await getattr(client, method)(path, **request_kwargs)
+    assert response.status_code == 401
+    assert response.json() == _INVALID_API_KEY
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "client, asystem_app, config",
+    [
+        (
+            {"app_caller": client_init_caller, "client_api_key": "secret1"},
+            _APP_CONFIG,
+            {"api_keys": "secret1"},
+        )
+    ],
+    indirect=["client", "asystem_app", "config"],
+)
+async def test_connector_instance_routes_accept_api_key(
+    client: AsyncClient, asystem_app, config
+):
+    response = await client.get("/")
+    assert response.status_code == 200
+    assert response.json()["success"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "client, asystem_app, config",
+    [({"app_caller": client_init_caller}, _APP_CONFIG, {})],
+    indirect=["client", "asystem_app", "config"],
+)
+async def test_connector_instance_routes_allow_all_without_api_keys(
+    client: AsyncClient, asystem_app, config
+):
+    response = await client.get("/")
+    assert response.status_code == 200
+    assert response.json()["success"] is True
