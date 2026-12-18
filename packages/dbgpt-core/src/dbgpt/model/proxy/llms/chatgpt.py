@@ -177,6 +177,9 @@ async def chatgpt_generate_stream(
     documentation_url="https://github.com/openai/openai-python",
 )
 class OpenAILLMClient(ProxyLLMClient):
+    # Some compatible providers require their own reasoning field on tool history.
+    _tool_reasoning_models: tuple[str, ...] = ()
+
     def __init__(
         self,
         api_key: Optional[str] = None,
@@ -312,17 +315,28 @@ class OpenAILLMClient(ProxyLLMClient):
             payload["tool_choice"] = request.tool_choice
         return payload
 
+    def _request_messages(
+        self, request: ModelRequest, payload: Dict[str, Any]
+    ) -> List[Dict[str, Any]]:
+        messages = request.to_common_messages()
+        logger.info(
+            "Send request to openai, payload: %s\n\n messages:\n%s", payload, messages
+        )
+        if payload["model"] in self._tool_reasoning_models and any(
+            m.get("tool_calls") for m in messages
+        ):
+            # Include provider-private tool history only after logging the public form.
+            return request.to_common_messages(include_tool_reasoning=True)
+        return messages
+
     async def generate(
         self,
         request: ModelRequest,
         message_converter: Optional[MessageConverter] = None,
     ) -> ModelOutput:
         request = self.local_covert_message(request, message_converter)
-        messages = request.to_common_messages()
         payload = self._build_request(request)
-        logger.info(
-            f"Send request to openai, payload: {payload}\n\n messages:\n{messages}"
-        )
+        messages = self._request_messages(request, payload)
         try:
             return await self.generate_v1(messages, payload)
         except Exception as e:
@@ -337,11 +351,8 @@ class OpenAILLMClient(ProxyLLMClient):
         message_converter: Optional[MessageConverter] = None,
     ) -> AsyncIterator[ModelOutput]:
         request = self.local_covert_message(request, message_converter)
-        messages = request.to_common_messages()
         payload = self._build_request(request, stream=True)
-        logger.info(
-            f"Send request to openai, payload: {payload}\n\n messages:\n{messages}"
-        )
+        messages = self._request_messages(request, payload)
         async for r in self.generate_stream_v1(messages, payload):
             yield r
 

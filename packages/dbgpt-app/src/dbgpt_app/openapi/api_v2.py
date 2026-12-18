@@ -408,6 +408,13 @@ def _agentic_to_model_messages(messages: list) -> list:
                 content=_agentic_message_content(msg.get("content")),
                 tool_calls=msg.get("tool_calls"),
                 tool_call_id=msg.get("tool_call_id"),
+                reasoning_content=(
+                    msg["reasoning_content"]
+                    if role == "assistant"
+                    and msg.get("tool_calls")
+                    and isinstance(msg.get("reasoning_content"), str)
+                    else None
+                ),
             )
         )
     return out
