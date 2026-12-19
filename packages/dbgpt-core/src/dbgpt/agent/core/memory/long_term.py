@@ -120,6 +120,7 @@ class LongTermRetriever(TimeWeightedEmbeddingRetriever):
         Args:
             query: The query string
             filters: Optional metadata filters
+            current_time: Time to use for this read, defaulting to the configured clock.
 
         Returns:
             List of relevant document chunks
@@ -144,11 +145,9 @@ class LongTermRetriever(TimeWeightedEmbeddingRetriever):
         rescored_docs = []
         for doc in filtered_docs:
             if _METADATA_LAST_ACCESSED_AT in doc.metadata:
-                last_accessed_time = datetime.fromtimestamp(
-                    float(doc.metadata[_METADATA_LAST_ACCESSED_AT]),
-                    tz=current_time.tzinfo,
-                )
-                hours_passed = self._get_hours_passed(current_time, last_accessed_time)
+                # Compare instants even when local clocks repeat during a DST change.
+                last_accessed = float(doc.metadata[_METADATA_LAST_ACCESSED_AT])
+                hours_passed = (current_time.timestamp() - last_accessed) / 3600
                 time_score = (1.0 - self.decay_rate) ** hours_passed
 
                 # Add importance score if available
@@ -173,10 +172,6 @@ class LongTermRetriever(TimeWeightedEmbeddingRetriever):
             result.append(doc)
 
         return result
-
-    def _get_hours_passed(self, time: datetime, ref_time: datetime) -> float:
-        """Get the hours passed between two datetime objects."""
-        return (time - ref_time).total_seconds() / 3600
 
 
 class LongTermMemory(Memory, Generic[T]):

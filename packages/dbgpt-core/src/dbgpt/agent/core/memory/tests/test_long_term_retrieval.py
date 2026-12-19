@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -40,3 +41,26 @@ async def test_fetch_memories_uses_the_requested_time_for_one_read(tz):
 
     assert [m.raw_observation for m in later] == ["important", "recent"]
     assert [m.raw_observation for m in default] == ["recent", "important"]
+
+
+@pytest.mark.asyncio
+async def test_fetch_memories_ranks_by_elapsed_time_across_a_dst_fold():
+    """An access at the first 01:45 precedes a read at the second 01:30."""
+    zone = ZoneInfo("America/New_York")
+    earlier = datetime(2025, 11, 2, 1, 45, tzinfo=zone, fold=0)
+    now = datetime(2025, 11, 2, 1, 30, tzinfo=zone, fold=1)
+    store = Mock(spec=VectorStoreBase)
+    store.similar_search_with_scores.return_value = [
+        Chunk(
+            content=content,
+            score=0.5,
+            metadata={"importance": 0.1, "last_accessed_at": accessed.timestamp()},
+        )
+        for content, accessed in [("older", earlier), ("recent", now)]
+    ]
+    with ThreadPoolExecutor() as executor:
+        memory = LongTermMemory(executor, store, now=now)
+        memory.initialize(real_memory_fragment_class=AgentMemoryFragment)
+        rows = await memory.fetch_memories("event", now=now)
+
+    assert [m.raw_observation for m in rows] == ["recent", "older"]
