@@ -3,19 +3,18 @@
 import json
 import os
 from concurrent.futures import Executor, ThreadPoolExecutor
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from dbgpt.core import Chunk
 from dbgpt.storage.base import IndexStoreConfig, logger
 from dbgpt.storage.full_text.base import FullTextStoreBase
-from dbgpt.storage.vector_store.filters import (
-    FilterCondition,
-    FilterOperator,
-    MetadataFilters,
-)
+from dbgpt.storage.vector_store.filters import MetadataFilters
 from dbgpt.util import string_utils
 from dbgpt.util.executor_utils import blocking_func_to_async
-from dbgpt_ext.storage.vector_store.elastic_store import ElasticsearchStoreConfig
+from dbgpt_ext.storage.vector_store.elastic_store import (
+    ElasticsearchStoreConfig,
+    build_metadata_filter,
+)
 
 
 class ElasticDocumentStore(FullTextStoreBase):
@@ -281,37 +280,12 @@ class ElasticDocumentStore(FullTextStoreBase):
         self._es_client.indices.delete(index=self._index_name)
 
     def _build_query(self, text: str, filters: Optional[MetadataFilters]):
-        must_clauses = [{"match": {"content": text}}]
-        filter_clause = self._build_metadata_filter(filters)
+        query: Dict[str, Any] = {"must": [{"match": {"content": text}}]}
+        filter_clause = build_metadata_filter(filters)
         if filter_clause:
-            must_clauses.append(filter_clause)
-        return {"query": {"bool": {"must": must_clauses}}}
-
-    def _build_metadata_filter(self, filters: Optional[MetadataFilters]):
-        """Translate MetadataFilters to elasticsearch bool clause."""
-        if not filters or not filters.filters:
-            return None
-
-        clauses = []
-        for f in filters.filters:
-            field_name = f"metadata.{f.key}"
-            if f.operator == FilterOperator.EQ:
-                clauses.append({"term": {field_name: f.value}})
-            elif f.operator == FilterOperator.IN:
-                values = f.value if isinstance(f.value, list) else [f.value]
-                clauses.append({"terms": {field_name: values}})
-            elif f.operator == FilterOperator.NE:
-                clauses.append({"bool": {"must_not": {"term": {field_name: f.value}}}})
-            else:
-                logger.warning(
-                    "Unsupported filter operator %s for elastic full text search",
-                    f.operator,
-                )
-        if not clauses:
-            return None
-        if filters.condition == FilterCondition.OR:
-            return {"bool": {"should": clauses, "minimum_should_match": 1}}
-        return {"bool": {"must": clauses}}
+            # Filter context: the filter selects documents without changing scores
+            query["filter"] = [filter_clause]
+        return {"query": {"bool": query}}
 
     def _normalize_metadata(self, metadata):
         """Ensure metadata is stored as a dict for downstream consumers."""
