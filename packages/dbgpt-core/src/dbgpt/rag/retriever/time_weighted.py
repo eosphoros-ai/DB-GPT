@@ -3,7 +3,7 @@
 import datetime
 import logging
 from copy import deepcopy
-from typing import Any, Dict, List, Optional, Protocol, Tuple
+from typing import Any, Dict, List, Optional, Protocol, Tuple, Union
 
 from dbgpt.core import Chunk
 from dbgpt.rag.retriever.rerank import Ranker
@@ -39,9 +39,13 @@ class DocumentStorage(Protocol):
         ...
 
 
-def _get_hours_passed(time: datetime.datetime, ref_time: datetime.datetime) -> float:
-    """Get the hours passed between two datetime objects."""
-    return (time - ref_time).total_seconds() / 3600
+def _get_hours_passed(
+    time: datetime.datetime, ref_time: Union[datetime.datetime, float]
+) -> float:
+    """Compare instants, including stored Unix times and repeated local hours."""
+    if isinstance(ref_time, datetime.datetime):
+        ref_time = ref_time.timestamp()
+    return (time.timestamp() - float(ref_time)) / 3600
 
 
 class TimeWeightedEmbeddingRetriever(EmbeddingRetriever):

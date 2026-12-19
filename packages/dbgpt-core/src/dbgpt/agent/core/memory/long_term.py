@@ -5,7 +5,10 @@ from datetime import datetime
 from typing import Any, Dict, Generic, List, Optional
 
 from dbgpt.core import Chunk
-from dbgpt.rag.retriever.time_weighted import TimeWeightedEmbeddingRetriever
+from dbgpt.rag.retriever.time_weighted import (
+    TimeWeightedEmbeddingRetriever,
+    _get_hours_passed,
+)
 from dbgpt.storage.vector_store.base import VectorStoreBase
 from dbgpt.storage.vector_store.filters import MetadataFilter, MetadataFilters
 from dbgpt.util.annotations import immutable, mutable
@@ -48,7 +51,7 @@ class LongTermRetriever(TimeWeightedEmbeddingRetriever):
         current_time: datetime,
         filters: Optional[MetadataFilters] = None,
     ) -> List[Chunk]:
-        """Score memories at a given time without changing the clock for other reads."""
+        """Score at the requested time but record accesses with the configured clock."""
         if self._use_vector_store_only:
             # If operating in vector store only mode, use parent class implementation
             # with custom adjustments for long-term memory
@@ -97,11 +100,11 @@ class LongTermRetriever(TimeWeightedEmbeddingRetriever):
                     buffered_doc = self.memory_stream[
                         doc.metadata[_METADATA_BUFFER_IDX]
                     ]
-                    buffered_doc.metadata[_METADATA_LAST_ACCESSED_AT] = current_time
+                    buffered_doc.metadata[_METADATA_LAST_ACCESSED_AT] = self.now
                     result.append(buffered_doc)
                 else:
                     # Handle case where buffer_idx is invalid
-                    doc.metadata[_METADATA_LAST_ACCESSED_AT] = current_time
+                    doc.metadata[_METADATA_LAST_ACCESSED_AT] = self.now
                     result.append(doc)
 
         # Save memory stream after updating access times
@@ -145,9 +148,9 @@ class LongTermRetriever(TimeWeightedEmbeddingRetriever):
         rescored_docs = []
         for doc in filtered_docs:
             if _METADATA_LAST_ACCESSED_AT in doc.metadata:
-                # Compare instants even when local clocks repeat during a DST change.
-                last_accessed = float(doc.metadata[_METADATA_LAST_ACCESSED_AT])
-                hours_passed = (current_time.timestamp() - last_accessed) / 3600
+                hours_passed = _get_hours_passed(
+                    current_time, doc.metadata[_METADATA_LAST_ACCESSED_AT]
+                )
                 time_score = (1.0 - self.decay_rate) ** hours_passed
 
                 # Add importance score if available
@@ -168,7 +171,7 @@ class LongTermRetriever(TimeWeightedEmbeddingRetriever):
         # Return top results, updating last_accessed_at
         result = []
         for doc, _ in rescored_docs[: self._k]:
-            doc.metadata[_METADATA_LAST_ACCESSED_AT] = current_time
+            doc.metadata[_METADATA_LAST_ACCESSED_AT] = self.now
             result.append(doc)
 
         return result
