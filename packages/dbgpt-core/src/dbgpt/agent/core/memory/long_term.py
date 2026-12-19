@@ -38,18 +38,17 @@ class LongTermRetriever(TimeWeightedEmbeddingRetriever):
     def _retrieve(
         self, query: str, filters: Optional[MetadataFilters] = None
     ) -> List[Chunk]:
-        """Retrieve memories based on query and time weights.
+        """Retrieve memories using the retriever's default time."""
+        return self.retrieve_at(query, self.now, filters)
 
-        Args:
-            query: The query string
-            filters: Optional metadata filters
-
-        Returns:
-            List of relevant document chunks
-        """
-        # Use the current time from self.now instead of generating a new one
-        current_time = self.now
-
+    @mutable
+    def retrieve_at(
+        self,
+        query: str,
+        current_time: datetime,
+        filters: Optional[MetadataFilters] = None,
+    ) -> List[Chunk]:
+        """Score memories at a given time without changing the clock for other reads."""
         if self._use_vector_store_only:
             # If operating in vector store only mode, use parent class implementation
             # with custom adjustments for long-term memory
@@ -125,6 +124,7 @@ class LongTermRetriever(TimeWeightedEmbeddingRetriever):
         Returns:
             List of relevant document chunks
         """
+        current_time = current_time or self.now
         # Get documents from vector store
         docs = self._index_store.similar_search_with_scores(
             query, topk=self._top_k * 2, score_threshold=0, filters=filters
@@ -145,7 +145,8 @@ class LongTermRetriever(TimeWeightedEmbeddingRetriever):
         for doc in filtered_docs:
             if _METADATA_LAST_ACCESSED_AT in doc.metadata:
                 last_accessed_time = datetime.fromtimestamp(
-                    float(doc.metadata[_METADATA_LAST_ACCESSED_AT])
+                    float(doc.metadata[_METADATA_LAST_ACCESSED_AT]),
+                    tz=current_time.tzinfo,
                 )
                 hours_passed = self._get_hours_passed(current_time, last_accessed_time)
                 time_score = (1.0 - self.decay_rate) ** hours_passed
@@ -291,8 +292,7 @@ class LongTermMemory(Memory, Generic[T]):
     async def fetch_memories(
         self, observation: str, now: Optional[datetime] = None
     ) -> List[T]:
-        """Fetch memories related to the observation."""
-        # TODO: Mock now?
+        """Fetch memories at ``now``, defaulting to the configured memory time."""
         retrieved_memories = []
         filters = []
         for key, value in self._metadata.items():
@@ -306,8 +306,9 @@ class LongTermMemory(Memory, Generic[T]):
         filters = MetadataFilters(filters=filters)
         retrieved_list = await blocking_func_to_async(
             self.executor,
-            self.memory_retriever.retrieve,
+            self.memory_retriever.retrieve_at,
             observation,
+            current_time=now or self.now,
             filters=filters,
         )
         for retrieved_chunk in retrieved_list:
