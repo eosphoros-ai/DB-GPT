@@ -1,6 +1,7 @@
 import type { SuiteCommand, SuiteItem, SuiteRecommendedQuestion } from '@/types/suite';
 import type { IconName } from './Icons';
 import { collections, examples, shelves, type ExampleSpec, type Translate } from './content';
+import { bundledFiles } from './resources';
 
 export type Shelf = Exclude<keyof typeof shelves, 'semantic'> | 'experts';
 interface Cover {
@@ -108,13 +109,15 @@ function buildExample(
   if (spec.suite && (!suite || !command)) return;
   const retail = spec.db === 'Walmart_Sales';
   const periods = spec.template ? templatePeriods(retail, tr) : [];
-  const question = suite && !spec.template ? findQuestion(spec, suite) : undefined;
+  // A bundled example keeps its file-specific question even when it runs a suite command.
+  const homePrompt = !suite || !!bundledFiles[spec.id];
+  const question = suite && !homePrompt && !spec.template ? findQuestion(spec, suite) : undefined;
   const prompts = spec.template
     ? periods.map(period => {
         const date = retail ? tr('2012 年' + period, period + ' 2012') : tr('2018 年 ' + period, period + ' 2018');
         return tr(...spec.template!).replace('PERIOD', date);
       })
-    : [!suite ? translate('example_' + spec.id + '_query') : question?.text || (spec.prompt && tr(...spec.prompt))];
+    : [homePrompt ? translate('example_' + spec.id + '_query') : question?.text || (spec.prompt && tr(...spec.prompt))];
   if (!prompts[0]) return;
   return {
     id: spec.id,
@@ -132,7 +135,7 @@ function buildExample(
     periods,
     defaultPeriod: spec.template && retail ? 2 : 0,
     prompts: prompts.filter((p): p is string => !!p),
-    origin: !suite
+    origin: homePrompt
       ? tr('v0.8.3 首页', 'v0.8.3 home')
       : spec.template
         ? tr('自定义模板 · 样本库', 'Demo template')

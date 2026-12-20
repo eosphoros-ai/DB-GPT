@@ -74,7 +74,8 @@ async function setup(page: Page, locale = 'zh', databases = databaseNames) {
     if (url === '/api/v1/skills/list') data = skills.map(name => ({ id: name, name, type: 'official' }));
     if (url === '/api/v2/serve/datasources')
       data = databases.map((db_name, id) => ({ id: id + 1, db_name, type: 'sqlite' }));
-    if (url === '/api/v1/examples/use') data = '/uploads/Walmart_Sales.csv';
+    if (url === '/api/v1/examples/use')
+      data = req.postDataJSON().example_id === 'fin_report' ? '/uploads/Haixiang.pdf' : '/uploads/Walmart_Sales.csv';
     if (url === '/api/v1/examples/prepare') data = { name: 'Olist_Analytics_Governance_Demo_v2', id: 42 };
     if (url === '/api/v1/agent/files' && req.method() === 'POST') {
       uploads++;
@@ -291,6 +292,28 @@ test('missing example source never falls back to a different database', async ({
   await page.keyboard.press('Escape');
   await expect(input).toHaveValue('原问题');
   expect(sent).toHaveLength(0);
+});
+
+test('bundled annual report uses the financial suite with the sample PDF and no extra upload', async ({ page }) => {
+  const { open, tab, apply, dialog, input, send, requests } = await setup(page, 'en');
+  await tab('finance');
+  await open('fin_report');
+  await expect(dialog.locator('.context-binding')).toContainText('/annual-report');
+  await expect(dialog.locator('input[type=file]')).toHaveCount(0);
+  await expect(dialog.locator('.live-prompt')).toHaveValue(/Haixiang.*2019/);
+  await apply();
+  await expect(input).toHaveValue(/Haixiang.*2019/);
+  const info = await send();
+  expect(info).toMatchObject({
+    suite: 'financial-analysis',
+    suite_command: '/读年报',
+    harness_engine: 'dbgpt',
+    file_path: '/uploads/Haixiang.pdf',
+  });
+  expect(info.skill_name).toBeUndefined();
+  expect(info.file_ids).toBeUndefined();
+  expect(requests.filter(url => url === '/api/v1/examples/use')).toHaveLength(1);
+  expect(requests).not.toContain('/api/v1/agent/files');
 });
 
 test('PDF comparison validates locally then uploads files through the session rail', async ({ page }) => {

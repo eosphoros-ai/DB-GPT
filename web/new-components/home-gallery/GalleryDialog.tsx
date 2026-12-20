@@ -8,6 +8,7 @@ import { Icon } from './Icons';
 import { Materials } from './Materials';
 import { animate, drawMarks, openPreview } from './motion';
 import { fitPrompt, manualText, PromptEditor, type Edit } from './PromptEditor';
+import { bundledFiles } from './resources';
 
 interface Props {
   cards: Card[];
@@ -64,7 +65,8 @@ export function GalleryDialog({
   const key = tr('zh', 'en') + ':' + example?.id + ':' + period;
   const edit = working[key] || { text: edits.get(key) ?? initial, additions: [] };
   const files = example ? uploads[example.id] || [] : [];
-  const needsFile = validateSuiteCommandFiles(example?.command, files);
+  const bundled = example && bundledFiles[example.id];
+  const needsFile = validateSuiteCommandFiles(example?.command, bundled ? [bundled] : files);
   const blank = !!example && !edit.text.trim();
   const binding = !expert && !!(example?.skill || example?.suite);
   const shortcut = !!task || binding;

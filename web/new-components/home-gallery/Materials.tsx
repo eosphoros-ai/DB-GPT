@@ -255,14 +255,15 @@ function FileButton({ id, tr }: { id: string; tr: Translate }) {
 export function Materials({ example, tr, database, inTask, files, onFiles }: Props) {
   const [title, icon, name, description] = material(example, database, tr);
   const { command, suite, skill, id } = example;
+  const upload = command?.input_files && !bundledFiles[id];
   const showBinding = (suite || skill) && id !== 'create_sql_skill' && (!inTask || !!example.db);
   const bindingName =
     skill ||
     (suite?.name === 'db-analysis' ? tr('智能数据分析', 'Smart Data Analysis') : suite?.display || suite?.name);
   return (
     <div className='material-block'>
-      <h3 className='material-title'>{command?.input_files ? tr('选择年报', 'Select reports') : title}</h3>
-      {command?.input_files ? (
+      <h3 className='material-title'>{upload ? tr('选择年报', 'Select reports') : title}</h3>
+      {upload ? (
         <FilePicker command={command} tr={tr} files={files} onFiles={onFiles} />
       ) : (
         <div className='live-source'>

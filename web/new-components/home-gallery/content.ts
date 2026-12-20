@@ -97,7 +97,8 @@ export const examples: ExampleSpec[] = [
     hint: ['解读海翔药业 2019 年报，核对原文', 'Check Haixiang’s 2019 results against the PDF'],
     tint: 'teal',
     back: 'annual',
-    skill: 'financial-report-analyzer',
+    suite: 'financial-analysis',
+    command: '/读年报',
   },
   {
     id: 'create_sql_skill',
