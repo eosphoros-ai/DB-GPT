@@ -250,6 +250,14 @@ test('both query groups share the rail, English text retains canonical identifie
   });
 });
 
+test('English legal tasks have guidance even when the suite lacks English descriptions', async ({ page }) => {
+  const { tab, open, dialog } = await setup(page, 'en');
+  await tab('experts');
+  await open('legal-expert-suite');
+  await dialog.locator('[data-skill=contract-review]').click();
+  await expect(dialog.locator('.expert-task-guide')).toHaveText(/flag.*risks/i);
+});
+
 test('all installed suite commands open and the expert task can switch between examples', async ({ page }) => {
   const { tab, rail, open, dialog, apply, send } = await setup(page);
   await tab('experts');
@@ -387,6 +395,39 @@ test('bundled annual report uses the financial suite with the sample PDF and no 
   expect(info.skill_name).toBeUndefined();
   expect(info.file_ids).toBeUndefined();
   expect(requests.filter(url => url === '/api/v1/examples/use')).toHaveLength(1);
+  expect(requests).not.toContain('/api/v1/agent/files');
+});
+
+test('a replacement example discards PDFs still waiting for upload capabilities', async ({ page }) => {
+  const { open, tab, apply, send, dialog, requests } = await setup(page);
+  const url = '**/api/v1/agent/files/capabilities';
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  await page.route(url, async route => {
+    await wait;
+    await route.fallback();
+  });
+  await tab('finance');
+  await open('annual');
+  await dialog.locator('input[type=file]').setInputFiles({
+    name: 'annual.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('%PDF-1'),
+  });
+  const pending = page.waitForRequest(url);
+  await apply();
+  await pending;
+  await tab('all');
+  await open('ecommerce_dashboard');
+  await apply();
+  const response = page.waitForResponse(url);
+  release();
+  await (await response).finished();
+  const info = await send();
+  expect(info.skill_name).toBe('dashboard-builder');
+  expect(info.file_ids).toBeUndefined();
   expect(requests).not.toContain('/api/v1/agent/files');
 });
 

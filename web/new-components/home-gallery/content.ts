@@ -26,7 +26,7 @@ export interface ExampleSpec extends Cover {
 export interface TaskSpec {
   label: Copy;
   icon: IconName;
-  tip: string;
+  tip: Copy;
   examples?: string[];
   need?: Copy;
   prompt?: Copy;
@@ -481,25 +481,34 @@ export const collections: SuiteSpec[] = [
       'sql-diagnosis': {
         label: ['慢查询诊断', 'Query diagnosis'],
         icon: 'pulse',
-        tip: '结合表结构、索引和执行计划定位瓶颈，列出验证方法。',
+        tip: [
+          '结合表结构、索引和执行计划定位瓶颈，列出验证方法。',
+          'Use the schema, indexes and query plan to find bottlenecks and suggest checks.',
+        ],
         need: ['待诊断的 SQL，可附上慢查询现象', 'SQL to diagnose, optionally with observed slowdowns'],
       },
       'sql-rewrite': {
         label: ['SQL 改写', 'Rewrite SQL'],
         icon: 'code',
-        tip: '保留原查询的语义，给出候选写法和等价性检查。',
+        tip: [
+          '保留原查询的语义，给出候选写法和等价性检查。',
+          'Compare rewrites and verify that they return the same results.',
+        ],
         need: ['原始 SQL 和需要保持的业务口径', 'Original SQL and business rules to preserve'],
       },
       'index-candidates': {
         label: ['索引建议', 'Index advice'],
         icon: 'index',
-        tip: '对照现有索引评估候选方案，比较读写开销。',
+        tip: ['对照现有索引评估候选方案，比较读写开销。', 'Compare new and existing indexes for read and write costs.'],
         need: ['目标表、常用 SQL 和现有索引', 'Target tables, common queries and existing indexes'],
       },
       'sql-change-review': {
         label: ['变更评审', 'Change review'],
         icon: 'shield',
-        tip: '检查变更脚本中的上线风险，列出验证和回退步骤。',
+        tip: [
+          '检查变更脚本中的上线风险，列出验证和回退步骤。',
+          'Review deployment risks and list steps to verify or roll back the changes.',
+        ],
         need: ['变更脚本、数据库版本和上线约束', 'Changes, database version and release constraints'],
       },
     },
@@ -520,25 +529,37 @@ export const collections: SuiteSpec[] = [
       'data-dictionary': {
         label: ['数据字典', 'Data dictionary'],
         icon: 'book',
-        tip: '整理表、字段、类型与注释，按需导出 CSV。',
+        tip: [
+          '整理表、字段、类型与注释，按需导出 CSV。',
+          'List tables, columns, types and comments, with an optional CSV export.',
+        ],
         need: ['目标库和表名，不指定时先列出表清单', 'Database and table names, or start with a list'],
       },
       'physical-er': {
         label: ['物理 ER 图', 'Physical ER diagram'],
         icon: 'nodes',
-        tip: '按实际外键绘制表关系，单列尚未证实的关联。',
+        tip: [
+          '按实际外键绘制表关系，单列尚未证实的关联。',
+          'Map foreign keys and list unverified relationships separately.',
+        ],
         need: ['要展示关系的表或 schema', 'Tables or schema to diagram'],
       },
       'schema-documentation': {
         label: ['结构文档', 'Schema documentation'],
         icon: 'file',
-        tip: '面向指定读者说明数据库结构，标注来源和缺失信息。',
+        tip: [
+          '面向指定读者说明数据库结构，标注来源和缺失信息。',
+          'Describe the schema for your audience and flag missing information and sources.',
+        ],
         need: ['文档的覆盖范围与目标读者', 'Scope and intended audience'],
       },
       'modeling-review': {
         label: ['建模评审', 'Model review'],
         icon: 'layers',
-        tip: '结合业务访问模式评估当前表设计，给出兼容性建议。',
+        tip: [
+          '结合业务访问模式评估当前表设计，给出兼容性建议。',
+          'Review the table design against access patterns and suggest compatible changes.',
+        ],
         need: ['业务需求、目标表和查询方式', 'Business requirements, tables and query patterns'],
       },
     },
@@ -559,7 +580,10 @@ export const collections: SuiteSpec[] = [
       'mysql-instance-patrol': {
         label: ['实例巡检', 'Instance health'],
         icon: 'pulse',
-        tip: '先获取采集脚本，再根据两次采样生成分级报告。',
+        tip: [
+          '先获取采集脚本，再根据两次采样生成分级报告。',
+          'Get the collection script, then compare two samples and rank findings by severity.',
+        ],
         need: ['MySQL 版本及部署方式，可先获取采集脚本', 'MySQL version and deployment'],
         prompt: [
           '帮我巡检这台 MySQL 实例。请先给我只读采集脚本，并说明需要回传哪些结果。',
@@ -569,7 +593,10 @@ export const collections: SuiteSpec[] = [
       'mysql-incident-triage': {
         label: ['故障应急', 'Incident triage'],
         icon: 'alert',
-        tip: '确定故障等级，安排现场记录、缓解措施和回退检查。',
+        tip: [
+          '确定故障等级，安排现场记录、缓解措施和回退检查。',
+          'Assess severity, record evidence and plan mitigation and rollback checks.',
+        ],
         need: ['现象、发生时间、影响范围和近期变更', 'Symptoms, start time, impact and recent changes'],
         prompt: [
           '主库 CPU 100%，大量请求超时。请列出先要保留的现场信息，以及后续排查顺序。',
@@ -579,7 +606,10 @@ export const collections: SuiteSpec[] = [
       'mysql-sql-doctor': {
         label: ['SQL 体检', 'SQL health'],
         icon: 'speed',
-        tip: '检查扫描行数与实际返回量，结合执行计划和索引分析原因。',
+        tip: [
+          '检查扫描行数与实际返回量，结合执行计划和索引分析原因。',
+          'Compare rows scanned and returned, then check the query plan and indexes.',
+        ],
         need: ['SQL、EXPLAIN，可附建表语句和慢日志', 'SQL, EXPLAIN and optionally schema and slow logs'],
         prompt: [
           '请结合这条 SQL 和 EXPLAIN，排查扫描放大和索引失效，给出可验证的改写方案。',
@@ -589,7 +619,10 @@ export const collections: SuiteSpec[] = [
       'mysql-change-review': {
         label: ['变更评审', 'Change review'],
         icon: 'shield',
-        tip: '检查变更方式、磁盘空间、锁表风险和回滚条件。',
+        tip: [
+          '检查变更方式、磁盘空间、锁表风险和回滚条件。',
+          'Review the change method, disk space, locking risks and rollback criteria.',
+        ],
         need: ['变更语句、MySQL 版本和目标表大小', 'SQL changes, version and table size'],
         prompt: [
           '请评审这份 ALTER 语句，判断能否在线执行，估算额外空间，列出上线检查和回滚方案。',
@@ -599,7 +632,10 @@ export const collections: SuiteSpec[] = [
       'mysql-backup-restore': {
         label: ['备份恢复', 'Backup & restore'],
         icon: 'undo',
-        tip: '检查备份链和恢复演练证据，评估可恢复时间点。',
+        tip: [
+          '检查备份链和恢复演练证据，评估可恢复时间点。',
+          'Check the backup chain and restore drills to estimate the recovery point.',
+        ],
         need: ['备份频率、binlog 保留期和恢复目标', 'Backup interval, log retention and recovery targets'],
         prompt: [
           '帮我评估当前备份策略能否满足恢复目标，列出需要核对的备份记录、日志和演练证据。',
@@ -609,7 +645,10 @@ export const collections: SuiteSpec[] = [
       'mysql-tuning-advisor': {
         label: ['参数调优', 'Tuning'],
         icon: 'sliders',
-        tip: '按机器规格校验内存预算，再按调优目标评估参数。',
+        tip: [
+          '按机器规格校验内存预算，再按调优目标评估参数。',
+          'Check the memory budget against hardware limits and tune settings for your goals.',
+        ],
         need: ['机器规格、VARIABLES 和两次 STATUS 采样', 'Hardware, VARIABLES and two STATUS samples'],
         prompt: [
           '请根据机器规格、VARIABLES 和两次 STATUS 采样，核对内存预算，给出分组调优建议。',
@@ -619,7 +658,10 @@ export const collections: SuiteSpec[] = [
       'mysql-ops-report': {
         label: ['运维报告', 'Ops report'],
         icon: 'report',
-        tip: '根据目标读者整理变化、趋势与待跟进项。',
+        tip: [
+          '根据目标读者整理变化、趋势与待跟进项。',
+          'Summarize changes, trends and follow-up items for your audience.',
+        ],
         need: ['报告周期、读者和脱敏的巡检结果', 'Dates, audience and redacted inspection results'],
         prompt: [
           '请把本周巡检结果整理成运维周报，突出关键变化、容量趋势和上周问题的处理进度。',
@@ -644,31 +686,43 @@ export const collections: SuiteSpec[] = [
       'contract-review': {
         label: ['合同审查', 'Contract review'],
         icon: 'shield',
-        tip: '结合我方立场，标出条款风险与可替换文本。',
+        tip: [
+          '结合我方立场，标出条款风险与可替换文本。',
+          'Flag risks from your side of the contract and suggest alternative wording.',
+        ],
         examples: ['contract'],
       },
       'dispute-strategy': {
         label: ['争议评估', 'Dispute strategy'],
         icon: 'scales',
-        tip: '围绕现有证据，对比不同争议处理路径。',
+        tip: [
+          '围绕现有证据，对比不同争议处理路径。',
+          'Compare ways to resolve the dispute based on the available evidence.',
+        ],
         examples: ['dispute'],
       },
       'legal-drafting': {
         label: ['文书起草', 'Legal drafting'],
         icon: 'pen',
-        tip: '根据已确认事实起草文书，明确待补信息。',
+        tip: ['根据已确认事实起草文书，明确待补信息。', 'Draft from confirmed facts and flag missing details.'],
         examples: ['draft'],
       },
       'legal-research': {
         label: ['法规检索', 'Legal research'],
         icon: 'book',
-        tip: '核对条文出处、现行效力与适用条件。',
+        tip: [
+          '核对条文出处、现行效力与适用条件。',
+          'Check the source, current legal status and scope of each provision.',
+        ],
         examples: ['research'],
       },
       'legal-intake': {
         label: ['案情梳理', 'Case intake'],
         icon: 'layers',
-        tip: '整理主体、事实与争点，标注证据缺口。',
+        tip: [
+          '整理主体、事实与争点，标注证据缺口。',
+          'Identify the parties, facts and disputed issues, then flag gaps in evidence.',
+        ],
         need: ['当事人信息、履约时间线与往来凭证', 'Parties, timeline and supporting evidence'],
         prompt: [
           '请按时间线梳理这笔货款纠纷，区分已确认事实和待核实事项，列出需要补充的证据。',
@@ -693,39 +747,51 @@ export const collections: SuiteSpec[] = [
       'multi-step-analysis': {
         label: ['多步分析', 'Multi-step analysis'],
         icon: 'chart',
-        tip: '按一致口径完成多步取数、拆解与图文分析。',
+        tip: [
+          '按一致口径完成多步取数、拆解与图文分析。',
+          'Use consistent metrics to query data, break down results and explain charts.',
+        ],
         examples: ['wallreport', 'decline', 'weekly'],
       },
       'dataset-scoping': {
         label: ['圈定数据集', 'Scope a dataset'],
         icon: 'db',
-        tip: '确认可用的表、关联路径和统计口径。',
+        tip: ['确认可用的表、关联路径和统计口径。', 'Confirm available tables, join paths and metric definitions.'],
         need: ['业务领域、筛选条件与时间范围', 'Domain, filters and time range'],
         prompt: ['交易域，华东区，近 90 天', 'Transactions in East China over the last 90 days'],
       },
       'chart-advisor': {
         label: ['图表生成', 'Chart data'],
         icon: 'pulse',
-        tip: '为当前结果集选择合适的图表。',
+        tip: ['为当前结果集选择合适的图表。', 'Choose a chart that fits the current results.'],
         examples: ['regions'],
       },
       'report-generation': {
         label: ['导出报告', 'Publish a report'],
         icon: 'report',
-        tip: '将已有图表与结论整理成 HTML 或 PDF 报告。',
+        tip: [
+          '将已有图表与结论整理成 HTML 或 PDF 报告。',
+          'Turn existing charts and findings into an HTML or PDF report.',
+        ],
         need: ['已有分析结果、报告格式和分享方式', 'Analysis results, format and sharing options'],
         prompt: ['html 分享链接', 'Share a link to the HTML report'],
       },
       'attribution-analysis': {
         label: ['异动归因', 'Attribution'],
         icon: 'nodes',
-        tip: '按维度拆解指标变化，定位主要贡献项。',
+        tip: [
+          '按维度拆解指标变化，定位主要贡献项。',
+          'Break down a metric by dimension to identify what drove the change.',
+        ],
         examples: ['promo'],
       },
       'build-dashboard': {
         label: ['构建看板', 'Build a dashboard'],
         icon: 'grid',
-        tip: '先规划指标与布局，确认后再创建经营看板。',
+        tip: [
+          '先规划指标与布局，确认后再创建经营看板。',
+          'Plan metrics and layout, then confirm the plan before building the dashboard.',
+        ],
         examples: ['walldash'],
       },
     },
@@ -746,25 +812,28 @@ export const collections: SuiteSpec[] = [
       'nl2sql-precision': {
         label: ['自然语言取数', 'Natural language query'],
         icon: 'searchDb',
-        tip: '把业务问题转成只读查询，也可试用 4 个语义中心案例。',
+        tip: [
+          '把业务问题转成只读查询，也可试用 4 个语义中心案例。',
+          'Turn a question into a read-only query or try four Semantic Center examples.',
+        ],
         examples: ['customers', 'ticket', 'sem0', 'sem1', 'sem2', 'sem3'],
       },
       'semantic-linking': {
         label: ['表结构查询', 'Inspect schema'],
         icon: 'table',
-        tip: '查找表、字段、数据类型及关联关系。',
+        tip: ['查找表、字段、数据类型及关联关系。', 'Find tables, columns, data types and relationships.'],
         examples: ['schema'],
       },
       'metric-definition': {
         label: ['指标口径', 'Metric definition'],
         icon: 'book',
-        tip: '确认指标定义、版本和依赖字段。',
+        tip: ['确认指标定义、版本和依赖字段。', 'Check the metric definition, version and source columns.'],
         examples: ['metric'],
       },
       'result-export': {
         label: ['明细导出', 'Export results'],
         icon: 'download',
-        tip: '将符合条件的查询结果导出为 CSV 等文件。',
+        tip: ['将符合条件的查询结果导出为 CSV 等文件。', 'Export matching rows to CSV or another file format.'],
         examples: ['export'],
       },
     },
@@ -785,13 +854,19 @@ export const collections: SuiteSpec[] = [
       'annual-report': {
         label: ['读年报', 'Read annual report'],
         icon: 'file',
-        tip: '提取经营变化、利润质量与值得关注的风险。',
+        tip: [
+          '提取经营变化、利润质量与值得关注的风险。',
+          'Highlight changes in operations, earnings quality and key risks.',
+        ],
         examples: ['annual'],
       },
       'compare-reports': {
         label: ['财报对比', 'Compare reports'],
         icon: 'layers',
-        tip: '从经营表现、现金流和风险等维度对比多份年报。',
+        tip: [
+          '从经营表现、现金流和风险等维度对比多份年报。',
+          'Compare operations, cash flow and risks across annual reports.',
+        ],
         examples: ['compare'],
       },
     },

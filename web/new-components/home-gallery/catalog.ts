@@ -167,7 +167,7 @@ function buildExpert(suite: SuiteItem, byId: Map<string, Example>, tr: Translate
     .map(command => {
       const item = spec?.tasks[command.skill || ''];
       const label = item ? tr(...item.label) : command.display || command.name;
-      const tip = item ? tr(item.tip, command.description || label) : command.description || '';
+      const tip = item ? tr(...item.tip) : command.description || '';
       const samples = (item?.examples || []).flatMap(id => {
         const example = byId.get(id);
         return example?.command?.name === command.name && example.suite === suite ? [example] : [];

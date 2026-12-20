@@ -62,16 +62,20 @@ async def test_use_example_file_rejects_windows_path_separator(tmp_path, monkeyp
 
 
 @pytest.mark.asyncio
-async def test_use_example_file_accepts_plain_name(tmp_path, monkeypatch):
+async def test_use_example_file_preserves_same_named_upload(tmp_path, monkeypatch):
     examples_api = _configure_example(tmp_path, monkeypatch, "report.csv")
+    upload = tmp_path / "python_uploads" / "alice" / "report.csv"
+    upload.parent.mkdir(parents=True)
+    upload.write_text("original\n", encoding="utf-8")
 
     result = await examples_api.use_example_file(
         "test_example", UserRequest(user_id="alice")
     )
 
-    target_path = tmp_path / "python_uploads" / "alice" / "report.csv"
+    target_path = upload.parent / "examples" / upload.name
     assert result.success is True
-    assert result.data == str(target_path)
+    assert upload.read_text(encoding="utf-8") == "original\n"
+    assert result.data == target_path.as_posix()
     assert target_path.read_text(encoding="utf-8") == "value\n1\n"
 
 

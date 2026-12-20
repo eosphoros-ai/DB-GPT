@@ -4313,7 +4313,10 @@ const Playground: NextPage = () => {
     }
 
     if (draft) {
-      clearComposerAttachments();
+      // Also invalidate file picks still waiting for upload capabilities.
+      resetSessionFiles();
+      closeSessionFilePreview();
+      setQueuedSendAfterUpload(false);
       if (file) {
         const staged = sessionFiles.stageLegacyForSend(file, ensureSessionFilesConvId());
         if (!staged.ok) throw new Error(staged.error);
