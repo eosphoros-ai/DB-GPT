@@ -53,7 +53,7 @@
   position: relative;
   max-width: 1000px;
   margin: auto;
-  --tiger-size: 32px;
+  --tiger-size: 26px;
 }
 .root :global(.live-toolbar),
 .root :global(.live-tabs),
@@ -515,7 +515,7 @@
   --label: #273548;
   padding: 0;
   margin: auto;
-  width: 952px;
+  width: 856px;
   max-width: calc(100vw - 44px);
   max-height: 94dvh;
   background: #fff;
@@ -1040,7 +1040,6 @@
 }
 @media (min-width: 821px) {
   .root :global(#livePreview) {
-    width: 900px;
     --pad: 21px;
   }
   .root :global(#livePreview header) {
@@ -1055,7 +1054,7 @@
     padding-bottom: 16px;
   }
   .root :global(#livePreview .live-showcase) {
-    min-height: 360px;
+    min-height: 340px;
     padding: 20px 18px 12px;
   }
   .root :global(#livePreview .reading-row) {
@@ -1402,7 +1401,7 @@
 .root :global(.tiger-swap .tiger-mark) {
   display: block;
   flex: none;
-  width: var(--tiger-size, 34px);
+  width: var(--tiger-size);
   height: auto;
   aspect-ratio: 80/72;
   overflow: visible;
@@ -1949,7 +1948,7 @@
     margin-right: 56px;
   }
 }
-/* The same 900px dialog, with an in-place choice between suite and individual tasks. */
+/* The same dialog, with an in-place choice between suite and individual tasks. */
 .root :global(#livePreview[data-expert] .live-detail) {
   grid-template-columns: minmax(276px, 0.637fr) minmax(0, 1fr);
   gap: 22px;
@@ -1957,7 +1956,7 @@
 .root :global(#livePreview[data-expert] .live-showcase) {
   padding: 20px 22px 13px;
   justify-content: center;
-  min-height: 365px;
+  min-height: 345px;
 }
 .root :global(#livePreview[data-expert] .reading-row) {
   margin: 16px 0 0;
@@ -2169,10 +2168,10 @@
     gap: 9px;
   }
   .root :global(#livePreview[data-expert] .live-detail) {
-    grid-template-rows: minmax(392px, auto);
+    grid-template-rows: minmax(372px, auto);
   }
   .root :global(#livePreview[data-expert] .live-detail:has([data-skill='annual-report'])) {
-    grid-template-rows: minmax(417px, auto);
+    grid-template-rows: minmax(397px, auto);
   }
   .root :global(#livePreview[data-expert] .live-showcase .reading-row) {
     min-height: 0;

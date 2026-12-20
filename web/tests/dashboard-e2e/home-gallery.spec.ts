@@ -145,11 +145,71 @@ test('featured order, keyboard browsing and dialog-only refinements', async ({ p
   await expect(dialog.locator('.live-prompt')).toHaveValue('自定义看板');
   await expect(dialog.locator('.prompt-extras [aria-pressed=true]')).toHaveCount(0);
   await apply();
+  await expect(page.getByTestId('skill-composer-prefix')).toHaveText('dashboard-builder');
+  await expect(page.getByTestId('suite-composer-prefix')).toHaveCount(0);
   expect(await send()).toMatchObject({
     database_name: 'Olist_Ecommerce',
     skill_name: 'dashboard-builder',
     creation_mode: 'dashboard',
   });
+});
+
+test('removing a skill keeps the edited question and the selected database', async ({ page }) => {
+  const { open, apply, input, send } = await setup(page);
+  const composer = page.locator('.suite-composer');
+  const skill = composer.locator('button:has(.anticon-thunderbolt)');
+  const database = composer.locator('button:has(.anticon-database)');
+  await open('ecommerce_dashboard');
+  await apply();
+  for (const button of [skill, database]) {
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await expect(button).not.toHaveCSS('background-image', 'none');
+  }
+  await input.fill('查询订单总数');
+  await composer.getByRole('button', { name: '取消技能 dashboard-builder' }).click();
+  await expect(page.getByTestId('skill-composer-prefix')).toHaveCount(0);
+  await expect(skill).toHaveAttribute('aria-pressed', 'false');
+  await expect(database).toHaveAttribute('aria-pressed', 'true');
+  await expect(input).toHaveValue('查询订单总数');
+  const info = await send();
+  expect(info.database_name).toBe('Olist_Ecommerce');
+  expect(info.skill_id).toBeUndefined();
+  expect(info.skill_name).toBeUndefined();
+  expect(info.creation_mode).toBeUndefined();
+});
+
+test('a skill can be removed at the start of the prompt without discarding the file', async ({ page }) => {
+  const { open, apply, input, send } = await setup(page, 'en');
+  await open('walmart_sales');
+  await apply();
+  const remove = page.getByRole('button', { name: 'Remove skill csv-data-analysis' });
+  await expect(remove).toBeVisible();
+  await input.fill('Compare stores');
+  await input.press('Home');
+  await input.press('Backspace');
+  await expect(remove).toHaveCount(0);
+  await expect(input).toHaveValue('Compare stores');
+  const info = await send();
+  expect(info.file_path).toBe('/uploads/Walmart_Sales.csv');
+  expect(info.skill_name).toBeUndefined();
+});
+
+test('the picker shortcut is removed with the skill and a suite replaces the skill label', async ({ page }) => {
+  const { open, input, apply, tab } = await setup(page);
+  await page.locator('.suite-composer button:has(.anticon-thunderbolt)').click();
+  await page.locator('.manus-skill-menu:visible').getByText('dashboard-builder', { exact: true }).click();
+  await expect(input).toHaveValue('/dashboard-builder ');
+  await input.fill('/dashboard-builder 月度订单变化');
+  await page.getByTestId('skill-composer-remove').click();
+  await expect(input).toHaveValue('月度订单变化');
+  await tab('dashboard');
+  await open('ecommerce_dashboard');
+  await apply();
+  await expect(page.getByTestId('skill-composer-prefix')).toBeVisible();
+  await open('walldash');
+  await apply();
+  await expect(page.getByTestId('skill-composer-prefix')).toHaveCount(0);
+  await expect(page.getByTestId('suite-composer-prefix')).toContainText('/dashboard');
 });
 
 test('suite binding is plain text in both locations, shortcuts retain drafts and periods update questions', async ({

@@ -4872,6 +4872,15 @@ const Playground: NextPage = () => {
       setQuery(query.trim().slice(typedSuiteCommand.length).trimStart());
     }
   };
+  const clearSkillSelection = () => {
+    if (!selectedSkill) return;
+    setSelectedSkill(null);
+    setSelectedDashboardTemplate(null);
+    // The picker inserts a slash command. Gallery drafts contain only the question.
+    const command = `/${selectedSkill.name}`;
+    if (query === command) setQuery('');
+    else if (query.startsWith(`${command} `)) setQuery(query.slice(command.length + 1));
+  };
   const handleComposerKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (composerIsComposing || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (suiteCommandMenuRef.current?.handleKeyDown(event)) return;
@@ -4881,7 +4890,7 @@ const Playground: NextPage = () => {
       return;
     }
     if (
-      (!effectiveSuite && !suiteCreationMode) ||
+      (!effectiveSuite && !suiteCreationMode && !selectedSkill) ||
       event.altKey ||
       event.ctrlKey ||
       event.metaKey ||
@@ -4893,6 +4902,7 @@ const Playground: NextPage = () => {
       return;
     event.preventDefault();
     if (suiteCreationMode) clearCreationContext();
+    else if (selectedSkill) clearSkillSelection();
     else clearSuiteSelection();
   };
   const composerTextareaProps = {
@@ -5036,6 +5046,29 @@ const Playground: NextPage = () => {
         </button>
       </span>
     )
+  );
+
+  const skillComposerPrefix = !suiteCreationMode && selectedSkill && (
+    <span
+      data-testid='skill-composer-prefix'
+      title={t('skill_selected', { name: selectedSkill.name })}
+      className={pluginStyles.prefix}
+    >
+      <span className='inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] bg-violet-600 text-sm text-white'>
+        <ThunderboltOutlined />
+      </span>
+      <span className='truncate'>{selectedSkill.name}</span>
+      <button
+        type='button'
+        data-testid='skill-composer-remove'
+        aria-label={t('skill_remove_selection', { name: selectedSkill.name })}
+        title={t('skill_remove_selection', { name: selectedSkill.name })}
+        onClick={clearSkillSelection}
+        className={pluginStyles.remove}
+      >
+        <CloseOutlined className='text-xs' />
+      </button>
+    </span>
   );
 
   // A report run can be demonstrated inside the data-assistant surface without
@@ -5563,6 +5596,7 @@ const Playground: NextPage = () => {
                           )}
                           {suiteMaterialGuide}
                           {suiteComposerPrefix}
+                          {skillComposerPrefix}
                           <Input.TextArea
                             {...composerTextareaProps}
                             placeholder={
@@ -6330,6 +6364,7 @@ const Playground: NextPage = () => {
                       {suiteMaterialGuide}
                       <div className='flex flex-col sm:flex-row items-start gap-x-3 gap-y-1 px-1 pt-2 mb-4'>
                         {suiteComposerPrefix}
+                        {skillComposerPrefix}
                         <Input.TextArea
                           {...composerTextareaProps}
                           placeholder={
@@ -6487,6 +6522,7 @@ const Playground: NextPage = () => {
                                 type='text'
                                 shape='circle'
                                 size='small'
+                                aria-pressed={!!selectedSkill}
                                 className={`relative flex items-center justify-center flex-shrink-0 transition-all ${
                                   selectedSkill
                                     ? 'bg-gradient-to-br from-[#a78bfa] to-[#7c3aed] text-white border border-transparent shadow-[0_2px_4px_rgba(139,92,246,0.3),inset_0_1px_0_rgba(255,255,255,0.3)] hover:-translate-y-[0.5px] hover:shadow-[0_4px_8px_rgba(139,92,246,0.4),inset_0_1px_0_rgba(255,255,255,0.3)]'
@@ -6760,6 +6796,7 @@ const Playground: NextPage = () => {
                                 type='text'
                                 shape='circle'
                                 size='small'
+                                aria-pressed={!!selectedDb}
                                 className={`relative flex items-center justify-center flex-shrink-0 transition-all ${
                                   selectedDb
                                     ? 'bg-gradient-to-br from-blue-400 to-blue-600 text-white border border-transparent shadow-[0_2px_4px_rgba(59,130,246,0.3),inset_0_1px_0_rgba(255,255,255,0.3)] hover:-translate-y-[0.5px] hover:shadow-[0_4px_8px_rgba(59,130,246,0.4),inset_0_1px_0_rgba(255,255,255,0.3)]'
@@ -6993,7 +7030,8 @@ const Playground: NextPage = () => {
                         <style
                           dangerouslySetInnerHTML={{
                             __html: `
-                              .suite-composer .ant-btn-circle { box-shadow: none !important; background-image: none !important; transform: none !important; }
+                              .suite-composer .ant-btn-circle { box-shadow: none !important; transform: none !important; }
+                              .suite-composer .ant-btn-circle:not([aria-pressed="true"]) { background-image: none !important; }
                               .suite-composer .model-selector-premium .ant-select-selector { background: transparent !important; box-shadow: none !important; border-radius: 999px !important; }
                             `,
                           }}

@@ -401,6 +401,7 @@ export const ChatZh: Resources['translation'] = {
   add_context: '添加上下文（文件、数据库、知识库）',
   select_skill: '选择技能',
   skill_selected: '技能：{{name}}',
+  skill_remove_selection: '取消技能 {{name}}',
   select_database: '选择数据库',
   database_required_title: '请先选择数据库',
   database_required_description:

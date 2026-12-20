@@ -399,6 +399,7 @@ export const ChatEn = {
   add_context: 'Add Context (File, DB, Knowledge)',
   select_skill: 'Select Skill',
   skill_selected: 'Skill: {{name}}',
+  skill_remove_selection: 'Remove skill {{name}}',
   select_database: 'Select Database',
   database_required_title: 'Select a database first',
   database_required_description:
