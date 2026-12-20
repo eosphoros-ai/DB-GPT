@@ -47,6 +47,7 @@ class RetrieverEvaluatorOperator(JoinOperator[List[EvaluationResult]]):
         task_results = await asyncio.gather(*tasks)
         results = []
         for result, metric in zip(task_results, self.evaluation_metrics):
+            name = metric.name
             results.append(
                 EvaluationResult(
                     query=query,
@@ -55,7 +56,7 @@ class RetrieverEvaluatorOperator(JoinOperator[List[EvaluationResult]]):
                     contexts=contexts,
                     passing=result.passing,
                     raw_dataset=raw_dataset,
-                    metric_name=metric.name(),
+                    metric_name=name() if callable(name) else name,
                 )
             )
         return results
