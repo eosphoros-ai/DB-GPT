@@ -193,7 +193,8 @@
   height: 14px;
 }
 .root :global(.live .live-rail) {
-  --gap: 16px;
+  --gap: 24px;
+  --cover-ratio: 1.68;
   --columns: 3;
   /* Reserve one quarter of the next cover after the last complete one. */
   --thumb: calc((100% - var(--columns) * var(--gap)) / (var(--columns) + 0.25));
@@ -304,7 +305,7 @@
   width: 100%;
   display: block;
   position: relative;
-  aspect-ratio: 1.57;
+  aspect-ratio: var(--cover-ratio);
   overflow: hidden;
   border-radius: 15px;
   background: linear-gradient(140deg, var(--pale) 6%, var(--shade) 120%);
@@ -515,7 +516,7 @@
   --label: #273548;
   padding: 0;
   margin: auto;
-  width: 856px;
+  width: 900px;
   max-width: calc(100vw - 44px);
   max-height: 94dvh;
   background: #fff;
@@ -1054,7 +1055,7 @@
     padding-bottom: 16px;
   }
   .root :global(#livePreview .live-showcase) {
-    min-height: 340px;
+    min-height: 360px;
     padding: 20px 18px 12px;
   }
   .root :global(#livePreview .reading-row) {
@@ -1285,7 +1286,7 @@
 }
 @container (max-width:769px) {
   .root :global(.live .live-rail) {
-    --gap: 14px;
+    --gap: 20px;
   }
   .root :global(.live .live-tabs) {
     gap: clamp(12px, 2.5cqw, 18px);
@@ -1342,7 +1343,7 @@
 @container (max-width:540px) {
   .root :global(.live .live-rail) {
     --columns: 1;
-    --gap: 12px;
+    --gap: 16px;
   }
   .root :global(.live .live-tabs button) {
     font-size: 13px;
@@ -1832,7 +1833,7 @@
 .root :global(.live .expert-quick) {
   position: absolute;
   right: 0;
-  top: calc(100cqw / 1.57 + 8px);
+  top: calc(100cqw / var(--cover-ratio) + 8px);
   z-index: 2;
   color: #426191;
   display: flex;
@@ -1956,7 +1957,7 @@
 .root :global(#livePreview[data-expert] .live-showcase) {
   padding: 20px 22px 13px;
   justify-content: center;
-  min-height: 345px;
+  min-height: 365px;
 }
 .root :global(#livePreview[data-expert] .reading-row) {
   margin: 16px 0 0;
@@ -2168,10 +2169,10 @@
     gap: 9px;
   }
   .root :global(#livePreview[data-expert] .live-detail) {
-    grid-template-rows: minmax(372px, auto);
+    grid-template-rows: minmax(392px, auto);
   }
   .root :global(#livePreview[data-expert] .live-detail:has([data-skill='annual-report'])) {
-    grid-template-rows: minmax(397px, auto);
+    grid-template-rows: minmax(417px, auto);
   }
   .root :global(#livePreview[data-expert] .live-showcase .reading-row) {
     min-height: 0;
