@@ -1,7 +1,6 @@
 import type { SuiteCommand, SuiteItem, SuiteRecommendedQuestion } from '@/types/suite';
 import type { IconName } from './Icons';
 import { collections, examples, shelves, type ExampleSpec, type Translate } from './content';
-import { bundledFiles } from './resources';
 
 export type Shelf = Exclude<keyof typeof shelves, 'semantic'> | 'experts';
 interface Cover {
@@ -109,8 +108,8 @@ function buildExample(
   if (spec.suite && (!suite || !command)) return;
   const retail = spec.db === 'Walmart_Sales';
   const periods = spec.template ? templatePeriods(retail, tr) : [];
-  // A bundled example keeps its file-specific question even when it runs a suite command.
-  const homePrompt = !suite || !!bundledFiles[spec.id];
+  // A homepage example can keep its localized question while running a suite command.
+  const homePrompt = !suite || spec.homePrompt;
   const question = suite && !homePrompt && !spec.template ? findQuestion(spec, suite) : undefined;
   const prompts = spec.template
     ? periods.map(period => {

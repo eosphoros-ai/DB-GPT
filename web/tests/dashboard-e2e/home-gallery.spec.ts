@@ -294,6 +294,20 @@ test('missing example source never falls back to a different database', async ({
   expect(sent).toHaveLength(0);
 });
 
+test('database profile keeps its own question and routes through the analysis report command', async ({ page }) => {
+  const { open, tab, apply, dialog, send } = await setup(page);
+  await tab('analysis');
+  await open('db_profile_report');
+  await expect(dialog.locator('.live-prompt')).toHaveValue(/数据库画像.*表结构/);
+  await expect(dialog.locator('.context-binding')).toContainText('/report');
+  await apply();
+  expect(await send()).toMatchObject({
+    suite: 'db-analysis',
+    suite_command: '/report',
+    database_name: 'Walmart_Sales',
+  });
+});
+
 test('bundled annual report uses the financial suite with the sample PDF and no extra upload', async ({ page }) => {
   const { open, tab, apply, dialog, input, send, requests } = await setup(page, 'en');
   await tab('finance');

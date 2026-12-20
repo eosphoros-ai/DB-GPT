@@ -18,6 +18,7 @@ export interface ExampleSpec extends Cover {
   db?: string;
   knowledge?: string;
   skill?: string;
+  homePrompt?: boolean;
   prompt?: Copy;
   template?: Copy;
 }
@@ -90,6 +91,9 @@ export const examples: ExampleSpec[] = [
     tint: 'mint',
     back: 'walmart_sales',
     db: 'Walmart_Sales',
+    suite: 'db-analysis',
+    command: '/report',
+    homePrompt: true,
   },
   {
     id: 'fin_report',
@@ -99,6 +103,7 @@ export const examples: ExampleSpec[] = [
     back: 'annual',
     suite: 'financial-analysis',
     command: '/读年报',
+    homePrompt: true,
   },
   {
     id: 'create_sql_skill',
