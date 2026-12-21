@@ -50,6 +50,7 @@ const POPULAR_PROVIDERS: Array<{ id: string }> = [
   { id: 'proxy/wenxin' },
   { id: 'proxy/orcarouter' },
   { id: 'proxy/inferencenet' },
+  { id: 'proxy/sidehop' },
   { id: 'proxy/siliconflow' },
   { id: 'proxy/litellm' },
   { id: 'proxy/groq' },
