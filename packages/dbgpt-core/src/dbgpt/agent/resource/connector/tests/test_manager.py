@@ -307,8 +307,19 @@ def _patch_preload_resource(monkeypatch):
     monkeypatch.setattr(pack_mod.MCPToolPack, "preload_resource", _noop)
 
 
+def _patch_public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stub DNS resolution to a public IP so offline tests pass SSRF checks."""
+    import socket
+
+    def _resolve(host, port, type=0, *args, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", _resolve)
+
+
 def test_create_connector_custom_mcp_bearer(monkeypatch: pytest.MonkeyPatch):
     """custom_mcp + auth_type=bearer should auto-prefix the token with 'Bearer '."""
+    _patch_public_dns(monkeypatch)
     _patch_preload_resource(monkeypatch)
     manager = ConnectorManager()
 
@@ -329,6 +340,7 @@ def test_create_connector_custom_mcp_bearer(monkeypatch: pytest.MonkeyPatch):
 
 def test_create_connector_custom_mcp_token(monkeypatch: pytest.MonkeyPatch):
     """custom_mcp + auth_type=token uses the raw token with a custom header."""
+    _patch_public_dns(monkeypatch)
     _patch_preload_resource(monkeypatch)
     manager = ConnectorManager()
 
@@ -349,6 +361,90 @@ def test_create_connector_custom_mcp_token(monkeypatch: pytest.MonkeyPatch):
     assert pack._default_headers == {"X-Custom": "secret-value"}
 
 
+def test_create_connector_rejects_ssrf_server_uri_without_preload(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Non-public custom_mcp server_uri must fail before preload or state mutation."""
+    from dbgpt.agent.resource.tool import pack as pack_mod
+
+    called = False
+
+    async def _fail_if_called(self):
+        nonlocal called
+        called = True
+        raise AssertionError("preload_resource must not run for blocked server_uri")
+
+    monkeypatch.delenv("DBGPT_MCP_ALLOW_PRIVATE_TARGETS", raising=False)
+    monkeypatch.setattr(pack_mod.MCPToolPack, "preload_resource", _fail_if_called)
+    manager = ConnectorManager()
+
+    with pytest.raises(ValueError, match="Blocked non-public MCP server address"):
+        asyncio.run(
+            manager.create_connector(
+                connector_type="custom_mcp",
+                credentials={},
+                extra_config={"server_uri": "http://127.0.0.1:8162/sse"},
+                connector_id="ssrf-id",
+            )
+        )
+
+    assert called is False
+    assert "ssrf-id" not in manager._active_packs
+    assert "ssrf-id" not in manager._salts
+
+
+def test_create_connector_rejects_semicolon_smuggled_internal_server(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Every ';'-delimited entry in server_uri must pass SSRF validation."""
+    _patch_public_dns(monkeypatch)
+    _patch_preload_resource(monkeypatch)
+    monkeypatch.delenv("DBGPT_MCP_ALLOW_PRIVATE_TARGETS", raising=False)
+    manager = ConnectorManager()
+
+    with pytest.raises(ValueError, match="Blocked non-public MCP server address"):
+        asyncio.run(
+            manager.create_connector(
+                connector_type="custom_mcp",
+                credentials={},
+                extra_config={
+                    "server_uri": "https://example.com/sse;http://127.0.0.1:8162/sse"
+                },
+            )
+        )
+
+
+def test_create_connector_allows_loopback_when_allowlisted(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Operators can authorize an exact local/internal host:port target."""
+    _patch_preload_resource(monkeypatch)
+    monkeypatch.setenv("DBGPT_MCP_ALLOW_PRIVATE_TARGETS", "127.0.0.1:8162")
+    manager = ConnectorManager()
+
+    cid = asyncio.run(
+        manager.create_connector(
+            connector_type="custom_mcp",
+            credentials={},
+            extra_config={"server_uri": "http://127.0.0.1:8162/sse"},
+            connector_id="local-dev",
+        )
+    )
+
+    assert cid == "local-dev"
+    assert manager._statuses[cid] == ConnectorStatus.active
+
+    # Different port on the same loopback host must still be rejected.
+    with pytest.raises(ValueError, match="Blocked non-public MCP server address"):
+        asyncio.run(
+            manager.create_connector(
+                connector_type="custom_mcp",
+                credentials={},
+                extra_config={"server_uri": "http://127.0.0.1:6379/sse"},
+            )
+        )
+
+
 def test_create_connector_custom_mcp_missing_server_uri_raises():
     manager = ConnectorManager()
 
@@ -365,6 +461,7 @@ def test_create_connector_custom_mcp_missing_server_uri_raises():
 def test_create_connector_preserves_provided_connector_id(
     monkeypatch: pytest.MonkeyPatch,
 ):
+    _patch_public_dns(monkeypatch)
     _patch_preload_resource(monkeypatch)
     manager = ConnectorManager()
 
@@ -451,6 +548,7 @@ def test_create_connector_builtin_with_server_uri_succeeds(
 ):
     """Built-in catalog type with extra_config.server_uri should activate normally."""
 
+    _patch_public_dns(monkeypatch)
     _patch_preload_resource(monkeypatch)
 
     catalog_data = {
@@ -556,6 +654,7 @@ def test_tool_naming_uses_mcp_double_underscore_format(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ):
     """Tool names must follow mcp__<prefix>__<original_name> format."""
+    _patch_public_dns(monkeypatch)
     _patch_preload_resource(monkeypatch)
 
     catalog_data = {

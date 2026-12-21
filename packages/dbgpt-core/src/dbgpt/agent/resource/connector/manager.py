@@ -354,10 +354,6 @@ class ConnectorManager(BaseComponent):
         """
         connector_id = connector_id or secrets.token_hex(16)
 
-        salt = self._credential_store.generate_salt()
-        self._salts[connector_id] = salt
-        str_credentials: Dict[str, str] = {k: str(v) for k, v in credentials.items()}
-
         # server_uri is mandatory for ALL connector types — catalog entries are
         # display-only templates; the user always supplies the endpoint via the
         # unified ConnectorForm.
@@ -365,7 +361,6 @@ class ConnectorManager(BaseComponent):
             raise ValueError(
                 f"Connector type '{connector_type}' requires extra_config.server_uri"
             )
-        server_uri = extra_config["server_uri"]
 
         # Resolve catalog entry (None for custom_mcp). Unknown built-in types
         # are rejected; custom_mcp bypasses the catalog entirely.
@@ -380,6 +375,17 @@ class ConnectorManager(BaseComponent):
                     f"Available types: {available} "
                     f"(or 'custom_mcp' for user-defined MCP servers)"
                 )
+
+        from dbgpt.agent.util.mcp_url_security import async_validate_mcp_server_urls
+
+        validated_servers = await async_validate_mcp_server_urls(
+            extra_config["server_uri"]
+        )
+        server_uri = ";".join(validated_servers)
+
+        salt = self._credential_store.generate_salt()
+        self._salts[connector_id] = salt
+        str_credentials: Dict[str, str] = {k: str(v) for k, v in credentials.items()}
 
         if entry is not None:
             display_name = name or entry.display_name
