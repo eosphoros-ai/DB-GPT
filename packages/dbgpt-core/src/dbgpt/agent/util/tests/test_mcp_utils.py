@@ -374,7 +374,7 @@ async def test_sse_client_disables_redirects(monkeypatch: pytest.MonkeyPatch):
     try:
         async with mcp_utils.sse_client("https://mcp.example.com/sse"):
             pass
-    except BaseException as exc:
+    except Exception as exc:
         sub_excs = getattr(exc, "exceptions", (exc,))
         assert any(isinstance(sub, _StopAfterInit) for sub in sub_excs)
     else:
@@ -506,6 +506,8 @@ async def test_pinned_backend_happy_eyeballs_falls_back_on_blackhole(
     monkeypatch.setattr(mcp_url_security, "_HAPPY_EYEBALLS_DELAY_S", 0.05)
     resolve_calls = 0
     dialed_targets: list[str] = []
+    blackhole_started = anyio.Event()
+    blackhole_cancelled = False
 
     class _FakeStream:
         def __init__(self, target: str):
@@ -532,9 +534,16 @@ async def test_pinned_backend_happy_eyeballs_falls_back_on_blackhole(
     async def _staggered_connect(
         self, host, port, timeout=None, local_address=None, socket_options=None
     ):
+        nonlocal blackhole_cancelled
         dialed_targets.append(host)
         if host == "2606:2800:220:1:248:1893:25c8:1946":
-            await anyio.sleep(5.0)
+            blackhole_started.set()
+            try:
+                await anyio.Event().wait()
+            except anyio.get_cancelled_exc_class():
+                blackhole_cancelled = True
+                raise
+        await blackhole_started.wait()
         return _FakeStream(host)
 
     monkeypatch.setattr(socket, "getaddrinfo", _resolver)
@@ -543,9 +552,7 @@ async def test_pinned_backend_happy_eyeballs_falls_back_on_blackhole(
     )
 
     backend = mcp_url_security.PinnedPublicNetworkBackend()
-    start = anyio.current_time()
     stream = await backend.connect_tcp("dual.example", 443, timeout=2.0)
-    elapsed = anyio.current_time() - start
 
     assert stream.target == "93.184.216.34"
     assert resolve_calls == 1
@@ -553,7 +560,7 @@ async def test_pinned_backend_happy_eyeballs_falls_back_on_blackhole(
         "2606:2800:220:1:248:1893:25c8:1946",
         "93.184.216.34",
     ]
-    assert elapsed < 0.8
+    assert blackhole_cancelled is True
 
 
 @pytest.mark.asyncio
@@ -606,18 +613,84 @@ async def test_pinned_backend_happy_eyeballs_closes_losing_stream(
 
 
 @pytest.mark.asyncio
+async def test_pinned_backend_closes_winner_on_outer_cancellation(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """If outer cancellation escapes after winner is recorded, close winner."""
+    import anyio
+
+    monkeypatch.delenv(mcp_url_security.MCP_ALLOW_PRIVATE_TARGETS_ENV, raising=False)
+    monkeypatch.setattr(mcp_url_security, "_HAPPY_EYEBALLS_DELAY_S", 0.0)
+    second_started = anyio.Event()
+    winner_recorded = anyio.Event()
+    streams: list[object] = []
+    outer_scope: anyio.CancelScope | None = None
+    cancelled_seen = False
+
+    class _FakeStream:
+        def __init__(self, target: str):
+            self.target = target
+            self.closed = False
+
+        async def aclose(self):
+            self.closed = True
+
+    def _resolver(host, port, type=0, *args, **kwargs):
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.35", 0)),
+        ]
+
+    async def _connect_then_cancel(
+        self, host, port, timeout=None, local_address=None, socket_options=None
+    ):
+        if host == "93.184.216.34":
+            await second_started.wait()
+            s = _FakeStream(host)
+            streams.append(s)
+            winner_recorded.set()
+            return s
+        second_started.set()
+        with anyio.CancelScope(shield=True):
+            await winner_recorded.wait()
+            assert outer_scope is not None
+            outer_scope.cancel()
+        await anyio.lowlevel.checkpoint()
+        return _FakeStream(host)
+
+    monkeypatch.setattr(socket, "getaddrinfo", _resolver)
+    monkeypatch.setattr(
+        mcp_url_security.AnyIOBackend, "connect_tcp", _connect_then_cancel
+    )
+
+    backend = mcp_url_security.PinnedPublicNetworkBackend()
+    with anyio.CancelScope() as scope:
+        outer_scope = scope
+        try:
+            await backend.connect_tcp("cancel-after-win.example", 443, timeout=2.0)
+        except anyio.get_cancelled_exc_class():
+            cancelled_seen = True
+            raise
+
+    assert outer_scope.cancelled_caught is True
+    assert cancelled_seen is True
+    assert len(streams) == 1
+    assert streams[0].closed is True
+
+
+@pytest.mark.asyncio
 async def test_pinned_backend_shares_single_timeout_budget(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    import time
-
     import anyio
 
     monkeypatch.delenv(mcp_url_security.MCP_ALLOW_PRIVATE_TARGETS_ENV, raising=False)
     monkeypatch.setattr(mcp_url_security, "_HAPPY_EYEBALLS_DELAY_S", 0.02)
+    now = [100.0]
+    dial_calls: list[tuple[str, float | None]] = []
 
     def _slow_dns(host, port, type=0, *args, **kwargs):
-        time.sleep(0.08)
+        now[0] += 0.08
         return [
             (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0)),
             (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.35", 0)),
@@ -626,19 +699,23 @@ async def test_pinned_backend_shares_single_timeout_budget(
     async def _stall_connect(
         self, host, port, timeout=None, local_address=None, socket_options=None
     ):
-        await anyio.sleep(5.0)
+        dial_calls.append((host, timeout))
+        now[0] = 100.20
+        raise httpcore.ConnectTimeout("simulated dial timeout")
 
+    monkeypatch.setattr(anyio, "current_time", lambda: now[0])
     monkeypatch.setattr(socket, "getaddrinfo", _slow_dns)
     monkeypatch.setattr(mcp_url_security.AnyIOBackend, "connect_tcp", _stall_connect)
 
     backend = mcp_url_security.PinnedPublicNetworkBackend()
-    start = anyio.current_time()
     with pytest.raises(httpcore.ConnectTimeout):
         await backend.connect_tcp("slow-dual.example", 443, timeout=0.18)
-    elapsed = anyio.current_time() - start
 
-    # Shared budget should expire near 0.18s rather than 0.08 + 0.18 * 2.
-    assert elapsed < 0.45
+    # First dial receives only the remaining budget (0.18 - 0.08 = 0.10), and
+    # no second dial starts after the shared deadline is exhausted.
+    assert len(dial_calls) == 1
+    assert dial_calls[0][0] == "93.184.216.34"
+    assert dial_calls[0][1] == pytest.approx(0.10)
 
 
 @pytest.mark.asyncio
@@ -650,6 +727,13 @@ async def test_pinned_backend_happy_eyeballs_immediate_failure_skips_delay(
     monkeypatch.delenv(mcp_url_security.MCP_ALLOW_PRIVATE_TARGETS_ENV, raising=False)
     monkeypatch.setattr(mcp_url_security, "_HAPPY_EYEBALLS_DELAY_S", 5.0)
     dialed_targets: list[str] = []
+    delay_scopes: list[anyio.CancelScope] = []
+    orig_move_on_after = anyio.move_on_after
+
+    def _spy_move_on_after(delay: float):
+        scope = orig_move_on_after(delay)
+        delay_scopes.append(scope)
+        return scope
 
     class _FakeStream:
         def __init__(self, target: str):
@@ -672,19 +756,19 @@ async def test_pinned_backend_happy_eyeballs_immediate_failure_skips_delay(
             raise OSError("connection refused")
         return _FakeStream(host)
 
+    monkeypatch.setattr(anyio, "move_on_after", _spy_move_on_after)
     monkeypatch.setattr(socket, "getaddrinfo", _resolver)
     monkeypatch.setattr(
         mcp_url_security.AnyIOBackend, "connect_tcp", _first_fails_immediately
     )
 
     backend = mcp_url_security.PinnedPublicNetworkBackend()
-    start = anyio.current_time()
     stream = await backend.connect_tcp("fast-fallback.example", 443, timeout=2.0)
-    elapsed = anyio.current_time() - start
 
     assert stream.target == "93.184.216.35"
     assert dialed_targets == ["93.184.216.34", "93.184.216.35"]
-    assert elapsed < 0.5
+    assert len(delay_scopes) == 1
+    assert delay_scopes[0].cancelled_caught is False
 
 
 @pytest.mark.asyncio
@@ -767,6 +851,10 @@ async def test_dns_timeout_preserves_cause_and_abandoned_thread_lifecycle(
     finally:
         release.set()
         assert done.wait(timeout=2) is True
+        # done is set inside the mock; wait until the production finally
+        # block actually releases the semaphore slot.
+        assert sem.acquire(timeout=2) is True
+        sem.release()
 
     # Once the worker exits and runs its finally block, the slot is released.
     assert (
@@ -780,10 +868,11 @@ async def test_pinned_backend_passes_remaining_timeout_budget_to_dial(
     monkeypatch: pytest.MonkeyPatch,
 ):
     """super().connect_tcp must receive the remaining budget after DNS elapsed."""
-    import time
+    import anyio
 
     monkeypatch.delenv(mcp_url_security.MCP_ALLOW_PRIVATE_TARGETS_ENV, raising=False)
     monkeypatch.setattr(mcp_url_security, "_HAPPY_EYEBALLS_DELAY_S", 0.01)
+    now = [200.0]
     seen_timeouts: list[float | None] = []
 
     class _FakeStream:
@@ -791,11 +880,11 @@ async def test_pinned_backend_passes_remaining_timeout_budget_to_dial(
             pass
 
     def _slow_single_dns(host, port, type=0, *args, **kwargs):
-        time.sleep(0.1)
+        now[0] += 0.1
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
 
     def _slow_multi_dns(host, port, type=0, *args, **kwargs):
-        time.sleep(0.1)
+        now[0] += 0.1
         return [
             (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0)),
             (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.35", 0)),
@@ -807,6 +896,7 @@ async def test_pinned_backend_passes_remaining_timeout_budget_to_dial(
         seen_timeouts.append(timeout)
         return _FakeStream()
 
+    monkeypatch.setattr(anyio, "current_time", lambda: now[0])
     monkeypatch.setattr(mcp_url_security.AnyIOBackend, "connect_tcp", _capture_connect)
     backend = mcp_url_security.PinnedPublicNetworkBackend()
 
@@ -814,15 +904,15 @@ async def test_pinned_backend_passes_remaining_timeout_budget_to_dial(
     monkeypatch.setattr(socket, "getaddrinfo", _slow_single_dns)
     await backend.connect_tcp("single-budget.example", 443, timeout=1.0)
     assert len(seen_timeouts) == 1
-    assert seen_timeouts[0] is not None
-    assert 0.0 < seen_timeouts[0] <= 0.95
+    assert seen_timeouts[0] == pytest.approx(0.9)
 
     # Multi-IP Happy Eyeballs path.
     seen_timeouts.clear()
+    now[0] = 200.0
     monkeypatch.setattr(socket, "getaddrinfo", _slow_multi_dns)
     await backend.connect_tcp("multi-budget.example", 443, timeout=1.0)
     assert seen_timeouts
-    assert all(t is not None and 0.0 < t <= 0.95 for t in seen_timeouts)
+    assert all(t == pytest.approx(0.9) for t in seen_timeouts)
 
 
 @pytest.mark.asyncio
@@ -1013,7 +1103,7 @@ async def test_sse_client_does_not_follow_redirect_to_loopback(
     try:
         async with mcp_utils.sse_client("https://public.example/sse"):
             pass
-    except BaseException as exc:
+    except Exception as exc:
         sub_excs = getattr(exc, "exceptions", (exc,))
         assert any(isinstance(sub, httpx.HTTPStatusError) for sub in sub_excs)
     else:
@@ -1063,7 +1153,7 @@ async def test_sse_client_rejects_cross_origin_endpoint_event(
         monkeypatch.setenv(
             mcp_url_security.MCP_ALLOW_PRIVATE_TARGETS_ENV, f"127.0.0.1:{sse_port}"
         )
-        with pytest.raises(BaseException) as exc_info:
+        with pytest.raises(Exception) as exc_info:
             async with mcp_utils.sse_client(
                 f"http://127.0.0.1:{sse_port}/sse", timeout=5, sse_read_timeout=5
             ):

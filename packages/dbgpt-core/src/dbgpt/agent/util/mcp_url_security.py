@@ -364,17 +364,23 @@ class PinnedPublicNetworkBackend(AnyIOBackend):
             if deadline is not None
             else nullcontext()
         )
-        with deadline_ctx:
-            async with anyio.create_task_group() as tg:
-                for idx, target_ip in enumerate(validated_ips):
-                    if idx > 0:
-                        with anyio.move_on_after(_HAPPY_EYEBALLS_DELAY_S):
-                            await attempt_done[idx - 1].wait()
-                    if winner:
-                        break
-                    if deadline is not None and anyio.current_time() >= deadline:
-                        break
-                    tg.start_soon(_dial, idx, target_ip, tg.cancel_scope)
+        try:
+            with deadline_ctx:
+                async with anyio.create_task_group() as tg:
+                    for idx, target_ip in enumerate(validated_ips):
+                        if idx > 0:
+                            with anyio.move_on_after(_HAPPY_EYEBALLS_DELAY_S):
+                                await attempt_done[idx - 1].wait()
+                        if winner:
+                            break
+                        if deadline is not None and anyio.current_time() >= deadline:
+                            break
+                        tg.start_soon(_dial, idx, target_ip, tg.cancel_scope)
+        except BaseException:
+            if winner:
+                with anyio.CancelScope(shield=True):
+                    await winner[0].aclose()
+            raise
 
         if winner:
             return winner[0]
