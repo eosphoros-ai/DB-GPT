@@ -21,6 +21,6 @@ EXPOSE 5670
 # 设置 Atlara API 密钥环境变量
 ENV ATLARA_API_KEY="***"
 
-# 在 `Dockerfile` 中取消注释下面这一行即可使用 Atlara：
+# 将 `Dockerfile` 中当前生效的 `CMD` 替换为下面这一行即可使用 Atlara：
 CMD ["dbgpt", "start", "webserver", "--config", "configs/dbgpt-proxy-atlara.toml"]
 ```

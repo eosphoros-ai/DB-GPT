@@ -34,7 +34,16 @@ def test_deploy_params_provider():
 def test_listed_models_are_registered(model):
     from dbgpt.model.adapter.base import get_model_adapter
 
-    assert get_model_adapter("proxy/atlara", model) is not None
+    adapter = get_model_adapter("proxy/atlara", model)
+    assert adapter is not None
+    advertised = {
+        name
+        for metadata in adapter.supported_models()
+        for name in (
+            metadata.model if isinstance(metadata.model, list) else [metadata.model]
+        )
+    }
+    assert model in advertised
 
 
 @patch.dict(os.environ, {"ATLARA_API_KEY": "test-key"}, clear=False)

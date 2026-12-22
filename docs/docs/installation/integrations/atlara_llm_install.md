@@ -21,6 +21,6 @@ EXPOSE 5670
 # Set the environment variable for the Atlara API key
 ENV ATLARA_API_KEY="***"
 
-# Just uncomment the following line in the `Dockerfile` to use Atlara:
+# Replace the active `CMD` line in the `Dockerfile` with this one to use Atlara:
 CMD ["dbgpt", "start", "webserver", "--config", "configs/dbgpt-proxy-atlara.toml"]
 ```
