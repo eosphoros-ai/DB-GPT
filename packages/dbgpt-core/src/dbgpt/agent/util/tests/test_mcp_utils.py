@@ -686,7 +686,9 @@ async def test_pinned_backend_shares_single_timeout_budget(
 
     monkeypatch.delenv(mcp_url_security.MCP_ALLOW_PRIVATE_TARGETS_ENV, raising=False)
     monkeypatch.setattr(mcp_url_security, "_HAPPY_EYEBALLS_DELAY_S", 0.02)
-    now = [100.0]
+    # Keep the fake origin ahead of loop.time(), which CancelScope compares with.
+    base = anyio.current_time() + 1000.0
+    now = [base]
     dial_calls: list[tuple[str, float | None]] = []
 
     def _slow_dns(host, port, type=0, *args, **kwargs):
@@ -700,7 +702,7 @@ async def test_pinned_backend_shares_single_timeout_budget(
         self, host, port, timeout=None, local_address=None, socket_options=None
     ):
         dial_calls.append((host, timeout))
-        now[0] = 100.20
+        now[0] += 0.12
         raise httpcore.ConnectTimeout("simulated dial timeout")
 
     monkeypatch.setattr(anyio, "current_time", lambda: now[0])
@@ -872,7 +874,9 @@ async def test_pinned_backend_passes_remaining_timeout_budget_to_dial(
 
     monkeypatch.delenv(mcp_url_security.MCP_ALLOW_PRIVATE_TARGETS_ENV, raising=False)
     monkeypatch.setattr(mcp_url_security, "_HAPPY_EYEBALLS_DELAY_S", 0.01)
-    now = [200.0]
+    # Keep the fake origin ahead of loop.time(), which CancelScope compares with.
+    base = anyio.current_time() + 1000.0
+    now = [base]
     seen_timeouts: list[float | None] = []
 
     class _FakeStream:
@@ -908,7 +912,7 @@ async def test_pinned_backend_passes_remaining_timeout_budget_to_dial(
 
     # Multi-IP Happy Eyeballs path.
     seen_timeouts.clear()
-    now[0] = 200.0
+    now[0] = base
     monkeypatch.setattr(socket, "getaddrinfo", _slow_multi_dns)
     await backend.connect_tcp("multi-budget.example", 443, timeout=1.0)
     assert seen_timeouts
