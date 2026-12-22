@@ -445,6 +445,121 @@ def test_create_connector_allows_loopback_when_allowlisted(
         )
 
 
+def test_create_connector_preserves_url_list_boundaries(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A semicolon inside a list item must not be re-split into two MCP servers."""
+    _patch_public_dns(monkeypatch)
+    _patch_preload_resource(monkeypatch)
+    monkeypatch.delenv("DBGPT_MCP_ALLOW_PRIVATE_TARGETS", raising=False)
+    manager = ConnectorManager()
+
+    cid = asyncio.run(
+        manager.create_connector(
+            connector_type="custom_mcp",
+            credentials={},
+            extra_config={
+                "server_uri": ["https://public.example/mcp?token=a;b"],
+            },
+            connector_id="list-boundary",
+        )
+    )
+
+    pack = manager._active_packs[cid]
+    assert pack._mcp_servers == ["https://public.example/mcp?token=a;b"]
+
+
+def test_create_connector_real_preload_preserves_list_url_with_semicolon(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Real MCPToolPack.preload_resource must keep a list URL containing ';' intact."""
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from dbgpt.agent.resource.tool import pack as pack_mod
+
+    _patch_public_dns(monkeypatch)
+    monkeypatch.delenv("DBGPT_MCP_ALLOW_PRIVATE_TARGETS", raising=False)
+    seen_urls: list[str] = []
+
+    @asynccontextmanager
+    async def _fake_transport(url, transport="sse", headers=None, verify=True):
+        seen_urls.append(url)
+        yield (None, None)
+
+    class _FakeSession:
+        def __init__(self, read, write):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def initialize(self):
+            return None
+
+        async def list_tools(self):
+            return SimpleNamespace(tools=[])
+
+    monkeypatch.setattr(pack_mod, "mcp_transport_client", _fake_transport)
+    monkeypatch.setattr(pack_mod, "ClientSession", _FakeSession)
+
+    manager = ConnectorManager()
+    asyncio.run(
+        manager.create_connector(
+            connector_type="custom_mcp",
+            credentials={},
+            extra_config={
+                "server_uri": ["https://public.example/mcp?token=a;b"],
+            },
+            connector_id="real-list",
+        )
+    )
+    assert seen_urls == ["https://public.example/mcp?token=a;b"]
+
+    seen_urls.clear()
+    asyncio.run(
+        manager.create_connector(
+            connector_type="custom_mcp",
+            credentials={},
+            extra_config={
+                "server_uri": "https://public.example/a;https://public.example/b",
+            },
+            connector_id="real-multi-str",
+        )
+    )
+    assert seen_urls == ["https://public.example/a", "https://public.example/b"]
+
+
+@pytest.mark.parametrize(
+    "bad_server_uri",
+    [
+        [],
+        [""],
+        ["   "],
+        "https://public.example/a;",
+    ],
+)
+def test_create_connector_rejects_empty_server_uri_variants(
+    monkeypatch: pytest.MonkeyPatch, bad_server_uri
+):
+    _patch_public_dns(monkeypatch)
+    _patch_preload_resource(monkeypatch)
+    monkeypatch.delenv("DBGPT_MCP_ALLOW_PRIVATE_TARGETS", raising=False)
+    manager = ConnectorManager()
+
+    with pytest.raises(ValueError):
+        asyncio.run(
+            manager.create_connector(
+                connector_type="custom_mcp",
+                credentials={},
+                extra_config={"server_uri": bad_server_uri},
+            )
+        )
+
+
 def test_create_connector_custom_mcp_missing_server_uri_raises():
     manager = ConnectorManager()
 

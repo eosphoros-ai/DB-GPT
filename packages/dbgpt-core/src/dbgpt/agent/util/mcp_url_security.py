@@ -6,6 +6,7 @@ import os
 import socket
 import ssl
 import threading
+from contextlib import nullcontext
 from typing import Any
 from urllib.parse import urlparse
 
@@ -28,6 +29,7 @@ _CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
 _DNS_RESOLVE_TIMEOUT_S = 5.0
 _DNS_RESOLVE_CONCURRENCY = 16
 _DNS_RESOLVE_SEMAPHORE = threading.BoundedSemaphore(_DNS_RESOLVE_CONCURRENCY)
+_HAPPY_EYEBALLS_DELAY_S = 0.25
 
 
 def _normalize_mcp_host(raw_host: str) -> str:
@@ -38,12 +40,22 @@ def _normalize_mcp_host(raw_host: str) -> str:
         raise ValueError("MCP server URL must include a valid host")
     if "%" in host:
         raise ValueError(f"MCP server host must not contain a zone ID: {raw_host!r}")
+    if any(ch in host for ch in "/?#@\\"):
+        raise ValueError(f"MCP server host contains invalid characters: {raw_host!r}")
     if not host.isascii():
+        # Match httpx's IDNA/UTS #46 normalization (e.g. ``faß`` -> ``xn--fa-hia``)
+        # so preflight validation and dial-time hostnames always agree.
+        url_host = f"[{host}]" if ":" in host else host
         try:
-            host = host.encode("idna").decode("ascii")
-        except UnicodeError as exc:
+            raw = httpx.URL(f"http://{url_host}").raw_host
+            host = raw.decode("ascii").rstrip(".")
+        except (httpx.InvalidURL, UnicodeError) as exc:
             raise ValueError(f"Invalid IDN MCP server host: {raw_host!r}") from exc
-    return host
+    try:
+        # Canonicalize IPv6/IPv4 literals so expanded and compressed forms match.
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        return host
 
 
 def _parse_private_target_entry(raw_item: str) -> tuple[str, int] | None:
@@ -141,6 +153,10 @@ def _is_private_or_loopback_ip(
     ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
 ) -> bool:
     if ip.is_private or ip.is_loopback:
+        return True
+    # Deprecated IPv6 site-local (fec0::/10, RFC 3879) is reported as
+    # is_private=False and is_global=True in Python's stdlib ipaddress.
+    if isinstance(ip, ipaddress.IPv6Address) and ip.is_site_local:
         return True
     if isinstance(ip, ipaddress.IPv4Address) and ip in _CGNAT_NETWORK:
         return True
@@ -250,7 +266,7 @@ async def _async_resolve_and_validate_mcp_host(
                 abandon_on_cancel=True,
             )
     except TimeoutError as exc:
-        raise ValueError(
+        raise TimeoutError(
             f"DNS resolution timed out for MCP server host '{host}'"
         ) from exc
 
@@ -271,23 +287,106 @@ class PinnedPublicNetworkBackend(AnyIOBackend):
         local_address: str | None = None,
         socket_options: Any = None,
     ):
-        validated_ips = await _async_resolve_and_validate_mcp_host(
-            host, port, timeout=timeout
+        deadline = None if timeout is None else anyio.current_time() + timeout
+        resolve_timeout = (
+            _DNS_RESOLVE_TIMEOUT_S
+            if deadline is None
+            else max(deadline - anyio.current_time(), 0.0)
         )
-        last_exc: Exception | None = None
-        for target_ip in validated_ips:
+        if deadline is not None and resolve_timeout <= 0.0:
+            raise httpcore.ConnectTimeout(
+                f"Timed out resolving MCP server host '{host}'"
+            )
+
+        try:
+            validated_ips = await _async_resolve_and_validate_mcp_host(
+                host, port, timeout=resolve_timeout
+            )
+        except TimeoutError as exc:
+            raise httpcore.ConnectTimeout(
+                f"Timed out resolving MCP server host '{host}'"
+            ) from exc
+
+        # Single validated IP: skip TaskGroup overhead while keeping shared deadline.
+        if len(validated_ips) == 1:
+            dial_timeout = (
+                None if deadline is None else max(deadline - anyio.current_time(), 0.0)
+            )
+            if deadline is not None and dial_timeout <= 0.0:
+                raise httpcore.ConnectTimeout(
+                    f"Timed out connecting to MCP server host '{host}:{port}'"
+                )
+            return await super().connect_tcp(
+                validated_ips[0],
+                port,
+                timeout=dial_timeout,
+                local_address=local_address,
+                socket_options=socket_options,
+            )
+
+        # Happy Eyeballs across validated IPs only, sharing one deadline budget.
+        winner: list[Any] = []
+        last_exc: list[Exception] = []
+        attempt_done = [anyio.Event() for _ in validated_ips]
+
+        async def _dial(
+            idx: int, target_ip: str, cancel_scope: anyio.CancelScope
+        ) -> None:
+            dial_timeout = (
+                None if deadline is None else max(deadline - anyio.current_time(), 0.0)
+            )
+            if deadline is not None and dial_timeout <= 0.0:
+                attempt_done[idx].set()
+                return
             try:
-                return await super().connect_tcp(
+                stream = await super(PinnedPublicNetworkBackend, self).connect_tcp(
                     target_ip,
                     port,
-                    timeout=timeout,
+                    timeout=dial_timeout,
                     local_address=local_address,
                     socket_options=socket_options,
                 )
             except Exception as exc:  # noqa: BLE001
-                last_exc = exc
-        assert last_exc is not None
-        raise last_exc
+                last_exc.append(exc)
+                return
+            finally:
+                attempt_done[idx].set()
+
+            if not winner:
+                winner.append(stream)
+                cancel_scope.cancel()
+            else:
+                with anyio.CancelScope(shield=True):
+                    await stream.aclose()
+
+        deadline_ctx = (
+            anyio.CancelScope(deadline=deadline)
+            if deadline is not None
+            else nullcontext()
+        )
+        with deadline_ctx:
+            async with anyio.create_task_group() as tg:
+                for idx, target_ip in enumerate(validated_ips):
+                    if idx > 0:
+                        with anyio.move_on_after(_HAPPY_EYEBALLS_DELAY_S):
+                            await attempt_done[idx - 1].wait()
+                    if winner:
+                        break
+                    if deadline is not None and anyio.current_time() >= deadline:
+                        break
+                    tg.start_soon(_dial, idx, target_ip, tg.cancel_scope)
+
+        if winner:
+            return winner[0]
+        if deadline is not None and anyio.current_time() >= deadline:
+            raise httpcore.ConnectTimeout(
+                f"Timed out connecting to MCP server host '{host}:{port}'"
+            )
+        if last_exc:
+            raise last_exc[-1]
+        raise httpcore.ConnectError(
+            f"Failed to connect to MCP server host '{host}:{port}'"
+        )
 
     async def connect_unix_socket(
         self,

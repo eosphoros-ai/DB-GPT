@@ -334,9 +334,10 @@ class ConnectorManager(BaseComponent):
                 instance.  Defaults to *connector_type*.
             extra_config (Optional[Dict[str, Any]]): Required for all
                 connector types (built-in catalog types and ``custom_mcp``).
-                Must contain ``server_uri`` (str).  For ``custom_mcp`` also
-                accepts ``auth_type`` / ``header_name``.  Built-in types pull
-                ``header_mapping`` from catalog ``auth.header_mapping``.
+                Must contain ``server_uri`` (``str | list[str]``).  For
+                ``custom_mcp`` also accepts ``auth_type`` / ``header_name``.
+                Built-in types pull ``header_mapping`` from catalog
+                ``auth.header_mapping``.
             connector_id (Optional[str]): Preserve a known UUID (used by
                 rehydration during process startup).  When ``None``, a fresh
                 hex token is generated.
@@ -378,10 +379,16 @@ class ConnectorManager(BaseComponent):
 
         from dbgpt.agent.util.mcp_url_security import async_validate_mcp_server_urls
 
-        validated_servers = await async_validate_mcp_server_urls(
-            extra_config["server_uri"]
+        raw_server_uri = extra_config["server_uri"]
+        validated_servers = await async_validate_mcp_server_urls(raw_server_uri)
+        # Preserve list boundaries so a `;` inside a list item's query/path is
+        # not re-split by MCPToolPack.preload_resource(). Keep single strings
+        # as strings for compatibility with existing callers/tests.
+        server_uri: str | list[str] = (
+            validated_servers[0]
+            if isinstance(raw_server_uri, str) and len(validated_servers) == 1
+            else validated_servers
         )
-        server_uri = ";".join(validated_servers)
 
         salt = self._credential_store.generate_salt()
         self._salts[connector_id] = salt
