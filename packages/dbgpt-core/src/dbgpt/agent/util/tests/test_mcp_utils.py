@@ -1442,6 +1442,78 @@ async def test_pinned_backend_real_https_preserves_sni_host_and_cert(
 
 
 @pytest.mark.asyncio
+async def test_create_pinned_mcp_transport_honors_ssl_cert_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+):
+    """SSL_CERT_FILE remains honored while proxy env vars stay disabled."""
+    now = datetime.datetime.now(datetime.timezone.utc)
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "mcp.test")])
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=5))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.DNSName("mcp.test")]),
+            critical=False,
+        )
+        .sign(key, hashes.SHA256())
+    )
+    cert_path = tmp_path / "org_ca.pem"
+    key_path = tmp_path / "org_ca.key"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.TraditionalOpenSSL,
+            serialization.NoEncryption(),
+        )
+    )
+
+    class _Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+    server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ctx.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    port = server.server_address[1]
+    server.socket = server_ctx.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    monkeypatch.setenv("SSL_CERT_FILE", str(cert_path))
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
+    monkeypatch.setenv(
+        mcp_url_security.MCP_ALLOW_PRIVATE_TARGETS_ENV, f"mcp.test:{port}"
+    )
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_addrinfo("127.0.0.1"))
+
+    try:
+        transport = mcp_url_security.create_pinned_mcp_transport(verify=True)
+        async with httpx.AsyncClient(
+            transport=transport, follow_redirects=False, trust_env=False
+        ) as client:
+            resp = await client.get(f"https://mcp.test:{port}/health")
+            assert resp.status_code == 200
+            assert resp.text == "ok"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.asyncio
 async def test_streamable_http_client_real_roundtrip_and_no_redirect(
     monkeypatch: pytest.MonkeyPatch,
 ):

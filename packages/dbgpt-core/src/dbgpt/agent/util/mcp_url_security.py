@@ -407,7 +407,9 @@ def create_pinned_mcp_transport(
     verify: ssl.SSLContext | str | bool = True,
 ) -> httpx.AsyncHTTPTransport:
     """Build an ``httpx.AsyncHTTPTransport`` backed by PinnedPublicNetworkBackend."""
-    ssl_context = httpx.create_ssl_context(verify=verify, trust_env=False)
+    # Allow SSL_CERT_FILE / SSL_CERT_DIR for org-issued CAs; proxy env vars
+    # remain disabled via trust_env=False on the transport and client.
+    ssl_context = httpx.create_ssl_context(verify=verify, trust_env=True)
     transport = httpx.AsyncHTTPTransport(verify=verify, trust_env=False)
     transport._pool = httpcore.AsyncConnectionPool(
         ssl_context=ssl_context,
