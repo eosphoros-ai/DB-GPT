@@ -96,6 +96,10 @@ class ChatCompletionMessageToolCallParam(TypedDict, total=False):
     """The type of the tool. Currently, only `function` is supported."""
 
 
+class ChatCompletionToolCallDelta(ChatCompletionMessageToolCallParam):
+    index: int
+
+
 class Audio(TypedDict, total=False):
     id: Required[str]
     """Unique identifier for a previous audio response from the model."""
