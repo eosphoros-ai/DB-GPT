@@ -3,9 +3,13 @@
 import logging
 
 from dbgpt.storage.graph_store.base import GraphStoreBase
+from dbgpt_ext.storage.graph_store.hydradb_store import HydraDBStore
 from dbgpt_ext.storage.graph_store.neo4j_store import Neo4jStore
 from dbgpt_ext.storage.graph_store.tugraph_store import TuGraphStore
 from dbgpt_ext.storage.knowledge_graph.community.base import GraphStoreAdapter
+from dbgpt_ext.storage.knowledge_graph.community.hydradb_store_adapter import (
+    HydraDBStoreAdapter,
+)
 from dbgpt_ext.storage.knowledge_graph.community.neo4j_store_adapter import (
     Neo4jStoreAdapter,
 )
@@ -24,13 +28,15 @@ class GraphStoreAdapterFactory:
         """Create a GraphStoreAdapter instance.
 
         Args:
-            - graph_store_type: graph store type Memory, TuGraph, Neo4j
+            - graph_store_type: graph store type Memory, TuGraph, Neo4j, HydraDB
         """
         if isinstance(graph_store, TuGraphStore):
             return TuGraphStoreAdapter(graph_store)
         elif isinstance(graph_store, Neo4jStore):
             # Neo4j has its own adapter due to different syntax and data model
             return Neo4jStoreAdapter(graph_store)
+        elif isinstance(graph_store, HydraDBStore):
+            return HydraDBStoreAdapter(graph_store)
         else:
             raise Exception(
                 "create community store adapter for %s failed",

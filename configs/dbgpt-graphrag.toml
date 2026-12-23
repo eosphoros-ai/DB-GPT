@@ -36,6 +36,19 @@ port=7687
 username="admin"
 password="73@TuGraph"
 
+# HydraDB is another graph store for the same GraphRAG pipeline. It keeps the
+# graph in object storage and is selected with type = "hydradb". A full example
+# is configs/dbgpt-graphrag-hydradb.toml. The block above stays TuGraph.
+# [rag.storage.graph]
+# type = "hydradb"
+# host = "127.0.0.1"
+# port = 7687
+# username = "hydradb"
+# password = "${env:HYDRADB_TOKEN}"
+# database = "default"
+# enable_summary = true
+# enable_similarity_search = false
+
 # enable_summary="True"
 # community_topk=20
 # community_score_threshold=0.3

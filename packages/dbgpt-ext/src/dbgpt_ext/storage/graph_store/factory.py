@@ -21,7 +21,7 @@ class GraphStoreFactory:
         """Create a GraphStore instance.
 
         Args:
-            - graph_store_type: graph store type Memory, TuGraph, Neo4j
+            - graph_store_type: graph store type Memory, TuGraph, Neo4j, HydraDB
             - graph_store_config: graph store config
         """
         store_cls, cfg_cls = GraphStoreFactory.__find_type(graph_store_type)
