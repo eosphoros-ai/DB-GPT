@@ -224,7 +224,7 @@ async def db_connect_list(
     # 排除部分数据库不允许用户访问
     if results and len(results):
         results = [
-            d
+            {key: value for key, value in d.items() if key != "db_pwd"}
             for d in results
             if d.get("db_name") not in ["auth", "dbgpt", "test", "public"]
         ]
@@ -253,6 +253,11 @@ async def db_connect_edit(
     user_token: UserRequest = Depends(get_user_from_headers),
 ):
     try:
+        if not db_config.db_pwd:
+            # /v1/chat/db/list no longer returns db_pwd, so a client that edits a
+            # listed datasource sends an empty password: keep the stored one.
+            stored = CFG.local_db_manager.storage.get_db_config(db_config.db_name)
+            db_config.db_pwd = stored.get("db_pwd") or ""
         return Result.succ(CFG.local_db_manager.edit_db(db_config))
     except Exception as e:
         return Result.failed(code="E000X", msg=f"edit db connect info error: {e}")
