@@ -14,6 +14,7 @@ const financialSuite: SuiteItem = {
     commands: [
       {
         name: '/读年报',
+        skill: 'annual-report',
         aliases: ['/annual-report'],
         description: '上传年报 PDF，分析营收利润和现金流',
         prefill: '请分析这份年报的营收利润和现金流。',
@@ -21,6 +22,7 @@ const financialSuite: SuiteItem = {
       },
       {
         name: '/财报对比',
+        skill: 'compare-reports',
         aliases: ['/compare-reports'],
         description: '上传多份财报，比较公司或报告期',
         prefill: '请比较这些财报的经营表现。',
@@ -204,24 +206,35 @@ test('suite detail links, home shortcuts and questions share the command context
   await page.goto('/?suite=financial-analysis&suite_command=%2Fcompare-reports');
   await expect(page.getByTestId('suite-composer-prefix')).toContainText('/财报对比');
   await expect(page.locator('textarea').first()).toHaveValue('请比较这些财报的经营表现。');
-  await page.getByRole('button', { name: '/读年报', exact: true }).click();
+  await page.locator('[data-filter=experts]').click();
+  await page.locator('[data-card=financial-analysis]').click();
+  const preview = page.locator('#livePreview');
+  await preview.locator('[data-skill=annual-report]').click();
+  await preview.getByRole('button', { name: '仅选技能' }).click();
   await expect(page.getByTestId('suite-material-guide')).toContainText('上传 1 份 PDF');
-  await expect(page.locator('textarea').first()).toHaveValue('请分析这份年报的营收利润和现金流。');
-  const readCard = page.getByRole('button', { name: '解读这份年报的现金流', exact: true });
-  const compareCard = page.getByRole('button', { name: '比较多份财报', exact: true });
-  await expect(readCard).toContainText('上传 1 份 PDF 文件');
-  await expect(compareCard).toContainText('上传 2–5 份 PDF 文件');
+  await expect(page.getByTestId('suite-composer-prefix')).toContainText('/读年报');
+  await expect(page.locator('textarea').first()).toHaveValue('请比较这些财报的经营表现。');
+  await page.locator('[data-filter=finance]').click();
+  const readCard = page.locator('[data-card=annual]');
+  const compareCard = page.locator('[data-card=compare]');
+  await expect(readCard).toContainText('上传 1 份 PDF');
+  await expect(compareCard).toContainText('上传 2–5 份 PDF');
   await expect(readCard).not.toContainText('请选择数据库');
   await expect(compareCard).not.toContainText('请选择数据库');
   await readCard.click();
-  await expect(page.locator('textarea').first()).toHaveValue('解读这份年报的现金流');
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(preview.locator('.live-prompt')).toHaveValue('解读这份年报的现金流');
+  await expect(preview.locator('.live-apply')).toBeDisabled();
   expect(sends).toHaveLength(0);
   const chooser = page.waitForEvent('filechooser');
-  await page.getByTestId('suite-upload-files').click();
+  await preview.locator('.choose-pdf').click();
   const fileChooser = await chooser;
   expect(await fileChooser.element().getAttribute('accept')).toBe('application/pdf');
   await fileChooser.setFiles(pdf('annual.pdf'));
+  expect(files).toHaveLength(0);
+  await preview.locator('.live-apply').click();
+  await expect(preview).toBeHidden();
+  await expect(page.locator('textarea').first()).toHaveValue('解读这份年报的现金流');
+  expect(sends).toHaveLength(0);
   await expect.poll(() => files.length).toBe(1);
   await page.locator('textarea').first().press('Enter');
   await expect.poll(() => sends.length).toBe(1);

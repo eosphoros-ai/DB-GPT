@@ -54,6 +54,9 @@ import ApprovalModeBadge from '@/new-components/chat/input/ApprovalModeBadge';
 import ComposerContextMenu from '@/new-components/chat/input/ComposerContextMenu';
 import SuiteCommandPopover, { type SuiteCommandPopoverHandle } from '@/new-components/chat/input/SuiteCommandPopover';
 import SuiteHammerIcon from '@/new-components/chat/input/SuiteHammerIcon';
+import { needsDatabase, type GallerySelection } from '@/new-components/home-gallery/catalog';
+import { translator } from '@/new-components/home-gallery/content';
+import { bundledFiles, loadExampleFile, prepareKnowledge } from '@/new-components/home-gallery/resources';
 import pluginStyles from '@/new-components/suites/HomePlugins.module.css';
 import { getBuiltinPresentation } from '@/new-components/suites/presentation';
 import SuiteIcon from '@/new-components/suites/SuiteIcon';
@@ -97,7 +100,7 @@ import SaveAsScheduledTaskDrawer from '@/new-components/scheduled-task/SaveAsSch
 import type { IFlow } from '@/types/flow';
 import type { ChatReplayPayload } from '@/types/scheduled-task';
 import type { SubAgentState } from '@/types/subagent';
-import type { SuiteCommand, SuiteItem, SuiteMessageReference, SuiteRecommendedQuestion } from '@/types/suite';
+import type { SuiteCommand, SuiteItem, SuiteMessageReference } from '@/types/suite';
 import type { ITaskflowRef } from '@/types/taskflow';
 import { buildActionDisplayText } from '@/utils/action-display';
 import axios from '@/utils/ctx-axios';
@@ -183,6 +186,7 @@ import {
   message,
 } from 'antd';
 import { NextPage } from 'next';
+import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import { useRouter } from 'next/router';
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -454,6 +458,8 @@ const synthesizeIntention = (
       return action;
   }
 };
+
+const HomeGallery = dynamic(() => import('@/new-components/home-gallery'), { ssr: false });
 
 interface DataSource {
   id: number;
@@ -864,9 +870,8 @@ const Playground: NextPage = () => {
   );
   const homeSuites = useMemo(() => getHomeSuites(suites), [suites]);
   const [activeSuiteTab, setActiveSuiteTab] = useState<string>('');
-  const [suiteQOffset, setSuiteQOffset] = useState(0);
-  // Tab click = explicit preset override; until the user touches a tab the
-  // keyword router decides the bound suite (design §三 routing rules).
+  // Browsing examples leaves keyword routing active until the user
+  // explicitly chooses a suite, command or skill.
   const [suiteTabTouched, setSuiteTabTouched] = useState(false);
   const [suiteResetRequested, setSuiteResetRequested] = useState(false);
   const [selectedSuiteCommand, setSelectedSuiteCommand] = useState<{
@@ -935,12 +940,6 @@ const Playground: NextPage = () => {
   );
   const suiteInputHint = suiteCommandFileHint(effectiveSuiteCommand, i18n.language);
 
-  const rotatedSuiteQuestions = useMemo(() => {
-    const qs = activeSuite?.manifest_snapshot?.recommended_questions ?? [];
-    if (!qs.length) return [] as SuiteRecommendedQuestion[];
-    const off = suiteQOffset % qs.length;
-    return [...qs.slice(off), ...qs.slice(0, off)].slice(0, 4);
-  }, [activeSuite, suiteQOffset]);
   const [loading, setLoading] = useState(false);
   const sendInFlightRef = useRef(false);
 
@@ -1244,7 +1243,6 @@ const Playground: NextPage = () => {
       setActiveSuiteTab(suite.name);
       setSuiteTabTouched(true);
       setSuiteResetRequested(false);
-      setSuiteQOffset(0);
       setSelectedSuiteCommand(null);
       setSelectedSkill(null);
       setSelectedFlow(null);
@@ -1696,7 +1694,6 @@ const Playground: NextPage = () => {
     setActiveSuiteTab('');
     setSuiteTabTouched(false);
     setSuiteResetRequested(false);
-    setSuiteQOffset(0);
     setSelectedSuiteCommand(null);
     setSuiteCommandBindings({});
     setLoading(false);
@@ -4290,23 +4287,78 @@ const Playground: NextPage = () => {
     }
   };
 
-  const handleSuiteQuestionClick = (question: SuiteRecommendedQuestion) => {
-    if (!activeSuite) return;
-    const command = activeSuite.manifest_snapshot?.commands?.find(item => item.name === question.command);
-    if (command) handleSelectSuiteCommand(activeSuite, command, question.text);
-    else {
-      selectSuiteContext(activeSuite);
-      setQuery(question.text);
+  // Resolve resources before replacing any composer state. A cancelled dialog,
+  // failed import or task switch must leave the current draft untouched.
+  const handleGallerySelection = async ({ suite, command, skill, draft }: GallerySelection, signal: AbortSignal) => {
+    const tr = translator(i18n.language);
+    const epoch = taskEpochRef.current;
+    const example = draft?.example;
+    const selected = skill ? skillsList?.find(item => item.name === skill) : null;
+    if ((skill && !selected) || (suite && !homeSuites.includes(suite))) {
+      throw new Error(
+        tr('该技能或套件已不可用，请刷新后重试', 'This skill or suite is no longer available. Refresh and try again.'),
+      );
     }
-    const needsDatabase = activeSuite.manifest_snapshot?.context_defaults?.datasource !== 'optional';
-    const database = needsDatabase ? resolveSuiteQuestionDatabase(question, selectedDb, dataSources || []) : null;
-    setSelectedDb(database);
-    if (needsDatabase && !database) {
-      if (question.database_name) {
-        message.warning(t('suite_database_unavailable', { name: question.database_name }));
+    const requiresDb = draft && needsDatabase(draft.example);
+    const database = requiresDb
+      ? resolveSuiteQuestionDatabase({ text: draft.prompt, database_name: draft.example.db }, selectedDb, dataSources || [])
+      : null;
+    if (example?.db && !database) throw new Error(t('suite_database_unavailable', { name: example.db }));
+
+    const file = example && bundledFiles[example.id] ? await loadExampleFile(example.id, signal, tr) : null;
+    const knowledge = example?.knowledge ? await prepareKnowledge(example, signal, tr) : null;
+    if (signal.aborted) return;
+    if (epoch !== taskEpochRef.current || sendInFlightRef.current) {
+      throw new Error(tr('当前任务已变化，请重新选择示例', 'The active task changed. Select the example again.'));
+    }
+
+    if (draft) {
+      // Also invalidate file picks still waiting for upload capabilities.
+      resetSessionFiles();
+      closeSessionFilePreview();
+      setQueuedSendAfterUpload(false);
+      if (file) {
+        const staged = sessionFiles.stageLegacyForSend(file, ensureSessionFilesConvId());
+        if (!staged.ok) throw new Error(staged.error);
+      } else if (draft.files.length) {
+        void sessionFiles.addFiles(draft.files, ensureSessionFilesConvId());
       }
-      setIsDbModalOpen(true);
     }
+    if (suite) {
+      selectSuiteContext(suite);
+      if (command) setSelectedSuiteCommand({ suite: suite.name, name: command.name });
+    } else {
+      if (suiteCreationMode) clearCreationContext();
+      setActiveSuiteTab('');
+      setSuiteTabTouched(true);
+      setSuiteResetRequested(true);
+      setSelectedSuiteCommand(null);
+      setSelectedFlow(null);
+      selectedFlowRef.current = null;
+      setSelectedSkill(selected ?? null);
+      if (draft) setSelectedConnectors([]);
+    }
+    setSelectedDashboardTemplate(null);
+    setSuiteMenuDismissed(true);
+    if (draft) {
+      setSelectedKnowledge(knowledge);
+      setSelectedDb(database);
+      setQuery(draft.prompt);
+      setComposerCaret(draft.prompt.length);
+      if (requiresDb && !database) setIsDbModalOpen(true);
+    } else {
+      // A binding-only choice preserves the draft, files and selected data.
+      setSelectedDb(selectedDb);
+      setSelectedKnowledge(selectedKnowledge);
+      setSelectedConnectors(selectedConnectors);
+    }
+  };
+
+  const focusGalleryDraft = () => {
+    if (isDbModalOpen) return;
+    const input = composerAnchorRef.current?.querySelector('textarea');
+    input?.focus({ preventScroll: true });
+    input?.scrollIntoView({ block: 'nearest' });
   };
 
   // Clear chat history
@@ -4819,10 +4871,18 @@ const Playground: NextPage = () => {
     setSuiteTabTouched(true);
     setSuiteResetRequested(true);
     setSelectedSuiteCommand(null);
-    setSuiteQOffset(0);
     if (typedSuiteCommand) {
       setQuery(query.trim().slice(typedSuiteCommand.length).trimStart());
     }
+  };
+  const clearSkillSelection = () => {
+    if (!selectedSkill) return;
+    setSelectedSkill(null);
+    setSelectedDashboardTemplate(null);
+    // The picker inserts a slash command. Gallery drafts contain only the question.
+    const command = `/${selectedSkill.name}`;
+    if (query === command) setQuery('');
+    else if (query.startsWith(`${command} `)) setQuery(query.slice(command.length + 1));
   };
   const handleComposerKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (composerIsComposing || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -4833,7 +4893,7 @@ const Playground: NextPage = () => {
       return;
     }
     if (
-      (!effectiveSuite && !suiteCreationMode) ||
+      (!effectiveSuite && !suiteCreationMode && !selectedSkill) ||
       event.altKey ||
       event.ctrlKey ||
       event.metaKey ||
@@ -4845,6 +4905,7 @@ const Playground: NextPage = () => {
       return;
     event.preventDefault();
     if (suiteCreationMode) clearCreationContext();
+    else if (selectedSkill) clearSkillSelection();
     else clearSuiteSelection();
   };
   const composerTextareaProps = {
@@ -4988,6 +5049,29 @@ const Playground: NextPage = () => {
         </button>
       </span>
     )
+  );
+
+  const skillComposerPrefix = !suiteCreationMode && selectedSkill && (
+    <span
+      data-testid='skill-composer-prefix'
+      title={t('skill_selected', { name: selectedSkill.name })}
+      className={pluginStyles.prefix}
+    >
+      <span className='inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] bg-violet-600 text-sm text-white'>
+        <ThunderboltOutlined />
+      </span>
+      <span className='truncate'>{selectedSkill.name}</span>
+      <button
+        type='button'
+        data-testid='skill-composer-remove'
+        aria-label={t('skill_remove_selection', { name: selectedSkill.name })}
+        title={t('skill_remove_selection', { name: selectedSkill.name })}
+        onClick={clearSkillSelection}
+        className={pluginStyles.remove}
+      >
+        <CloseOutlined className='text-xs' />
+      </button>
+    </span>
   );
 
   // A report run can be demonstrated inside the data-assistant surface without
@@ -5515,6 +5599,7 @@ const Playground: NextPage = () => {
                           )}
                           {suiteMaterialGuide}
                           {suiteComposerPrefix}
+                          {skillComposerPrefix}
                           <Input.TextArea
                             {...composerTextareaProps}
                             placeholder={
@@ -6282,6 +6367,7 @@ const Playground: NextPage = () => {
                       {suiteMaterialGuide}
                       <div className='flex flex-col sm:flex-row items-start gap-x-3 gap-y-1 px-1 pt-2 mb-4'>
                         {suiteComposerPrefix}
+                        {skillComposerPrefix}
                         <Input.TextArea
                           {...composerTextareaProps}
                           placeholder={
@@ -6439,6 +6525,7 @@ const Playground: NextPage = () => {
                                 type='text'
                                 shape='circle'
                                 size='small'
+                                aria-pressed={!!selectedSkill}
                                 className={`relative flex items-center justify-center flex-shrink-0 transition-all ${
                                   selectedSkill
                                     ? 'bg-gradient-to-br from-[#a78bfa] to-[#7c3aed] text-white border border-transparent shadow-[0_2px_4px_rgba(139,92,246,0.3),inset_0_1px_0_rgba(255,255,255,0.3)] hover:-translate-y-[0.5px] hover:shadow-[0_4px_8px_rgba(139,92,246,0.4),inset_0_1px_0_rgba(255,255,255,0.3)]'
@@ -6712,6 +6799,7 @@ const Playground: NextPage = () => {
                                 type='text'
                                 shape='circle'
                                 size='small'
+                                aria-pressed={!!selectedDb}
                                 className={`relative flex items-center justify-center flex-shrink-0 transition-all ${
                                   selectedDb
                                     ? 'bg-gradient-to-br from-blue-400 to-blue-600 text-white border border-transparent shadow-[0_2px_4px_rgba(59,130,246,0.3),inset_0_1px_0_rgba(255,255,255,0.3)] hover:-translate-y-[0.5px] hover:shadow-[0_4px_8px_rgba(59,130,246,0.4),inset_0_1px_0_rgba(255,255,255,0.3)]'
@@ -6945,7 +7033,8 @@ const Playground: NextPage = () => {
                         <style
                           dangerouslySetInnerHTML={{
                             __html: `
-                              .suite-composer .ant-btn-circle { box-shadow: none !important; background-image: none !important; transform: none !important; }
+                              .suite-composer .ant-btn-circle { box-shadow: none !important; transform: none !important; }
+                              .suite-composer .ant-btn-circle:not([aria-pressed="true"]) { background-image: none !important; }
                               .suite-composer .model-selector-premium .ant-select-selector { background: transparent !important; box-shadow: none !important; border-radius: 999px !important; }
                             `,
                           }}
@@ -6955,137 +7044,15 @@ const Playground: NextPage = () => {
                   </div>
                 </div>
 
-                {/* Official home tabs; all installed suites remain available in the composer menu. */}
-                <div className='mt-8 w-full'>
-                  <div className={pluginStyles.scenarios} aria-label={t('suite_scenarios_header')}>
-                    {homeSuites.map(suite => (
-                      <button
-                        key={suite.name}
-                        type='button'
-                        aria-pressed={activeSuiteTab === suite.name}
-                        onClick={() => {
-                          if (effectiveSuite?.name === suite.name) {
-                            clearSuiteSelection();
-                            return;
-                          }
-                          selectSuiteContext(suite);
-                        }}
-                        className={pluginStyles.scenario}
-                      >
-                        <SuiteIcon suite={suite} size={32} />
-                        <span>{pluginName(suite)}</span>
-                      </button>
-                    ))}
-                  </div>
-                  {activeSuite && (
-                    <div
-                      className='flex flex-wrap items-center justify-center gap-2 mb-4'
-                      aria-label={t('suites_cmds')}
-                    >
-                      {(activeSuite.manifest_snapshot?.commands || []).map(command => (
-                        <Tooltip key={command.name} title={command.description || command.summary}>
-                          <button
-                            type='button'
-                            aria-pressed={effectiveSuiteCommand?.name === command.name}
-                            onClick={() => handleSelectSuiteCommand(activeSuite, command)}
-                            className={pluginStyles.command}
-                          >
-                            {command.display || command.name}
-                          </button>
-                        </Tooltip>
-                      ))}
-                    </div>
-                  )}
-                  {activeSuite && (
-                    <>
-                      <p className='text-center text-xs text-gray-500 dark:text-gray-400 mb-4'>
-                        {t('suite_usage_hint')}
-                      </p>
-                      <div className='grid grid-cols-1 sm:grid-cols-2 gap-3'>
-                        {rotatedSuiteQuestions.map((q, idx) => {
-                          const command = activeSuite.manifest_snapshot?.commands?.find(cmd => cmd.name === q.command);
-                          const fileHint = suiteCommandFileHint(command, i18n.language);
-                          const needsDatabase = activeSuite.manifest_snapshot?.context_defaults?.datasource !== 'optional';
-                          return (
-                          <div
-                            key={`${activeSuite?.name}-${idx}-${q.text}`}
-                            role='button'
-                            tabIndex={0}
-                            aria-label={q.title || q.text}
-                            onClick={() => handleSuiteQuestionClick(q)}
-                            onKeyDown={event => {
-                              if (event.key === 'Enter' || event.key === ' ') {
-                                event.preventDefault();
-                                handleSuiteQuestionClick(q);
-                              }
-                            }}
-                            className='group relative bg-white dark:bg-[#1e1f24] border border-gray-200 dark:border-gray-700 rounded-2xl p-4 cursor-pointer hover:shadow-sm hover:border-[#cfe0ff] transition-colors duration-200'
-                          >
-                            <div className='flex items-start gap-3'>
-                              <SuiteIcon suite={activeSuite} size={36} />
-                              <div className='flex-1 min-w-0'>
-                                <h3 className='line-clamp-2 pr-3 text-sm font-semibold text-gray-800 dark:text-gray-200 mb-1'>
-                                  {q.title || q.text}
-                                </h3>
-                                {q.hint && (
-                                  <p className='text-xs text-gray-500 dark:text-gray-400 truncate' title={q.hint}>
-                                    {q.hint}
-                                  </p>
-                                )}
-                              </div>
-                            </div>
-                            <div className='mt-3 flex min-w-0 items-center gap-3 text-[11px]'>
-                              {q.command && (
-                                <span className={pluginStyles.commandLabel}>
-                                  {activeSuite?.manifest_snapshot?.commands?.find(cmd => cmd.name === q.command)
-                                    ?.display || q.command}
-                                </span>
-                              )}
-                              {fileHint ? (
-                                <span
-                                  className='flex min-w-0 items-center gap-1.5 text-gray-400 dark:text-gray-500'
-                                  title={fileHint}
-                                >
-                                  <FilePdfOutlined aria-hidden='true' />
-                                  <span className='truncate'>{fileHint}</span>
-                                </span>
-                              ) : needsDatabase ? (
-                              <span
-                                className='flex min-w-0 items-center gap-1.5 text-gray-400 dark:text-gray-500'
-                                title={t('suite_database_label', {
-                                  name: q.database_name || selectedDb?.db_name || t('suite_database_choose'),
-                                })}
-                              >
-                                <DatabaseOutlined aria-hidden='true' />
-                                <span className='truncate'>
-                                  {q.database_name || selectedDb?.db_name || t('suite_database_choose')}
-                                </span>
-                              </span>
-                              ) : null}
-                            </div>
-                            <div className='absolute top-4 right-4 opacity-0 group-hover:opacity-100 transition-opacity'>
-                              <RightOutlined className='text-xs text-gray-400' />
-                            </div>
-                          </div>
-                          );
-                        })}
-                        {rotatedSuiteQuestions.length === 0 && (
-                          <div className='col-span-2 text-center text-xs text-gray-400 dark:text-gray-500 py-6'>
-                            {t('suite_questions_empty')}
-                          </div>
-                        )}
-                      </div>
-                      {(activeSuite?.manifest_snapshot?.recommended_questions?.length ?? 0) > 4 && (
-                        <div
-                          className='text-center text-xs text-gray-400 dark:text-gray-500 mt-3 cursor-pointer hover:text-gray-600 dark:hover:text-gray-300'
-                          onClick={() => setSuiteQOffset(o => o + 4)}
-                        >
-                          ⟳ {t('suite_swap_batch')}
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
+                <HomeGallery
+                  suites={homeSuites}
+                  skills={skillsList}
+                  database={selectedDb?.db_name}
+                  query={query}
+                  hasFiles={hasSessionFileDrafts || hasLegacyFile}
+                  onSelect={handleGallerySelection}
+                  onFocusComposer={focusGalleryDraft}
+                />
               </div>
             </div>
           )}
