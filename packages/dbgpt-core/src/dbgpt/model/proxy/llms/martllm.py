@@ -81,21 +81,28 @@ class MartLLMClient(OpenAILLMClient):
         model: Optional[str] = _MARTLLM_DEFAULT_MODEL,
         proxies: Optional["ProxiesTypes"] = None,
         timeout: Optional[int] = 240,
-        model_alias: Optional[str] = _MARTLLM_DEFAULT_MODEL,
+        model_alias: Optional[str] = None,
         context_length: Optional[int] = None,
         openai_client: Optional["ClientType"] = None,
         openai_kwargs: Optional[Dict[str, Any]] = None,
         **kwargs,
     ):
+        # Resolve "${env:...}" templates first: the deploy defaults are templates,
+        # and an unset variable must fall back to MartLLM's own base url and key,
+        # never to OPENAI_API_BASE / OPENAI_API_KEY in the SDK builder (which would
+        # send a MartLLM key to another gateway, or another key to MartLLM).
         api_base = (
-            api_base or os.getenv("MARTLLM_API_BASE") or "https://api.martllm.com/v1"
+            self._resolve_env_vars(api_base)
+            or os.getenv("MARTLLM_API_BASE")
+            or "https://api.martllm.com/v1"
         )
-        api_key = api_key or os.getenv("MARTLLM_API_KEY")
+        api_key = self._resolve_env_vars(api_key) or os.getenv("MARTLLM_API_KEY")
         model = model or _MARTLLM_DEFAULT_MODEL
-        # MartLLM is never an Azure endpoint. Without an explicit type the SDK
-        # builder falls back to OPENAI_API_TYPE, which another integration in
-        # the same process may set to "azure".
-        api_type = api_type or "open_ai"
+        model_alias = model_alias or model
+        # MartLLM is never an Azure endpoint, so the type is fixed: an explicit
+        # "azure" (or OPENAI_API_TYPE=azure from another integration in the same
+        # process) would select AsyncAzureOpenAI and Azure request handling.
+        api_type = "open_ai"
         if not context_length:
             context_length = 128 * 1024
 
@@ -126,31 +133,6 @@ class MartLLMClient(OpenAILLMClient):
         if not model:
             model = _MARTLLM_DEFAULT_MODEL
         return model
-
-    @classmethod
-    def new_client(
-        cls,
-        model_params: MartLLMDeployModelParameters,
-        default_executor=None,
-    ) -> "MartLLMClient":
-        """Create a new client with the model parameters.
-
-        Overridden to pass ``context_length`` through untouched. The inherited
-        version clamps it with ``max(model_params.context_length or 8192, 8192)``,
-        so an unset window arrives as 8192 and the constructor's own 128K
-        default stops applying. ``SynthoraiLLMClient`` and ``DeepseekLLMClient``
-        override it for the same reason.
-        """
-        return cls(
-            api_key=model_params.api_key,
-            api_base=model_params.api_base,
-            api_type=model_params.api_type,
-            api_version=model_params.api_version,
-            model=model_params.real_provider_model_name,
-            proxy=model_params.http_proxy,
-            model_alias=model_params.real_provider_model_name,
-            context_length=model_params.context_length,
-        )
 
     @classmethod
     def param_class(cls) -> Type[MartLLMDeployModelParameters]:
