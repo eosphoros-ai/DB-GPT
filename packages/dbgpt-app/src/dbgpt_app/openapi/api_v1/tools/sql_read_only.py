@@ -15,6 +15,24 @@ class ReadOnlySqlError(ValueError):
     """Raised when SQL is not one read-only SELECT/WITH statement."""
 
 
+def _unescape_markdown_outside_strings(sql: str) -> str:
+    """Undo Markdown backslash escapes only outside SQL string literals and comments."""
+    parts: list[str] = []
+    plain: list[str] = []
+    for statement in sqlparse.parse(sql):
+        for token in statement.flatten():
+            if token.ttype in T.Literal.String or token.ttype in T.Comment:
+                if plain:
+                    parts.append(_MARKDOWN_ESCAPES.sub(r"\1", "".join(plain)))
+                    plain.clear()
+                parts.append(token.value)
+            else:
+                plain.append(token.value)
+    if plain:
+        parts.append(_MARKDOWN_ESCAPES.sub(r"\1", "".join(plain)))
+    return "".join(parts)
+
+
 def read_only_sql(sql: str) -> str:
     """Normalize ``sql`` and reject anything that could modify the database.
 
@@ -22,7 +40,7 @@ def read_only_sql(sql: str) -> str:
     ``WITH`` prefix cannot smuggle a DELETE/UPDATE/INSERT past validation, and
     multiple statements are rejected outright.
     """
-    value = _MARKDOWN_ESCAPES.sub(r"\1", sql).strip().rstrip(";")
+    value = _unescape_markdown_outside_strings(sql).strip().rstrip(";")
     statements = sqlparse.parse(value)
     if len(statements) == 1:
         # get_type() identifies the outer statement only. Inspect every token
