@@ -238,7 +238,7 @@ class SemanticService:
     ) -> Dict[str, Any]:
         """confirm | modify | reject a semantic annotation draft."""
         entry = self._entry_dao.get(entry_id)
-        if not entry:
+        if not entry or entry.status == "deleted":
             raise ValueError(f"entry {entry_id} not found")
         if action == "reject":
             entry.status = "rejected"
@@ -314,7 +314,7 @@ class SemanticService:
     ) -> Dict[str, Any]:
         """Bump the caliber version, snapshot it, and publish the chunk."""
         metric = self._metric_dao.get(metric_id)
-        if not metric:
+        if not metric or metric.status == "deleted":
             raise ValueError(f"metric {metric_id} not found")
         new_version = metric.version + 1
         version_row = SemMetricVersionEntity(
@@ -361,7 +361,16 @@ class SemanticService:
         metric_status: Dict[str, int] = {}
         for metric in metrics:
             metric_status[metric.status] = metric_status.get(metric.status, 0) + 1
-        annotated = sum(1 for t in tables if any(e.target_id == t.id for e in entries))
+        annotated = sum(
+            1
+            for t in tables
+            if any(
+                e.entry_type == "table"
+                and e.target_id == t.id
+                and e.status in {"draft", "published", "stale"}
+                for e in entries
+            )
+        )
         total = len(tables) or 1
         return {
             "ds_id": ds_id,
@@ -422,7 +431,7 @@ class SemanticService:
             "publish_version",
         ]
         entries = self._entry_dao.list_by_ds(ds_id, status=status)
-        return [filters_to_dict(e, keys) for e in entries]
+        return [filters_to_dict(e, keys) for e in entries if e.status != "deleted"]
 
     def list_metrics(
         self, ds_id: int, status: Optional[str] = None
@@ -443,7 +452,7 @@ class SemanticService:
             "publish_version",
         ]
         metrics = self._metric_dao.list_by_ds(ds_id, status=status)
-        return [filters_to_dict(m, keys) for m in metrics]
+        return [filters_to_dict(m, keys) for m in metrics if m.status != "deleted"]
 
     def list_examples(
         self, ds_id: int, status: Optional[str] = None
@@ -453,6 +462,7 @@ class SemanticService:
             from dbgpt_serve.semantic.models import SemExampleEntity
 
             q = session.query(SemExampleEntity).filter(SemExampleEntity.ds_id == ds_id)
+            q = q.filter(SemExampleEntity.status != "deleted")
             if status:
                 q = q.filter(SemExampleEntity.status == status)
             rows = q.all()
@@ -461,6 +471,9 @@ class SemanticService:
                 "example_name",
                 "question",
                 "sql_text",
+                "explanation",
+                "linked_metrics",
+                "linked_tables",
                 "source",
                 "use_count",
                 "status",
@@ -470,20 +483,19 @@ class SemanticService:
             session.close()
 
     def list_relations(
-        self, ds_id: int, status: str = "active"
+        self, ds_id: int, status: Optional[str] = "active"
     ) -> List[Dict[str, Any]]:
         session = self._rule_dao.get_raw_session()
         try:
             from dbgpt_serve.semantic.models import SemRelationEntity
 
-            rows = (
-                session.query(SemRelationEntity)
-                .filter(
-                    SemRelationEntity.ds_id == ds_id,
-                    SemRelationEntity.status == status,
-                )
-                .all()
+            query = session.query(SemRelationEntity).filter(
+                SemRelationEntity.ds_id == ds_id,
+                SemRelationEntity.status != "deleted",
             )
+            if status:
+                query = query.filter(SemRelationEntity.status == status)
+            rows = query.all()
             keys = [
                 "id",
                 "left_table_id",
@@ -493,8 +505,21 @@ class SemanticService:
                 "relation_type",
                 "join_condition",
                 "confidence",
+                "status",
+                "provenance",
             ]
-            return [filters_to_dict(r, keys) for r in rows]
+            result = []
+            from dbgpt_serve.semantic.models import SemColumnEntity
+
+            for row in rows:
+                item = filters_to_dict(row, keys)
+                for side in ("left", "right"):
+                    column = session.get(
+                        SemColumnEntity, getattr(row, f"{side}_column_id")
+                    )
+                    item[f"{side}_column_name"] = column.column_name if column else None
+                result.append(item)
+            return result
         finally:
             session.close()
 
@@ -510,9 +535,10 @@ class SemanticService:
             "rule_action",
             "priority",
             "status",
+            "provenance",
         ]
         rules = self._rule_dao.list_by_ds(ds_id, status=status)
-        return [filters_to_dict(r, keys) for r in rules]
+        return [filters_to_dict(r, keys) for r in rules if r.status != "deleted"]
 
     def set_rule_status(self, rule_id: int, status: str) -> Dict[str, Any]:
         session = self._rule_dao.get_raw_session()
@@ -523,8 +549,10 @@ class SemanticService:
             rule = (
                 session.query(SemRuleEntity).filter(SemRuleEntity.id == rule_id).first()
             )
-            if not rule:
+            if not rule or rule.status == "deleted":
                 raise ValueError(f"rule {rule_id} not found")
+            if status not in {"active", "inactive"}:
+                raise ValueError("rule status must be active or inactive")
             rule.status = status
             session.commit()
             return {"rule_id": rule_id, "status": rule.status}

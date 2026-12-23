@@ -1,5 +1,7 @@
 import { apiInterceptors } from '@/client/api';
 import {
+  SemanticAsset,
+  SemanticAssetKind,
   SemanticCoverage,
   SemanticEntry,
   SemanticExample,
@@ -8,6 +10,7 @@ import {
   SemanticRule,
   SemanticSpace,
   SemanticTable,
+  deleteSemanticAsset,
   getSemanticCoverage,
   getSemanticEntries,
   getSemanticExamples,
@@ -28,6 +31,7 @@ import {
 } from '@/client/api/semantic';
 import { SemanticSourceDetail } from '@/new-components/chat/content/SemanticProvenance';
 import ConstructLayout from '@/new-components/layout/Construct';
+import SemanticAssetEditor from '@/new-components/semantic/SemanticAssetEditor';
 import type { SemanticSource } from '@/utils/semantic-provenance';
 import {
   ApartmentOutlined,
@@ -79,6 +83,8 @@ const SemanticCenter = () => {
   const [metricLoading, setMetricLoading] = useState(false);
   const [metricOpen, setMetricOpen] = useState(false);
   const [metricError, setMetricError] = useState(false);
+  const [editor, setEditor] = useState<{ kind: SemanticAssetKind; row?: SemanticAsset } | null>(null);
+  const [deleting, setDeleting] = useState<{ kind: SemanticAssetKind; row: SemanticAsset } | null>(null);
   const metricRequest = useRef(0);
   const tabKeys = ['catalog', 'entries', 'metrics', 'examples', 'relations', 'rules'] as const;
   const activeTab =
@@ -296,6 +302,17 @@ const SemanticCenter = () => {
     await apiInterceptors(postRuleStatus(ruleId, status));
     if (dsId) await loadDetail(dsId);
   };
+
+  const maintenanceActions = (kind: SemanticAssetKind, row: SemanticAsset) => (
+    <>
+      <Button type='link' disabled={!!busy} onClick={() => setEditor({ kind, row })}>
+        {label('edit')}
+      </Button>
+      <Button type='text' danger disabled={!!busy} onClick={() => setDeleting({ kind, row })}>
+        {label('delete')}
+      </Button>
+    </>
+  );
 
   if (!dsId) {
     return (
@@ -565,29 +582,33 @@ const SemanticCenter = () => {
             { title: label('status'), dataIndex: 'status', width: 120, render: statusBadge },
             {
               title: label('operations'),
-              width: 180,
-              render: (_, row: SemanticEntry) =>
-                row.status === 'draft' || row.status === 'stale' ? (
-                  <Space>
-                    <Button
-                      type='link'
-                      icon={<CheckCircleOutlined />}
-                      disabled={!!busy}
-                      loading={busy === `review-${row.id}`}
-                      onClick={() => runAction(`review-${row.id}`, () => review(row.id, 'confirm'))}
-                    >
-                      {label('approve')}
-                    </Button>
-                    <Button
-                      type='text'
-                      danger
-                      disabled={!!busy}
-                      onClick={() => runAction(`review-${row.id}`, () => review(row.id, 'reject'))}
-                    >
-                      {label('reject')}
-                    </Button>
-                  </Space>
-                ) : null,
+              width: 320,
+              render: (_, row: SemanticEntry) => (
+                <Space>
+                  {maintenanceActions('entries', row)}
+                  {(row.status === 'draft' || row.status === 'stale') && (
+                    <>
+                      <Button
+                        type='link'
+                        icon={<CheckCircleOutlined />}
+                        disabled={!!busy}
+                        loading={busy === `review-${row.id}`}
+                        onClick={() => runAction(`review-${row.id}`, () => review(row.id, 'confirm'))}
+                      >
+                        {label('approve')}
+                      </Button>
+                      <Button
+                        type='text'
+                        danger
+                        disabled={!!busy}
+                        onClick={() => runAction(`review-${row.id}`, () => review(row.id, 'reject'))}
+                      >
+                        {label('reject')}
+                      </Button>
+                    </>
+                  )}
+                </Space>
+              ),
             },
           ]}
         />
@@ -642,18 +663,22 @@ const SemanticCenter = () => {
             { title: label('status'), dataIndex: 'status', width: 110, render: statusBadge },
             {
               title: label('operations'),
-              width: 90,
-              render: (_, row: SemanticMetric) =>
-                row.status === 'draft' ? (
-                  <Button
-                    type='link'
-                    disabled={!!busy}
-                    loading={busy === `publish-${row.id}`}
-                    onClick={() => runAction(`publish-${row.id}`, () => publish(row.id))}
-                  >
-                    {label('approve')}
-                  </Button>
-                ) : null,
+              width: 250,
+              render: (_, row: SemanticMetric) => (
+                <Space>
+                  {maintenanceActions('metrics', row)}
+                  {row.status === 'draft' && (
+                    <Button
+                      type='link'
+                      disabled={!!busy}
+                      loading={busy === `publish-${row.id}`}
+                      onClick={() => runAction(`publish-${row.id}`, () => publish(row.id))}
+                    >
+                      {label('approve')}
+                    </Button>
+                  )}
+                </Space>
+              ),
             },
           ]}
         />
@@ -687,6 +712,11 @@ const SemanticCenter = () => {
             { title: label('source'), dataIndex: 'source', width: 110, render: sourceLabel },
             { title: label('uses'), dataIndex: 'use_count', width: 100 },
             { title: label('status'), dataIndex: 'status', width: 120, render: statusBadge },
+            {
+              title: label('operations'),
+              width: 180,
+              render: (_, row: SemanticExample) => <Space>{maintenanceActions('examples', row)}</Space>,
+            },
           ]}
         />
       ),
@@ -711,15 +741,15 @@ const SemanticCenter = () => {
               width: 150,
               render: (v?: number) => tables.find(table => table.id === v)?.table_name ?? v ?? '—',
             },
-            { title: label('left_field'), dataIndex: 'left_column_id', width: 120 },
+            { title: label('left_field'), dataIndex: 'left_column_name', width: 120 },
             {
               title: label('right_table'),
               dataIndex: 'right_table_id',
               width: 150,
               render: (v?: number) => tables.find(table => table.id === v)?.table_name ?? v ?? '—',
             },
-            { title: label('right_field'), dataIndex: 'right_column_id', width: 120 },
-            { title: label('type'), dataIndex: 'relation_type', width: 130 },
+            { title: label('right_field'), dataIndex: 'right_column_name', width: 120 },
+            { title: label('type'), dataIndex: 'relation_type', width: 130, render: typeLabel },
             {
               title: label('join'),
               dataIndex: 'join_condition',
@@ -727,6 +757,12 @@ const SemanticCenter = () => {
               render: (v?: string) => <span className={styles.mono}>{v || '—'}</span>,
             },
             { title: label('confidence'), dataIndex: 'confidence', width: 90 },
+            { title: label('status'), dataIndex: 'status', width: 110, render: statusBadge },
+            {
+              title: label('operations'),
+              width: 180,
+              render: (_, row: SemanticRelation) => <Space>{maintenanceActions('relations', row)}</Space>,
+            },
           ]}
         />
       ),
@@ -755,20 +791,23 @@ const SemanticCenter = () => {
             { title: label('status'), dataIndex: 'status', width: 140, render: statusBadge },
             {
               title: label('operations'),
-              width: 110,
+              width: 270,
               render: (_, row: SemanticRule) => (
-                <Button
-                  type='text'
-                  disabled={!!busy}
-                  loading={busy === `rule-${row.id}`}
-                  onClick={() =>
-                    runAction(`rule-${row.id}`, () =>
-                      toggleRule(row.id, row.status === 'active' ? 'inactive' : 'active'),
-                    )
-                  }
-                >
-                  {label(row.status === 'active' ? 'disable' : 'enable')}
-                </Button>
+                <Space>
+                  {maintenanceActions('rules', row)}
+                  <Button
+                    type='text'
+                    disabled={!!busy}
+                    loading={busy === `rule-${row.id}`}
+                    onClick={() =>
+                      runAction(`rule-${row.id}`, () =>
+                        toggleRule(row.id, row.status === 'active' ? 'inactive' : 'active'),
+                      )
+                    }
+                  >
+                    {label(row.status === 'active' ? 'disable' : 'enable')}
+                  </Button>
+                </Space>
               ),
             },
           ]}
@@ -879,6 +918,16 @@ const SemanticCenter = () => {
                 <p className={styles.subtitle}>{label(`${activeTab}_hint`)}</p>
               </div>
               <div className={styles.tools}>
+                {activeTab !== 'catalog' && (
+                  <Button
+                    type='primary'
+                    icon={<PlusOutlined />}
+                    disabled={!!busy || loading}
+                    onClick={() => setEditor({ kind: activeTab })}
+                  >
+                    {label('create')}
+                  </Button>
+                )}
                 <Input
                   className={styles.search}
                   prefix={<SearchOutlined className={styles.muted} />}
@@ -917,6 +966,41 @@ const SemanticCenter = () => {
               {activeItem.children}
             </div>
           </section>
+          {editor && (
+            <SemanticAssetEditor
+              dsId={dsId}
+              kind={editor.kind}
+              row={editor.row}
+              tables={tables}
+              metrics={metrics}
+              spaceName={space?.conn_name}
+              onClose={() => setEditor(null)}
+              onSaved={() => loadDetail(dsId)}
+            />
+          )}
+          <Modal
+            open={!!deleting}
+            title={label('delete')}
+            okText={label('delete')}
+            cancelText={label('cancel')}
+            okButtonProps={{ danger: true }}
+            confirmLoading={busy === 'delete'}
+            onCancel={() => {
+              if (!busy) setDeleting(null);
+            }}
+            onOk={() =>
+              runAction('delete', async () => {
+                if (!deleting) return;
+                const [error] = await apiInterceptors(deleteSemanticAsset(dsId, deleting.kind, deleting.row.id));
+                if (error) return;
+                setDeleting(null);
+                message.success(label('delete_done'));
+                await loadDetail(dsId);
+              })
+            }
+          >
+            {label('delete_hint')}
+          </Modal>
           <Drawer
             rootClassName={styles.dialog}
             open={metricOpen}
