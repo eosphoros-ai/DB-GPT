@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from dbgpt.model.proxy.llms.inferencenet import InferenceNetLLMClient
     from dbgpt.model.proxy.llms.infiniai import InfiniAILLMClient
     from dbgpt.model.proxy.llms.litellm import LiteLLMClient
+    from dbgpt.model.proxy.llms.martllm import MartLLMClient
     from dbgpt.model.proxy.llms.minimax import MiniMaxLLMClient
     from dbgpt.model.proxy.llms.mistral import MistralLLMClient
     from dbgpt.model.proxy.llms.moonshot import MoonshotLLMClient
@@ -56,6 +57,7 @@ def __lazy_import(name):
         "InferenceNetLLMClient": "dbgpt.model.proxy.llms.inferencenet",
         "InfiniAILLMClient": "dbgpt.model.proxy.llms.infiniai",
         "LiteLLMClient": "dbgpt.model.proxy.llms.litellm",
+        "MartLLMClient": "dbgpt.model.proxy.llms.martllm",
         "MiniMaxLLMClient": "dbgpt.model.proxy.llms.minimax",
         "GroqLLMClient": "dbgpt.model.proxy.llms.groq",
         "MistralLLMClient": "dbgpt.model.proxy.llms.mistral",
@@ -97,6 +99,7 @@ __all__ = [
     "InferenceNetLLMClient",
     "InfiniAILLMClient",
     "LiteLLMClient",
+    "MartLLMClient",
     "MiniMaxLLMClient",
     "GroqLLMClient",
     "MistralLLMClient",
