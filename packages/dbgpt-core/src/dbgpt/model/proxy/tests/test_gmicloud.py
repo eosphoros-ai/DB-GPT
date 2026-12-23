@@ -52,8 +52,8 @@ async def test_env_var_fallback_alias_and_context_length(monkeypatch):
     models = await client.models()
     assert [m.model for m in models] == ["deepseek-ai/DeepSeek-V4-Flash"]
 
-    kimi = GMICloudLLMClient(model="moonshotai/Kimi-K2.6", openai_client=MagicMock())
-    assert kimi.context_length == 65_536
+    kimi = GMICloudLLMClient(model="moonshotai/kimi-k3", openai_client=MagicMock())
+    assert kimi.context_length == 1_048_576
 
     unknown = GMICloudLLMClient(model="vendor/new-model", openai_client=MagicMock())
     assert unknown.context_length == 8192
@@ -103,7 +103,7 @@ def test_supported_models_are_registered():
         "deepseek-ai/DeepSeek-V4-Flash",
         "deepseek-ai/DeepSeek-V4-Pro",
         "Qwen/Qwen3.8-Flash",
-        "moonshotai/Kimi-K2.6",
+        "moonshotai/kimi-k3",
         "zai-org/GLM-5.2-FP8",
         "MiniMaxAI/MiniMax-M3",
     }
