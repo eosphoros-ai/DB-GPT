@@ -18,18 +18,46 @@ class ReadOnlySqlError(ValueError):
 def _unescape_markdown_outside_strings(sql: str) -> str:
     """Undo Markdown backslash escapes only outside SQL string literals and comments."""
     parts: list[str] = []
-    plain: list[str] = []
-    for statement in sqlparse.parse(sql):
-        for token in statement.flatten():
-            if token.ttype in T.Literal.String or token.ttype in T.Comment:
-                if plain:
-                    parts.append(_MARKDOWN_ESCAPES.sub(r"\1", "".join(plain)))
-                    plain.clear()
-                parts.append(token.value)
-            else:
-                plain.append(token.value)
-    if plain:
-        parts.append(_MARKDOWN_ESCAPES.sub(r"\1", "".join(plain)))
+    plain_start = 0
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch == "'":
+            if i > plain_start:
+                parts.append(_MARKDOWN_ESCAPES.sub(r"\1", sql[plain_start:i]))
+            start = i
+            i += 1
+            while i < n:
+                if sql[i] == "'":
+                    if i + 1 < n and sql[i + 1] == "'":
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                i += 1
+            parts.append(sql[start:i])
+            plain_start = i
+        elif ch == "-" and i + 1 < n and sql[i + 1] == "-":
+            if i > plain_start:
+                parts.append(_MARKDOWN_ESCAPES.sub(r"\1", sql[plain_start:i]))
+            start = i
+            newline = sql.find("\n", i + 2)
+            i = n if newline == -1 else newline + 1
+            parts.append(sql[start:i])
+            plain_start = i
+        elif ch == "/" and i + 1 < n and sql[i + 1] == "*":
+            if i > plain_start:
+                parts.append(_MARKDOWN_ESCAPES.sub(r"\1", sql[plain_start:i]))
+            start = i
+            end = sql.find("*/", i + 2)
+            i = n if end == -1 else end + 2
+            parts.append(sql[start:i])
+            plain_start = i
+        else:
+            i += 1
+    if plain_start < n:
+        parts.append(_MARKDOWN_ESCAPES.sub(r"\1", sql[plain_start:n]))
     return "".join(parts)
 
 

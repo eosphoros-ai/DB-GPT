@@ -66,6 +66,18 @@ def test_preserves_backslashes_inside_quoted_strings():
         == r"SELECT * FROM my_table WHERE code LIKE '%\_%' ESCAPE '\'"
     )
 
+    quoted_ident = r'SELECT "my\_column" FROM "my\_table"'
+    assert read_only_sql(quoted_ident) == 'SELECT "my_column" FROM "my_table"'
+
+    after_escape = (
+        r"SELECT my\_column FROM my\_table "
+        r"WHERE code LIKE '%\_%' ESCAPE '\' AND my\_column = 'x'"
+    )
+    assert read_only_sql(after_escape) == (
+        r"SELECT my_column FROM my_table "
+        r"WHERE code LIKE '%\_%' ESCAPE '\' AND my_column = 'x'"
+    )
+
     with sqlite3.connect(":memory:") as db:
         db.execute("CREATE TABLE products (code TEXT)")
         codes = [f"A{i:03}" for i in range(37)] + ["B_01", "B_02", "B_03"]
