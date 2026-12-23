@@ -67,6 +67,25 @@ async def test_env_var_fallback_alias_and_context_length(monkeypatch):
     assert [m.model for m in aliased_models] == ["custom-glm"]
 
 
+def test_ignores_azure_env_api_type(monkeypatch):
+    from openai import AsyncAzureOpenAI
+
+    monkeypatch.setenv("OPENAI_API_TYPE", "azure")
+    monkeypatch.setenv("OPENAI_API_VERSION", "2024-02-01")
+    monkeypatch.setenv("API_AZURE_DEPLOYMENT", "azure-deployment")
+    monkeypatch.delenv("GMI_API_BASE", raising=False)
+
+    params = GMICloudDeployModelParameters(
+        name="deepseek-ai/DeepSeek-V4-Flash", api_key="test-key"
+    )
+    sdk = GMICloudLLMClient.new_client(params).client
+    assert not isinstance(sdk, AsyncAzureOpenAI)
+    assert str(sdk.base_url).rstrip("/") == GMI_CLOUD_API_BASE
+
+    explicit = GMICloudLLMClient(api_key="test-key", api_type="azure")
+    assert isinstance(explicit.client, AsyncAzureOpenAI)
+
+
 def test_deploy_parameters_defaults():
     params = GMICloudDeployModelParameters(name="deepseek-ai/DeepSeek-V4-Flash")
     assert params.provider == "proxy/gmicloud"

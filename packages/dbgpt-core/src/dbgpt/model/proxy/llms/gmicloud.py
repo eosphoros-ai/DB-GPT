@@ -145,6 +145,7 @@ class GMICloudLLMClient(OpenAILLMClient):
     ):
         api_base = api_base or os.getenv("GMI_API_BASE") or GMI_CLOUD_API_BASE
         api_key = api_key or os.getenv("GMI_API_KEY")
+        api_type = api_type or "open_ai"
         model = model or _GMI_CLOUD_DEFAULT_MODEL
         model_alias = model_alias or model
         context_length = context_length or _GMI_CLOUD_CONTEXT_LENGTHS.get(model)
