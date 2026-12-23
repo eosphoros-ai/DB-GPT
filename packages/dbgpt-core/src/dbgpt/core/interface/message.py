@@ -196,12 +196,26 @@ class ModelMessage(BaseModel):
 
     """
 
+    reasoning_content: Optional[str] = Field(default=None, exclude=True, repr=False)
+    """Provider reasoning for replaying an assistant tool call, omitted from logs."""
+
     tool_call_id: Optional[str] = None
     """The provider-native id of the tool call this message is a result of.
 
     Populated only on tool-role messages.
 
     """
+
+    def to_worker_dict(self, *, exclude_none: bool = False) -> Dict[str, Any]:
+        """Include replay data only for the worker processing this tool call."""
+        entry = self.dict(exclude_none=exclude_none)
+        if (
+            self.role == ModelMessageRoleType.AI
+            and self.tool_calls
+            and self.reasoning_content
+        ):
+            entry["reasoning_content"] = self.reasoning_content
+        return entry
 
     @property
     def pass_to_model(self) -> bool:
@@ -415,6 +429,8 @@ class ModelMessage(BaseModel):
                         tool_calls=normalized,
                     )
                 )
+            if isinstance(message.get("reasoning_content"), str):
+                result[-1].reasoning_content = message["reasoning_content"]
         return result
 
     @staticmethod
@@ -460,6 +476,7 @@ class ModelMessage(BaseModel):
         support_system_role: bool = True,
         support_media_content: bool = True,
         type_mapping: Optional[Dict[str, str]] = None,
+        include_tool_reasoning: bool = False,
     ) -> List[Dict[str, str]]:
         """Cover to common message format.
 
@@ -514,6 +531,8 @@ class ModelMessage(BaseModel):
                         "content": message.content or None,
                     }
                     entry["tool_calls"] = message.tool_calls
+                    if include_tool_reasoning and message.reasoning_content:
+                        entry["reasoning_content"] = message.reasoning_content
                     history.append(entry)
                 else:
                     history.append(
