@@ -240,6 +240,22 @@ class DocumentChunkDao(BaseDao):
         session.close()
         return count
 
+    def update_doc_name(self, document_id: int, doc_name: str) -> int:
+        """Set the doc_name of every chunk of a document."""
+        if document_id is None:
+            raise Exception("document_id is None")
+        session = self.get_raw_session()
+        try:
+            count = (
+                session.query(DocumentChunkEntity)
+                .filter(DocumentChunkEntity.document_id == document_id)
+                .update({DocumentChunkEntity.doc_name: doc_name})
+            )
+            session.commit()
+            return count
+        finally:
+            session.close()
+
     def raw_delete(self, document_id: int):
         session = self.get_raw_session()
         if document_id is None:

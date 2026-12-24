@@ -320,10 +320,7 @@ class Service(BaseService[KnowledgeSpaceEntity, SpaceServeRequest, SpaceServeRes
         entity = self._document_dao.from_response(document)
         if request.doc_name:
             entity.doc_name = request.doc_name
-            update_chunk = self._chunk_dao.get_one({"document_id": entity.id})
-            if update_chunk:
-                update_chunk.doc_name = request.doc_name
-                self._chunk_dao.update({"id": update_chunk.id}, update_chunk)
+            self._chunk_dao.update_doc_name(entity.id, request.doc_name)
         if not request.questions:
             entity.questions = ""
         else:
