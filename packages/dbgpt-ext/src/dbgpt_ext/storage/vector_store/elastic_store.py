@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass, field
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional
 
 from dbgpt.core import Chunk, Embeddings
 from dbgpt.core.awel.flow import Parameter, ResourceCategory, register_resource
@@ -15,11 +15,74 @@ from dbgpt.storage.vector_store.base import (
     VectorStoreBase,
     VectorStoreConfig,
 )
-from dbgpt.storage.vector_store.filters import MetadataFilters
+from dbgpt.storage.vector_store.filters import (
+    FilterCondition,
+    FilterOperator,
+    MetadataFilter,
+    MetadataFilters,
+)
 from dbgpt.util import string_utils
 from dbgpt.util.i18n_utils import _
 
 logger = logging.getLogger(__name__)
+
+_RANGE_OPERATORS = {
+    FilterOperator.GT: "gt",
+    FilterOperator.GTE: "gte",
+    FilterOperator.LT: "lt",
+    FilterOperator.LTE: "lte",
+}
+
+
+def _metadata_field(key: str, value: Any) -> str:
+    """The field that matches ``value`` exactly.
+
+    Metadata is dynamically mapped: a string becomes a ``text`` field, which is
+    analyzed (``Orders`` is indexed as ``orders``), with an exact ``keyword``
+    subfield; numbers and booleans are mapped as themselves.
+    """
+    if isinstance(value, str):
+        return f"metadata.{key}.keyword"
+    return f"metadata.{key}"
+
+
+def _metadata_condition(f: MetadataFilter) -> Dict[str, Any]:
+    """One metadata filter as an Elasticsearch query clause."""
+    if f.operator in (FilterOperator.IN, FilterOperator.NIN):
+        # MetadataFilter only takes lists of one type, so the first value
+        # decides the field; an empty list matches no document
+        values = f.value if isinstance(f.value, list) else [f.value]
+        field_name = _metadata_field(f.key, values[0] if values else None)
+        clause = {"terms": {field_name: values}}
+        if f.operator == FilterOperator.NIN:
+            return {"bool": {"must_not": [clause]}}
+        return clause
+    field_name = _metadata_field(f.key, f.value)
+    if f.operator == FilterOperator.EQ:
+        return {"term": {field_name: f.value}}
+    if f.operator == FilterOperator.NE:
+        return {"bool": {"must_not": [{"term": {field_name: f.value}}]}}
+    if f.operator in _RANGE_OPERATORS:
+        return {"range": {field_name: {_RANGE_OPERATORS[f.operator]: f.value}}}
+    raise ValueError(f"Elasticsearch does not support the filter operator {f.operator}")
+
+
+def build_metadata_filter(
+    filters: Optional[MetadataFilters],
+) -> Optional[Dict[str, Any]]:
+    """Translate ``MetadataFilters`` into an Elasticsearch bool clause.
+
+    Strings match exactly, through the ``keyword`` subfield of ``metadata.*``.
+    Returns None when there is nothing to filter on. An operator that can't be
+    expressed raises instead of being skipped, as skipping it would return
+    documents the filter excludes.
+    """
+    if not filters or not filters.filters:
+        return None
+    clauses = [_metadata_condition(f) for f in filters.filters]
+    if filters.condition == FilterCondition.OR:
+        return {"bool": {"should": clauses, "minimum_should_match": 1}}
+    return {"bool": {"must": clauses}}
 
 
 @register_resource(
@@ -177,7 +240,7 @@ class ElasticStore(VectorStoreBase):
         ) or elasticsearch_vector_config.get("uri", "localhost")
         self.port = os.getenv(
             "ELASTICSEARCH_PORT", None
-        ) or elasticsearch_vector_config.get("post", "9200")
+        ) or elasticsearch_vector_config.get("port", "9200")
         self.username = os.getenv(
             "ELASTICSEARCH_USERNAME"
         ) or elasticsearch_vector_config.get("user")
@@ -302,46 +365,32 @@ class ElasticStore(VectorStoreBase):
             texts = [chunk.content for chunk in chunks]
             metadatas = [chunk.metadata for chunk in chunks]
             ids = [chunk.chunk_id for chunk in chunks]
-            if self.username != "" and self.password != "":
-                self.db = ElasticsearchStore.from_texts(
-                    texts=texts,
-                    embedding=self.embedding,  # type: ignore
-                    metadatas=metadatas,
-                    ids=ids,
-                    es_url=f"http://{self.uri}:{self.port}",
-                    index_name=self.index_name,
-                    # Defaults to COSINE. Can be one of COSINE, EUCLIDEAN_DISTANCE
-                    # , or DOT_PRODUCT.
-                    distance_strategy="COSINE",
-                    # Name of the field to store the texts in.
-                    query_field="context",
-                    # Optional. Name of the field to store the embedding vectors in.
-                    vector_query_field="dense_vector",
-                    # verify_certs=False,
-                    # strategy: Optional. Retrieval strategy to use when searching the
-                    # index.
-                    # Defaults to ApproxRetrievalStrategy.
-                    # Can be one of ExactRetrievalStrategy, ApproxRetrievalStrategy,
-                    # or SparseRetrievalStrategy.
-                    es_user=self.username,
-                    es_password=self.password,
-                )  # type: ignore
-                logger.info("Elasticsearch save success.......")
-                return ids
-            else:
-                self.db = ElasticsearchStore.from_documents(
-                    texts=texts,
-                    embedding=self.embedding,  # type: ignore
-                    metadatas=metadatas,
-                    ids=ids,
-                    es_url=f"http://{self.uri}:{self.port}",
-                    index_name=self.index_name,
-                    distance_strategy="COSINE",
-                    query_field="context",
-                    vector_query_field="dense_vector",
-                    # verify_certs=False,
-                )  # type: ignore
-                return ids
+            # Credentials only when both are set, as in __init__. The branch for
+            # no credentials called from_documents() with texts=, which raised,
+            # and the error was only logged: nothing was stored.
+            auth = (
+                {"es_user": self.username, "es_password": self.password}
+                if self.username and self.password
+                else {}
+            )
+            self.db = ElasticsearchStore.from_texts(
+                texts=texts,
+                embedding=self.embedding,  # type: ignore
+                metadatas=metadatas,
+                ids=ids,
+                es_url=f"http://{self.uri}:{self.port}",
+                index_name=self.index_name,
+                # Defaults to COSINE. Can be one of COSINE, EUCLIDEAN_DISTANCE
+                # , or DOT_PRODUCT.
+                distance_strategy="COSINE",
+                # Name of the field to store the texts in.
+                query_field="context",
+                # Optional. Name of the field to store the embedding vectors in.
+                vector_query_field="dense_vector",
+                **auth,
+            )  # type: ignore
+            logger.info("Elasticsearch save success.......")
+            return ids
         except ConnectionError as ce:
             logger.error(f"ElasticSearch connect failed {ce}")
         except Exception as e:
@@ -417,7 +466,17 @@ class ElasticStore(VectorStoreBase):
                 raise ValueError("Please install it with `pip install jieba`.")
             query_list = jieba.analyse.textrank(query, topK=20, withWeight=False)
             query = " ".join(query_list)
-        body = {"query": {"match": {"context": query}}}
+        body: Dict[str, Any] = {"query": {"match": {"context": query}}}
+        metadata_filter = build_metadata_filter(filters)
+        if metadata_filter:
+            body = {
+                "query": {
+                    "bool": {
+                        "must": [{"match": {"context": query}}],
+                        "filter": [metadata_filter],
+                    }
+                }
+            }
         search_results = self.es_client_python.search(
             index=self.index_name, body=body, size=topk
         )
