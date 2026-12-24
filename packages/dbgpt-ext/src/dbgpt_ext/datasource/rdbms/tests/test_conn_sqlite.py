@@ -127,9 +127,33 @@ def test_query_ex_keeps_parameters_and_colons_the_caller_escaped(db):
     )
 
 
-def test_convert_sql_write_to_select(db):
-    # TODO
-    pass
+@pytest.mark.parametrize(
+    "value",
+    [
+        "1",
+        """'{"Done":true,"x":"f(1)"}'""",
+        "'it''s late, go'",
+        '"Now, please"',
+        # A backslash escapes a quote in MySQL, but not in SQLite
+        r"'it\'s late, go'",
+        r"'C:\'",
+    ],
+)
+def test_convert_sql_write_to_select(db, value):
+    select_sql = db.convert_sql_write_to_select(
+        f"INSERT INTO notes (body, day) VALUES ({value}, '2')"
+    )
+
+    assert select_sql == f"SELECT * FROM notes WHERE body={value} AND day='2'"
+
+
+def test_run_reads_back_a_value_with_commas(db):
+    db.run("CREATE TABLE notes (body TEXT);")
+    body = '{"Done":true,"x":1}'
+
+    result = db.run(f"INSERT INTO notes (body) VALUES ('{body}')")
+
+    assert result == [("body",), (body,)]
 
 
 def test_get_grants(db):

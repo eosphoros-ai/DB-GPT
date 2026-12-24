@@ -5,6 +5,7 @@ Run unit test with command: pytest dbgpt/datasource/rdbms/tests/test_conn_duckdb
 import tempfile
 
 import pytest
+from sqlalchemy import text
 
 from dbgpt_ext.datasource.rdbms.conn_duckdb import DuckDbConnector
 
@@ -39,3 +40,13 @@ def test_table_simple_info(db):
 
 def test_execute(db):
     assert list(db.run("SELECT 42")[0]) == ["42"]
+
+
+def test_run_reads_back_what_it_wrote(db):
+    # run() does not commit a CREATE TABLE in DuckDB
+    with db.session_scope() as session:
+        session.execute(text("CREATE TABLE notes (body TEXT)"))
+
+    result = db.run("INSERT INTO notes (body) VALUES (':urgent')")
+
+    assert result == [("body",), (":urgent",)]
