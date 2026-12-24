@@ -163,6 +163,11 @@ async def test_generate_returns_output_and_handles_error():
     out = await client.generate(req)
     assert out.text == "Done"
     assert out.error_code == 0
+    mock_openai.chat.completions.create.assert_awaited_once()
+    call_kwargs = mock_openai.chat.completions.create.await_args.kwargs
+    assert call_kwargs["model"] == "glm-5.3"
+    assert call_kwargs["stream"] is False
+    assert call_kwargs["messages"][-1]["content"] == "ping"
 
     failing_openai = MagicMock()
     failing_openai.chat.completions.create = AsyncMock(
@@ -176,3 +181,5 @@ async def test_generate_returns_output_and_handles_error():
     err_out = await failing_client.generate(req)
     assert err_out.error_code == 1
     assert "upstream failure" in err_out.text
+    failing_openai.chat.completions.create.assert_awaited_once()
+    assert failing_openai.chat.completions.create.await_args.kwargs["stream"] is False

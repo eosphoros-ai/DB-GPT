@@ -1,3 +1,4 @@
+import logging
 import os
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Type, Union
@@ -24,6 +25,8 @@ if TYPE_CHECKING:
 
     ClientType = Union[AsyncAzureOpenAI, AsyncOpenAI]
 
+
+logger = logging.getLogger(__name__)
 
 SIDEHOP_API_BASE = "https://api.sidehop.com/v1"
 _SIDEHOP_DEFAULT_MODEL = "glm-5.3"
@@ -90,9 +93,15 @@ class SidehopLLMClient(OpenAILLMClient):
         model = model or _SIDEHOP_DEFAULT_MODEL
         model_alias = model_alias or model
         if not context_length:
-            context_length = _SIDEHOP_CONTEXT_LENGTHS.get(
-                model, _SIDEHOP_DEFAULT_CONTEXT_LENGTH
-            )
+            context_length = _SIDEHOP_CONTEXT_LENGTHS.get(model)
+            if context_length is None:
+                context_length = _SIDEHOP_DEFAULT_CONTEXT_LENGTH
+                logger.warning(
+                    "Sidehop model %s is not in the built-in catalog, using a "
+                    "context length of %s. Set context_length to override it.",
+                    model,
+                    context_length,
+                )
 
         if not api_key:
             raise ValueError(
@@ -282,9 +291,12 @@ _SIDEHOP_MODELS: List[ModelMetadata] = [
         function_calling=True,
     ),
     ModelMetadata(
-        model=["deepseek-v4.1-flash-1017-uncensored"],
+        model=[
+            "deepseek-v4.1-flash-1017-uncensored",
+            "deepseek-v4.1-flash-1214-uncensored",
+        ],
         context_length=1_000_000,
-        description="Uncensored DeepSeek model via Sidehop",
+        description="Uncensored DeepSeek models via Sidehop",
         link="https://sidehop.com/models/",
         function_calling=True,
     ),
