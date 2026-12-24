@@ -451,7 +451,10 @@ class RDBMSConnector(BaseConnector):
             session.commit()
             # TODO  Subsequent optimization of dynamically specified database submission
             #  loss target problem
-            session.execute(text(f"use `{db_cache}`"))
+            # Only MySQL and databases like it quote names with backticks and have
+            # `USE`. Elsewhere it would raise although the write is already saved.
+            if self._engine.dialect.identifier_preparer.initial_quote == "`":
+                session.execute(text(f"use `{db_cache}`"))
             logger.info(f"SQL[{write_sql}], result:{result.rowcount}")
             return result.rowcount
 
@@ -780,15 +783,22 @@ class RDBMSConnector(BaseConnector):
 
         # Handle according to command type
         if cmd_type == "insert":
+            # Quoted text can hold brackets and commas
+            quoted = r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*\""""
             match = re.match(
-                r"insert\s+into\s+(\w+)\s*\(([^)]+)\)\s*values\s*\(([^)]+)\)",
-                write_sql.lower(),
+                r"insert\s+into\s+(\w+)\s*\(([^)]+)\)\s*values\s*"
+                rf"\(((?:{quoted}|[^'\")])+|[^)]+)\)",
+                write_sql,
+                re.IGNORECASE,
             )
             if match:
                 # Get the table name, columns, and values
                 table_name, columns, values = match.groups()
                 columns = columns.split(",")
-                values = values.split(",")
+                if values.count(",") < len(columns):
+                    values = values.split(",")
+                else:
+                    values = re.findall(rf"(?:{quoted}|[^,])+", values)
                 # Build the WHERE clause
                 where_clause = " AND ".join(
                     [
