@@ -451,9 +451,8 @@ class RDBMSConnector(BaseConnector):
             session.commit()
             # TODO  Subsequent optimization of dynamically specified database submission
             #  loss target problem
-            # Only MySQL and databases like it quote names with backticks and have
-            # `USE`. Elsewhere it would raise although the write is already saved.
-            if self._engine.dialect.identifier_preparer.initial_quote == "`":
+            # Elsewhere `USE` would raise although the write is already saved
+            if self._is_like_mysql():
                 session.execute(text(f"use `{db_cache}`"))
             logger.info(f"SQL[{write_sql}], result:{result.rowcount}")
             return result.rowcount
@@ -757,6 +756,15 @@ class RDBMSConnector(BaseConnector):
             logger.warning(f"Run SQL command failed: {e}")
             return []
 
+    def _is_like_mysql(self) -> bool:
+        """Whether names are quoted with backticks, as in MySQL.
+
+        Such databases also have `USE`, and a backslash escapes a quote in their
+        strings. ClickHouse is one of them, and its connector has no engine.
+        """
+        engine = getattr(self, "_engine", None)
+        return engine is None or engine.dialect.identifier_preparer.initial_quote == "`"
+
     def convert_sql_write_to_select(self, write_sql: str) -> str:
         """Convert SQL write command to a SELECT command.
 
@@ -784,7 +792,10 @@ class RDBMSConnector(BaseConnector):
         # Handle according to command type
         if cmd_type == "insert":
             # Quoted text can hold brackets and commas
-            quoted = r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*\""""
+            if self._is_like_mysql():
+                quoted = r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*\""""
+            else:
+                quoted = r"""'[^']*'|"[^"]*\""""
             match = re.match(
                 r"insert\s+into\s+(\w+)\s*\(([^)]+)\)\s*values\s*"
                 rf"\(((?:{quoted}|[^'\")])+|[^)]+)\)",

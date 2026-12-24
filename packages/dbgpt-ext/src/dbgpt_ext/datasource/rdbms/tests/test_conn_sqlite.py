@@ -6,6 +6,7 @@ import os
 import tempfile
 
 import pytest
+from sqlalchemy.dialects import mysql
 
 from dbgpt_ext.datasource.rdbms.conn_sqlite import SQLiteConnector
 
@@ -134,8 +135,7 @@ def test_query_ex_keeps_parameters_and_colons_the_caller_escaped(db):
         """'{"Done":true,"x":"f(1)"}'""",
         "'it''s late, go'",
         '"Now, please"',
-        # A backslash escapes a quote in MySQL, but not in SQLite
-        r"'it\'s late, go'",
+        r"'a, b\'",
         r"'C:\'",
     ],
 )
@@ -145,6 +145,26 @@ def test_convert_sql_write_to_select(db, value):
     )
 
     assert select_sql == f"SELECT * FROM notes WHERE body={value} AND day='2'"
+
+
+def test_convert_sql_write_to_select_in_mysql(db, monkeypatch):
+    # A backslash escapes a quote in MySQL, but not in SQLite
+    monkeypatch.setattr(db._engine, "dialect", mysql.dialect())
+
+    select_sql = db.convert_sql_write_to_select(
+        r"INSERT INTO notes (body, day) VALUES ('it\'s late, go', '2')"
+    )
+
+    assert select_sql == r"SELECT * FROM notes WHERE body='it\'s late, go' AND day='2'"
+
+
+@pytest.mark.parametrize("comment", ["", " /* 'note)' */"])
+def test_run_reads_back_a_value_ending_in_a_backslash(db, comment):
+    db.run("CREATE TABLE notes (body TEXT, day TEXT);")
+
+    result = db.run(rf"INSERT INTO notes (body, day) VALUES ('a, b\', 'c:\'){comment}")
+
+    assert result == [("body", "day"), ("a, b\\", "c:\\")]
 
 
 def test_run_reads_back_a_value_with_commas(db):
