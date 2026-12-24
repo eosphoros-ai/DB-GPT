@@ -150,9 +150,10 @@ class SimpleEncryption(Encryption):
     def encrypt(self, data: str, salt: str) -> str:
         """Encrypt the data with the salt."""
         key = self._derive_key(salt)
-        encrypted = bytes(
-            x ^ y for x, y in zip(data.encode(), key * (len(data) // len(key) + 1))
-        )
+        # Repeat the key by encoded bytes. len(data) counts characters, so a
+        # multibyte secret is shorter than data.encode() and zip() drops the tail.
+        raw = data.encode()
+        encrypted = bytes(x ^ y for x, y in zip(raw, key * (len(raw) // len(key) + 1)))
         return base64.b64encode(encrypted).decode()
 
     def decrypt(self, encrypted_data: str, salt: str) -> str:
