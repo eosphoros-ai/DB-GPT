@@ -50,3 +50,16 @@ def test_run_reads_back_what_it_wrote(db):
     result = db.run("INSERT INTO notes (body) VALUES (':urgent')")
 
     assert result == [("body",), (":urgent",)]
+
+
+@pytest.mark.parametrize("escaped", [r"it\'s late", r"it''s \'late\'"])
+def test_run_reads_back_an_escape_string(db, escaped):
+    with db.session_scope() as session:
+        session.execute(text("CREATE TABLE notes (body TEXT, day TEXT)"))
+
+    result = db.run(
+        f"INSERT INTO notes (body, day) VALUES (E'{escaped}, :urgent', '2')"
+    )
+
+    body = escaped.replace("\\'", "'").replace("''", "'")
+    assert result == [("body", "day"), (f"{body}, :urgent", "2")]

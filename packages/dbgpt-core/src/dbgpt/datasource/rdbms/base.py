@@ -795,7 +795,9 @@ class RDBMSConnector(BaseConnector):
             if self._is_like_mysql():
                 quoted = r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*\""""
             else:
-                quoted = r"""'[^']*'|"[^"]*\""""
+                # PostgreSQL and DuckDB also have E'...', where a backslash escapes
+                escaped = r"(?<=\b[eE])'(?:\\.|''|[^'\\])*'(?!')"
+                quoted = rf"""{escaped}|(?<!\b[eE])'[^']*'|"[^"]*\""""
             match = re.match(
                 r"insert\s+into\s+(\w+)\s*\(([^)]+)\)\s*values\s*"
                 rf"\(((?:{quoted}|[^'\")])+|[^)]+)\)",
