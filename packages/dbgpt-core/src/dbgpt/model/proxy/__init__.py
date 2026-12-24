@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from dbgpt.model.proxy.llms.nvidia import NvidiaLLMClient
     from dbgpt.model.proxy.llms.ollama import OllamaLLMClient
     from dbgpt.model.proxy.llms.orcarouter import OrcaRouterLLMClient
+    from dbgpt.model.proxy.llms.sidehop import SidehopLLMClient
     from dbgpt.model.proxy.llms.siliconflow import SiliconFlowLLMClient
     from dbgpt.model.proxy.llms.spark import SparkLLMClient
     from dbgpt.model.proxy.llms.synthorai import SynthoraiLLMClient
@@ -54,6 +55,7 @@ def __lazy_import(name):
         "GithubCopilotLLMClient": "dbgpt.model.proxy.llms.github_copilot",
         "GiteeLLMClient": "dbgpt.model.proxy.llms.gitee",
         "InferenceNetLLMClient": "dbgpt.model.proxy.llms.inferencenet",
+        "SidehopLLMClient": "dbgpt.model.proxy.llms.sidehop",
         "InfiniAILLMClient": "dbgpt.model.proxy.llms.infiniai",
         "LiteLLMClient": "dbgpt.model.proxy.llms.litellm",
         "MiniMaxLLMClient": "dbgpt.model.proxy.llms.minimax",
@@ -95,6 +97,7 @@ __all__ = [
     "GithubCopilotLLMClient",
     "GiteeLLMClient",
     "InferenceNetLLMClient",
+    "SidehopLLMClient",
     "InfiniAILLMClient",
     "LiteLLMClient",
     "MiniMaxLLMClient",
