@@ -246,7 +246,8 @@ def _parse_table_summary_with_metadata(
 
     try:
         comment = conn.get_table_comment(table_name)
-        table_comment = comment.get("text")
+        # SQLAlchemy reports a table without a comment as {"text": None}
+        table_comment = comment.get("text") or ""
     except Exception:
         pass
 
