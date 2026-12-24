@@ -37,6 +37,7 @@ class TestMartLLMNewClient:
         assert params.context_length is None
         client = MartLLMClient.new_client(params)
         assert client._context_length == 128 * 1024
+        assert client._context_length_source == "provider_default"
         assert client.default_model == _MARTLLM_DEFAULT_MODEL
         sdk_builder.assert_called_once()
 
@@ -48,6 +49,7 @@ class TestMartLLMNewClient:
         )
         client = MartLLMClient.new_client(params)
         assert client._context_length == 4096
+        assert client._context_length_source == "adapter_metadata"
         assert client.default_model == "deepseek/deepseek-v4-pro"
 
     @patch.dict(

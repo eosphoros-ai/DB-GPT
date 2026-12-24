@@ -103,7 +103,11 @@ class MartLLMClient(OpenAILLMClient):
         # "azure" (or OPENAI_API_TYPE=azure from another integration in the same
         # process) would select AsyncAzureOpenAI and Azure request handling.
         api_type = "open_ai"
-        if not context_length:
+        # The parent labels any truthy window "adapter_metadata"; when the 128K
+        # value is our own default, say so (budget logic keeps any source but
+        # "fallback", so the window is still used).
+        default_window = not context_length
+        if default_window:
             context_length = 128 * 1024
 
         if not api_key:
@@ -126,6 +130,8 @@ class MartLLMClient(OpenAILLMClient):
             openai_kwargs=openai_kwargs,
             **kwargs,
         )
+        if default_window:
+            self._context_length_source = "provider_default"
 
     @property
     def default_model(self) -> str:
