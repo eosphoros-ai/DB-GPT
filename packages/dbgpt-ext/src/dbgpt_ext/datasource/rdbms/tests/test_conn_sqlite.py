@@ -147,15 +147,16 @@ def test_convert_sql_write_to_select(db, value):
     assert select_sql == f"SELECT * FROM notes WHERE body={value} AND day='2'"
 
 
-def test_convert_sql_write_to_select_in_mysql(db, monkeypatch):
+@pytest.mark.parametrize("value", [r"'it\'s late, go'", "'a\\\nb), go'"])
+def test_convert_sql_write_to_select_in_mysql(db, monkeypatch, value):
     # A backslash escapes a quote in MySQL, but not in SQLite
     monkeypatch.setattr(db._engine, "dialect", mysql.dialect())
 
     select_sql = db.convert_sql_write_to_select(
-        r"INSERT INTO notes (body, day) VALUES ('it\'s late, go', '2')"
+        f"INSERT INTO notes (body, day) VALUES ({value}, '2')"
     )
 
-    assert select_sql == r"SELECT * FROM notes WHERE body='it\'s late, go' AND day='2'"
+    assert select_sql == f"SELECT * FROM notes WHERE body={value} AND day='2'"
 
 
 @pytest.mark.parametrize("comment", ["", " /* 'note)' */"])

@@ -793,10 +793,10 @@ class RDBMSConnector(BaseConnector):
         if cmd_type == "insert":
             # Quoted text can hold brackets and commas
             if self._is_like_mysql():
-                quoted = r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*\""""
+                quoted = r"""'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*\""""
             else:
                 # PostgreSQL and DuckDB also have E'...', where a backslash escapes
-                escaped = r"(?<=\b[eE])'(?:\\.|''|[^'\\])*'(?!')"
+                escaped = r"(?<=\b[eE])'(?:\\[\s\S]|''|[^'\\])*'(?!')"
                 quoted = rf"""{escaped}|(?<!\b[eE])'[^']*'|"[^"]*\""""
             match = re.match(
                 r"insert\s+into\s+(\w+)\s*\(([^)]+)\)\s*values\s*"
