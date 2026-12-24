@@ -931,10 +931,17 @@ class DAG:
         """Execute after DAG end."""
         tasks = []
         event_loop_task_id = event_loop_task_id or id(asyncio.current_task())
-        for node in self.node_map.values():
-            tasks.append(node.after_dag_end(event_loop_task_id))
         try:
+            for node in self.node_map.values():
+                tasks.append(
+                    asyncio.ensure_future(node.after_dag_end(event_loop_task_id))
+                )
             await asyncio.gather(*tasks)
+        except BaseException:
+            # A failed hook leaves sibling hooks running. Their cleanup may
+            # still need this context, so drain them before deregistering it.
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
         finally:
             # Clear the DAG context even if an end hook failed, so a failing
             # hook cannot strand the context on a DAG kept for later calls.

@@ -319,3 +319,63 @@ async def test_cancelled_call_releases_dag_context() -> None:
         await request
 
     assert dag._event_loop_task_id_to_ctx == {}
+
+
+@pytest.mark.asyncio
+async def test_failing_end_hook_waits_for_sibling_before_releasing_context() -> None:
+    sibling_started = asyncio.Event()
+    failure_started = asyncio.Event()
+    release_sibling = asyncio.Event()
+    sibling_finished = asyncio.Event()
+    context_seen: list[bool] = []
+
+    async def failing_hook(_task_id: int) -> None:
+        await sibling_started.wait()
+        failure_started.set()
+        raise RuntimeError("cleanup hook failed")
+
+    async def sibling_hook(task_id: int) -> None:
+        sibling_started.set()
+        try:
+            await release_sibling.wait()
+            context_seen.append(task_id in dag._event_loop_task_id_to_ctx)
+        finally:
+            sibling_finished.set()
+
+    with DAG("failing-end-hook") as dag:
+        first = MapOperator(lambda value: value)
+        last = MapOperator(lambda value: value)
+        first >> last
+    first.after_dag_end = failing_hook  # type: ignore[method-assign]
+    last.after_dag_end = sibling_hook  # type: ignore[method-assign]
+
+    request = asyncio.create_task(last.call("input"))
+    try:
+        await asyncio.wait_for(failure_started.wait(), timeout=5)
+        # The failed hook has returned, but its sibling still needs the context.
+        done, _ = await asyncio.wait({request}, timeout=0.01)
+        assert not done
+        assert dag._event_loop_task_id_to_ctx
+    finally:
+        release_sibling.set()
+        await asyncio.wait_for(sibling_finished.wait(), timeout=5)
+        with pytest.raises(RuntimeError, match="cleanup hook failed"):
+            await request
+
+    assert context_seen == [True]
+    assert dag._event_loop_task_id_to_ctx == {}
+
+
+@pytest.mark.asyncio
+async def test_end_hook_accepts_future() -> None:
+    with DAG("future-end-hook") as dag:
+        node = MapOperator(lambda value: value)
+
+    def future_hook(_task_id: int) -> asyncio.Future[None]:
+        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        future.set_result(None)
+        return future
+
+    node.after_dag_end = future_hook  # type: ignore[method-assign]
+    assert await node.call("input") == "input"
+    assert dag._event_loop_task_id_to_ctx == {}
