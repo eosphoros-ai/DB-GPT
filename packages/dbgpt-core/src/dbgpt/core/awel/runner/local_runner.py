@@ -140,10 +140,9 @@ class DefaultWorkflowRunner(WorkflowRunner):
                 # leave its intermediates attached to a DAG kept for later calls.
                 try:
                     await node.dag._after_dag_end(dag_ctx._event_loop_task_id)
-                except Exception:
-                    # Preserve the in-flight execution error/cancellation and
-                    # report the cleanup failure separately; otherwise propagate
-                    # the cleanup failure to the caller.
+                except (Exception, asyncio.CancelledError):
+                    # Preserve the first execution error/cancellation, even if
+                    # cleanup is cancelled; otherwise propagate cleanup failure.
                     if not workflow_failed:
                         raise
                     logger.exception(

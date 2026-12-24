@@ -379,3 +379,29 @@ async def test_end_hook_accepts_future() -> None:
     node.after_dag_end = future_hook  # type: ignore[method-assign]
     assert await node.call("input") == "input"
     assert dag._event_loop_task_id_to_ctx == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail_workflow", [False, True])
+async def test_cancelled_end_hook_preserves_workflow_failure(
+    fail_workflow: bool,
+) -> None:
+    def execute(value: str) -> str:
+        if fail_workflow:
+            raise ValueError("map failed")
+        return value
+
+    async def cancelled_hook(_task_id: int) -> None:
+        raise asyncio.CancelledError("hook cancelled")
+
+    with DAG("cancelled-end-hook") as dag:
+        node = MapOperator(execute)
+    node.after_dag_end = cancelled_hook  # type: ignore[method-assign]
+
+    if fail_workflow:
+        with pytest.raises(ValueError, match="map failed"):
+            await node.call("input")
+    else:
+        with pytest.raises(asyncio.CancelledError):
+            await node.call("input")
+    assert dag._event_loop_task_id_to_ctx == {}
