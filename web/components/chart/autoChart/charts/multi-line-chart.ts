@@ -1,4 +1,4 @@
-import type { Datum } from '@antv/ava';
+import type { Datum } from '@antv/ava-legacy';
 import { hasSubset } from '../advisor/utils';
 import type { ChartKnowledge, CustomChart, GetChartConfigProps, Specification } from '../types';
 import { findNominalField, findOrdinalField, getLineSize, processDateEncode, sortData } from './util';

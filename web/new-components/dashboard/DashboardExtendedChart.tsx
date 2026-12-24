@@ -1,3 +1,4 @@
+import { GPTVisChart } from '@/new-components/charts/gpt-vis/gpt-vis-chart';
 import { dashboardText as dt, useDashboardTranslation } from '@/new-components/dashboard/dashboard-i18n';
 import type { DashboardVisualization } from '@/types/dashboard';
 import { Empty } from 'antd';
@@ -21,8 +22,10 @@ export default function DashboardExtendedChart({
   categoryField,
   valueField,
   format,
+  unit,
   colors,
   theme,
+  height,
   onSelect,
 }: {
   visualization: DashboardVisualization;
@@ -31,8 +34,10 @@ export default function DashboardExtendedChart({
   categoryField: string;
   valueField: string;
   format: (value: unknown) => string;
+  unit?: string;
   colors?: string[];
   theme?: DashboardThemeTokens;
+  height?: number;
   onSelect?: (datum: Record<string, unknown>) => void;
 }) {
   useDashboardTranslation();
@@ -297,6 +302,38 @@ export default function DashboardExtendedChart({
     );
     note += dt('最后一列为累计合计。已核对一致的末尾合计不会重复累加。');
   }
+
+  // The SVG variants keep keyboard selection and the dashboard's formatted units.
+  let config: Record<string, unknown> | null = null;
+  if (height && !onSelect && !unit && new Set(rows.map(({ label }) => label)).size === rows.length) {
+    const style = { palette, backgroundColor: theme?.card };
+    if (visualization === 'funnel' && rows.every(({ value }, index) => index === 0 || value <= rows[index - 1].value)) {
+      // GPT-Vis adds stage conversion rates. Preserve arbitrary stage counts in the SVG renderer.
+      config = {
+        type: visualization,
+        data: rows.map(({ label, value }) => ({ category: label, value })),
+        conversionRateLabel: dt('转化率'),
+        style,
+      };
+    } else if (visualization === 'radar' || visualization === 'treemap') {
+      const values = visualization === 'radar' ? rows.slice(0, 12) : rows.filter(({ value }) => value > 0);
+      config = {
+        type: visualization,
+        data: values.map(({ label, value }) => ({ name: label, value })),
+        align: true,
+        style,
+      };
+    } else if (visualization === 'waterfall') {
+      const steps = waterfallSeries(rows);
+      if (new Set(steps.map(({ label }) => label)).size === steps.length) {
+        config = {
+          type: visualization,
+          data: steps.map(({ label, value, isTotal }) => ({ category: label, value, isTotal })),
+          style: { ...style, palette: ['#518565', '#B55B4A', color(0)] },
+        };
+      }
+    }
+  }
   return (
     <div
       className={styles.chart}
@@ -311,7 +348,15 @@ export default function DashboardExtendedChart({
         } as CSSProperties
       }
     >
-      <div className={styles.plot}>{plot}</div>
+      <div className={styles.plot}>
+        <GPTVisChart
+          config={config}
+          height={Math.max(140, (height ?? 320) - 48)}
+          theme={theme?.mode}
+          className='w-full min-w-0'
+          fallback={config ? undefined : plot}
+        />
+      </div>
       <div className={styles.hover} aria-live='polite'>
         {hover || '\u00a0'}
       </div>

@@ -1,6 +1,6 @@
 import { AutoChart, BackEndChartType, getChartType } from '@/components/chart';
 import { groupChartsIntoRows } from '@/components/chart/chart-rows';
-import { Datum } from '@antv/ava';
+import { Datum } from '@antv/ava-legacy';
 import { useMemo } from 'react';
 
 interface Props {
