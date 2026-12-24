@@ -175,6 +175,7 @@ _PROVIDER_NAME_OVERRIDES = {
     "spark": "iFlytek Spark",
     "yi": "Yi (01.AI)",
     "gitee": "Gitee AI",
+    "proxy/bf16": "BF16.ai",
     "aimlapi": "AIML API",
     "tongyi": "Tongyi Qwen",
     "zhipu": "Zhipu AI",

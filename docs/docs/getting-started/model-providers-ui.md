@@ -30,13 +30,13 @@ Use the top navigation: **Model Providers**. The page has three worker-type tabs
 
 ## Built-in providers (pre-integrated)
 
-28 providers ship pre-integrated — each comes with a ready-made model catalog (label, context length, function-calling support), so you only need to provide credentials:
+Each built-in provider comes with a model catalog that lists labels, context lengths and function-calling support.
 
 | Group | Providers |
 | --- | --- |
 | Global model providers | OpenAI, GitHub Copilot, Anthropic (Claude), Google Gemini, xAI (Grok), Mistral AI, NVIDIA NIM |
 | Chinese model providers | DeepSeek, Zhipu AI (GLM), Kimi (Moonshot), Tongyi Qwen, Volcengine (Doubao), MiniMax, Baichuan, Yi (01.AI), iFlytek Spark, Baidu Qianfan (ERNIE) |
-| Gateways & aggregators | OrcaRouter (orcarouter.ai), Inference.net, Vercel AI Gateway, SiliconFlow, LiteLLM, Groq, AIML API, BurnCloud, Gitee AI, Infini AI |
+| Gateways & aggregators | OrcaRouter (orcarouter.ai), Inference.net, Vercel AI Gateway, SiliconFlow, LiteLLM, Groq, AIML API, BF16.ai, BurnCloud, Gitee AI, Infini AI |
 | Local | Ollama (local models, no API key needed) |
 
 Notes on a few of them:
@@ -60,6 +60,18 @@ Select a provider and click **Connect**:
 - **API Base** (optional) — override the default endpoint. Leave empty to use the provider's official address.
 
 On connect the credentials are **verified against the real provider** (e.g. a model-list probe) before anything is saved, and the provider's 5 most recently updated models are enabled automatically. A failed verification saves nothing.
+
+### BF16.ai
+
+Select **BF16.ai** on the **llm** tab and enter your API key. The default **API Base** is `https://api.bf16.ai/v1` unless you set `BF16_API_BASE`. The [catalog](https://api.bf16.ai/v1/models) is public, so a successful connection probe alone cannot confirm access to chat. Try a synthetic prompt such as “Sum 1 and 2” before using any data. Only send prompts and schema details you are authorized to share with this service.
+
+For TOML, follow the [Quick Start](./quick-start.md) to install the workspace with `proxy_openai`. Set `BF16_API_KEY` in your environment and run this command from the repository root.
+
+```bash
+uv run dbgpt start webserver --config configs/dbgpt-proxy-bf16.toml
+```
+
+The example uses `proxy/bf16` with `qwen/qwen4-35b-a3b-uncensored`. Set `BF16_MODEL` to `deepseek/deepseek-v4.1-flash-uncensored` to switch. Both are Uncensored variants. Keep the full ID including the prefix. This example only configures chat. Configure embeddings and reranking separately if needed. See the [BF16.ai API docs](https://bf16.ai/docs) for the chat endpoint.
 
 ## Enabling and disabling models
 
