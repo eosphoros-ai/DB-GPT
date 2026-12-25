@@ -1,12 +1,12 @@
 # MartLLM
 
-### [MartLLM](https://martllm.com) serves chat models from Anthropic, Google, DeepSeek, Qwen, Z.ai and others behind a single OpenAI-compatible endpoint and one prepaid API key.
+### [MartLLM](https://martllm.com) serves chat models from DeepSeek, Google, Qwen, Z.ai, Moonshot AI and others behind a single OpenAI-compatible endpoint and one prepaid API key.
 
 ### This section describes how to use the MartLLM provider with DB-GPT.
 
 1. Sign up at [MartLLM](https://martllm.com/signup?ref=agent:db-gpt&next=/dashboard/keys) and create an API key.
 2. Set the environment variable `MARTLLM_API_KEY` with your key.
-3. Use the `configs/dbgpt-proxy-martllm.toml` configuration when starting DB-GPT. Set `LLM_MODEL_NAME` to pick another model, for example `anthropic/claude-sonnet-4.6` or `qwen/qwen3.7-max` (the default is `deepseek/deepseek-v4-flash`).
+3. Use the `configs/dbgpt-proxy-martllm.toml` configuration when starting DB-GPT. Set `LLM_MODEL_NAME` to pick another model, for example `z-ai/glm-5.3` or `qwen/qwen3.7-max` (the default is `deepseek/deepseek-v4-flash`).
 
 ### You can look up models and per-model prices at [https://martllm.com/models](https://martllm.com/models)
 
@@ -44,7 +44,7 @@ bash docker/base/build_image.sh --image-name dbgpt:latest
 
 docker run -it --rm -p 5670:5670 \
   -e MARTLLM_API_KEY="your_martllm_api_key" \
-  -e LLM_MODEL_NAME="anthropic/claude-sonnet-4.6" \
+  -e LLM_MODEL_NAME="z-ai/glm-5.3" \
   -v "$(pwd)/pilot/meta_data:/app/pilot/meta_data" \
   -v "$(pwd)/pilot/data:/app/pilot/data" \
   dbgpt:latest

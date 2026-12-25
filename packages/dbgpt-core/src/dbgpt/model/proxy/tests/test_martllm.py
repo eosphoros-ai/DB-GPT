@@ -111,13 +111,13 @@ class TestMartLLMClientInit:
 
     @patch.dict(os.environ, {}, clear=True)
     def test_alias_follows_the_model(self, sdk_builder):
-        client = MartLLMClient(model="anthropic/claude-sonnet-4.6", api_key="k")
-        assert client.default_model == "anthropic/claude-sonnet-4.6"
-        assert client._model_alias == "anthropic/claude-sonnet-4.6"
+        client = MartLLMClient(model="z-ai/glm-5.3", api_key="k")
+        assert client.default_model == "z-ai/glm-5.3"
+        assert client._model_alias == "z-ai/glm-5.3"
 
     @patch.dict(os.environ, {}, clear=True)
     def test_explicit_alias_is_kept(self, sdk_builder):
         client = MartLLMClient(
-            model="anthropic/claude-sonnet-4.6", model_alias="sonnet", api_key="k"
+            model="z-ai/glm-5.3", model_alias="glm", api_key="k"
         )
-        assert client._model_alias == "sonnet"
+        assert client._model_alias == "glm"

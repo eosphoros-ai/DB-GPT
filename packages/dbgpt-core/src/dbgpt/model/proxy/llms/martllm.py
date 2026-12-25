@@ -65,10 +65,10 @@ async def martllm_generate_stream(
 class MartLLMClient(OpenAILLMClient):
     """MartLLM LLM Client using OpenAI-compatible endpoints.
 
-    MartLLM serves chat models from Anthropic, Google, DeepSeek, Qwen, Z.ai and
-    others behind one OpenAI compatible endpoint and one prepaid API key. Model
-    ids keep their vendor prefix, for example ``deepseek/deepseek-v4-flash`` or
-    ``anthropic/claude-sonnet-4.6``; the live list is at
+    MartLLM serves chat models from DeepSeek, Google, Qwen, Z.ai, Moonshot AI
+    and others behind one OpenAI compatible endpoint and one prepaid API key.
+    Model ids keep their vendor prefix, for example
+    ``deepseek/deepseek-v4-flash`` or ``z-ai/glm-5.3``; the live list is at
     https://api.martllm.com/v1/models.
     """
 
@@ -155,26 +155,18 @@ register_proxy_model_adapter(
     MartLLMClient,
     supported_models=[
         ModelMetadata(
-            model=["anthropic/claude-opus-4.8"],
+            model=["z-ai/glm-5.3"],
             context_length=1_000_000,
-            max_output_length=128_000,
-            description="Anthropic Claude Opus via MartLLM",
+            max_output_length=131_072,
+            description="GLM 5.3 via MartLLM",
             link="https://martllm.com/models",
             function_calling=True,
         ),
         ModelMetadata(
-            model=["anthropic/claude-sonnet-4.6"],
-            context_length=1_000_000,
-            max_output_length=64_000,
-            description="Anthropic Claude Sonnet via MartLLM",
-            link="https://martllm.com/models",
-            function_calling=True,
-        ),
-        ModelMetadata(
-            model=["anthropic/claude-haiku-4.5"],
-            context_length=200_000,
-            max_output_length=64_000,
-            description="Anthropic Claude Haiku via MartLLM",
+            model=["moonshotai/kimi-k2.6"],
+            context_length=256_000,
+            max_output_length=65_536,
+            description="Kimi K2.6 via MartLLM",
             link="https://martllm.com/models",
             function_calling=True,
         ),

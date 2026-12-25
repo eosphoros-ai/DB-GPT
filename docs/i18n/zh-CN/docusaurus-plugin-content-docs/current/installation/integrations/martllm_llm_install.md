@@ -1,12 +1,12 @@
 # MartLLM
 
-### [MartLLM](https://martllm.com) 通过一个兼容 OpenAI 协议的接口和一个预付费 API Key，提供 Anthropic、Google、DeepSeek、Qwen、Z.ai 等厂商的对话模型。
+### [MartLLM](https://martllm.com) 通过一个兼容 OpenAI 协议的接口和一个预付费 API Key，提供 DeepSeek、Google、Qwen、Z.ai、Moonshot AI 等厂商的对话模型。
 
 ### 本节介绍如何在 DB-GPT 中使用 MartLLM 提供商。
 
 1. 前往 [MartLLM](https://martllm.com/signup?ref=agent:db-gpt&next=/dashboard/keys) 注册并创建 API Key。
 2. 设置环境变量 `MARTLLM_API_KEY` 为你的密钥。
-3. 使用 `configs/dbgpt-proxy-martllm.toml` 配置启动 DB-GPT。可通过 `LLM_MODEL_NAME` 切换模型，例如 `anthropic/claude-sonnet-4.6` 或 `qwen/qwen3.7-max`（默认 `deepseek/deepseek-v4-flash`）。
+3. 使用 `configs/dbgpt-proxy-martllm.toml` 配置启动 DB-GPT。可通过 `LLM_MODEL_NAME` 切换模型，例如 `z-ai/glm-5.3` 或 `qwen/qwen3.7-max`（默认 `deepseek/deepseek-v4-flash`）。
 
 ### 可在 [https://martllm.com/models](https://martllm.com/models) 查看模型列表和各模型价格。
 

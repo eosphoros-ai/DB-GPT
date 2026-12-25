@@ -216,7 +216,7 @@ export const CommonZh: Resources['translation'] = {
   provider_label_inferencenet: 'Inference.net',
   provider_desc_inferencenet: 'OpenAI 兼容推理 API，支持 Kimi、DeepSeek、GLM 和 Schematron 等模型',
   provider_label_martllm: 'MartLLM',
-  provider_desc_martllm: '一个预付费密钥使用 Claude、Gemini、DeepSeek、Qwen 和 GLM 等模型，兼容 OpenAI',
+  provider_desc_martllm: '一个预付费密钥使用 DeepSeek、Gemini、Qwen、GLM 和 Kimi 等模型，兼容 OpenAI',
   provider_label_siliconflow: 'SiliconFlow 硅基流动',
   provider_desc_siliconflow: '国产开源模型聚合平台',
   provider_label_litellm: 'LiteLLM',
