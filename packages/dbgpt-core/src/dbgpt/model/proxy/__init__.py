@@ -8,6 +8,7 @@ if TYPE_CHECKING:
     from dbgpt.model.proxy.llms.chatgpt import OpenAILLMClient
     from dbgpt.model.proxy.llms.claude import ClaudeLLMClient
     from dbgpt.model.proxy.llms.deepseek import DeepseekLLMClient
+    from dbgpt.model.proxy.llms.fluence import FluenceLLMClient
     from dbgpt.model.proxy.llms.gemini import GeminiLLMClient
     from dbgpt.model.proxy.llms.gitee import GiteeLLMClient
     from dbgpt.model.proxy.llms.github_copilot import GithubCopilotLLMClient
@@ -52,6 +53,7 @@ def __lazy_import(name):
         "SynthoraiLLMClient": "dbgpt.model.proxy.llms.synthorai",
         "DeepseekLLMClient": "dbgpt.model.proxy.llms.deepseek",
         "GithubCopilotLLMClient": "dbgpt.model.proxy.llms.github_copilot",
+        "FluenceLLMClient": "dbgpt.model.proxy.llms.fluence",
         "GiteeLLMClient": "dbgpt.model.proxy.llms.gitee",
         "InferenceNetLLMClient": "dbgpt.model.proxy.llms.inferencenet",
         "InfiniAILLMClient": "dbgpt.model.proxy.llms.infiniai",
@@ -93,6 +95,7 @@ __all__ = [
     "SynthoraiLLMClient",
     "DeepseekLLMClient",
     "GithubCopilotLLMClient",
+    "FluenceLLMClient",
     "GiteeLLMClient",
     "InferenceNetLLMClient",
     "InfiniAILLMClient",
