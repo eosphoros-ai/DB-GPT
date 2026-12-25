@@ -30,7 +30,7 @@ Edit `configs/dbgpt-proxy-openai.toml`:
 ```toml
 [models]
 [[models.llms]]
-name = "gpt-4o"
+name = "gpt-6-luna"
 provider = "proxy/openai"
 api_base = "https://api.openai.com/v1"
 api_key = "sk-your-openai-api-key"
@@ -58,10 +58,18 @@ export OPENAI_API_KEY="sk-your-openai-api-key"
 
 ### LLMs
 
+If you do not specify a model on the Python `OpenAILLMClient`, the client uses
+`gpt-6-luna` for the native OpenAI endpoint. Azure and OpenAI-compatible gateways
+keep their existing defaults. Existing model selections are not rewritten. If a
+native OpenAI server config still pins `gpt-4o` or `gpt-4o-mini`, set `name` (or
+`LLM_MODEL_NAME` in the bundled config) to `gpt-6-luna` before
+[OpenAI's January 14, 2027 shutdown](https://developers.openai.com/api/docs/deprecations).
+
 | Model | Config name | Notes |
 |---|---|---|
-| GPT-4o | `gpt-4o` | Recommended — best quality |
-| GPT-4o mini | `gpt-4o-mini` | Faster and cheaper |
+| GPT-6 Luna | `gpt-6-luna` | Native OpenAI default for the Python client |
+| GPT-4o | `gpt-4o` | Native OpenAI shutdown January 14, 2027 |
+| GPT-4o mini | `gpt-4o-mini` | Native OpenAI shutdown January 14, 2027 |
 | GPT-4 Turbo | `gpt-4-turbo` | Previous generation |
 | GPT-3.5 Turbo | `gpt-3.5-turbo` | Budget option |
 
