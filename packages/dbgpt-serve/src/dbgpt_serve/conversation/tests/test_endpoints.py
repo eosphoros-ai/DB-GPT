@@ -5,6 +5,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import AsyncClient
+from starlette.authentication import SimpleUser
 
 from dbgpt.component import SystemApp
 from dbgpt.core import StorageConversation
@@ -12,17 +13,12 @@ from dbgpt.core.interface.message import ConversationIdentifier
 from dbgpt.core.interface.storage import InMemoryStorage
 from dbgpt.storage.metadata import db
 from dbgpt_serve.core import BaseServeConfig
-from dbgpt_serve.core.tests.conftest import (  # noqa: F401
-    asystem_app,
-    client,
-    config,
-    system_app,
-)
 
 from ..api.endpoints import get_service, init_endpoints, router
 from ..api.schemas import ServeRequest
-from ..config import SERVE_CONFIG_KEY_PREFIX
 from ..service.service import Service
+
+pytest_plugins = ["dbgpt_serve.core.tests.conftest"]
 
 
 @pytest.fixture(autouse=True)
@@ -40,36 +36,17 @@ def client_init_caller(app: FastAPI, system_app: SystemApp, config: BaseServeCon
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "client, asystem_app, has_auth",
+    "client, has_auth",
     [
         (
-            {
-                "app_caller": client_init_caller,
-                "client_api_key": "test_token1",
-            },
-            {
-                "app_config": {
-                    f"{SERVE_CONFIG_KEY_PREFIX}api_keys": "test_token1,test_token2"
-                }
-            },
+            {"app_caller": client_init_caller, "client_api_key": "mock_api_key_123"},
             True,
         ),
-        (
-            {
-                "app_caller": client_init_caller,
-                "client_api_key": "error_token",
-            },
-            {
-                "app_config": {
-                    f"{SERVE_CONFIG_KEY_PREFIX}api_keys": "test_token1,test_token2"
-                }
-            },
-            False,
-        ),
+        ({"app_caller": client_init_caller, "client_api_key": "error_token"}, False),
     ],
-    indirect=["client", "asystem_app"],
+    indirect=["client"],
 )
-async def test_api_health(client: AsyncClient, asystem_app, has_auth: bool):
+async def test_api_auth(client: AsyncClient, has_auth: bool):
     response = await client.get("/test_auth")
     if has_auth:
         assert response.status_code == 200
@@ -173,11 +150,28 @@ def test_delete_and_clear_require_conversation_owner(
     app.include_router(router)
     app.dependency_overrides[get_service] = lambda: service
 
+    principal = None
+
+    @app.middleware("http")
+    async def set_principal(request, call_next):
+        if principal is not None:
+            request.scope["user"] = principal
+        return await call_next(request)
+
     with TestClient(app) as test_client:
+        for headers in ({}, {"user-id": "alice"}):
+            response = test_client.post(
+                path,
+                params={"con_uid": "conv-owner", "sys_code": "tenant-a"},
+                headers=headers,
+            )
+            assert response.status_code == 401
+
+        principal = SimpleUser("bob")
         non_owner_response = test_client.post(
             path,
             params={"con_uid": "conv-owner", "sys_code": "tenant-a"},
-            headers={"user-id": "bob"},
+            headers={"user-id": "alice"},
         )
         conversation = conv_storage.load(
             ConversationIdentifier("conv-owner"), StorageConversation
@@ -185,10 +179,10 @@ def test_delete_and_clear_require_conversation_owner(
         assert non_owner_response.status_code == 404
         assert conversation is not None
 
+        principal = SimpleUser("alice")
         cross_tenant_response = test_client.post(
             path,
             params={"con_uid": "conv-owner", "sys_code": "tenant-b"},
-            headers={"user-id": "alice"},
         )
         conversation = conv_storage.load(
             ConversationIdentifier("conv-owner"), StorageConversation
@@ -199,7 +193,6 @@ def test_delete_and_clear_require_conversation_owner(
         owner_response = test_client.post(
             path,
             params={"con_uid": "conv-owner", "sys_code": "tenant-a"},
-            headers={"user-id": "alice"},
         )
         conversation = conv_storage.load(
             ConversationIdentifier("conv-owner"), StorageConversation

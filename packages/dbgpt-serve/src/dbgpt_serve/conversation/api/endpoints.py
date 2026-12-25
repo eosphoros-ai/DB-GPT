@@ -6,12 +6,12 @@ from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.security.http import HTTPAuthorizationCredentials, HTTPBearer
+from starlette.authentication import SimpleUser
 from starlette.responses import JSONResponse, StreamingResponse
 
 from dbgpt.component import SystemApp
 from dbgpt.util import PaginationResult
 from dbgpt_serve.core import Result
-from dbgpt_serve.utils.auth import UserRequest, get_user_from_headers
 
 from ..config import SERVE_SERVICE_COMPONENT_NAME, ServeConfig
 from ..service.service import Service
@@ -147,6 +147,25 @@ async def dialogue_new(
     return Result.succ(res)
 
 
+def authenticated_owner(request: Request) -> str:
+    """Require the principal set by server-side authentication middleware.
+
+    A shared API key grants access to the service but does not identify an owner.
+    """
+    principal = request.scope.get("user")
+    if principal is not None and principal.is_authenticated:
+        if isinstance(principal, SimpleUser):
+            identity = principal.username
+        else:
+            try:
+                identity = principal.identity
+            except NotImplementedError:
+                identity = None
+        if isinstance(identity, str) and identity.strip():
+            return identity
+    raise HTTPException(status_code=401, detail="Authenticated user id is required")
+
+
 @router.post(
     "/delete",
     dependencies=[Depends(check_api_key)],
@@ -155,7 +174,7 @@ async def delete(
     con_uid: str,
     sys_code: Optional[str] = None,
     service: Service = Depends(get_service),
-    user_token: UserRequest = Depends(get_user_from_headers),
+    user_name: str = Depends(authenticated_owner),
 ):
     """Delete a Conversation entity owned by the caller.
 
@@ -163,11 +182,8 @@ async def delete(
         con_uid (str): The conversation UID
         sys_code (str): The system code
         service (Service): The service
-        user_token (UserRequest): The caller identity
+        user_name (str): The authenticated owner
     """
-    user_name = user_token.user_id or user_token.user_name
-    if not user_name:
-        raise HTTPException(status_code=401, detail="Authenticated user id is required")
     request = ServeRequest(conv_uid=con_uid, user_name=user_name, sys_code=sys_code)
     deleted = service.delete(request)
     if not deleted:
@@ -183,7 +199,7 @@ async def clear(
     con_uid: str,
     sys_code: Optional[str] = None,
     service: Service = Depends(get_service),
-    user_token: UserRequest = Depends(get_user_from_headers),
+    user_name: str = Depends(authenticated_owner),
 ):
     """Clear a Conversation entity owned by the caller.
 
@@ -191,11 +207,8 @@ async def clear(
         con_uid (str): The conversation UID
         sys_code (str): The system code
         service (Service): The service
-        user_token (UserRequest): The caller identity
+        user_name (str): The authenticated owner
     """
-    user_name = user_token.user_id or user_token.user_name
-    if not user_name:
-        raise HTTPException(status_code=401, detail="Authenticated user id is required")
     request = ServeRequest(conv_uid=con_uid, user_name=user_name, sys_code=sys_code)
     cleared = service.clear(request)
     if not cleared:
