@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import uuid
@@ -147,8 +148,12 @@ async def dialogue_new(
     return Result.succ(res)
 
 
-def authenticated_owner(request: Request) -> str:
-    """Require the principal set by server-side authentication middleware.
+def authenticated_owner(
+    request: Request,
+    auth: Optional[HTTPAuthorizationCredentials] = Depends(get_bearer_token),
+    service: Service = Depends(get_service),
+) -> str:
+    """Use a server-authenticated principal or an explicitly owned API key.
 
     A shared API key grants access to the service but does not identify an owner.
     """
@@ -163,6 +168,13 @@ def authenticated_owner(request: Request) -> str:
                 identity = None
         if isinstance(identity, str) and identity.strip():
             return identity
+    elif auth and auth.credentials in _parse_api_keys(service.config.api_keys):
+        # The legacy /api/v1 prefix bypasses check_api_key. Check active membership
+        # here too so a revoked key cannot authenticate through a stale mapping.
+        digest = hashlib.sha256(auth.credentials.encode()).hexdigest()
+        owner = (getattr(service.config, "api_key_owners", None) or {}).get(digest)
+        if isinstance(owner, str) and owner.strip():
+            return owner
     raise HTTPException(status_code=401, detail="Authenticated user id is required")
 
 
