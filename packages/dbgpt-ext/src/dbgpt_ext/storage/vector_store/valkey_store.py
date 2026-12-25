@@ -727,16 +727,18 @@ class ValkeyStore(VectorStoreBase):
                 return f"-@{key}:[{val} {val}]"
             else:
                 return f"-@{key}:{{{_escape_tag_value(str(val))}}}"
-        elif op == FilterOperator.IN:
-            if isinstance(val, list):
+        elif op in (FilterOperator.IN, FilterOperator.NIN):
+            if not isinstance(val, list):
+                return None
+            schema = self._vector_store_config.metadata_schema or {}
+            numeric_field = str(schema.get(f.key, "")).lower() == "numeric"
+            if numeric_field and val and all(isinstance(v, (int, float)) for v in val):
+                # A NUMERIC field has no tag syntax, so match each number as a range
+                expr = "(" + " | ".join(f"@{key}:[{v} {v}]" for v in val) + ")"
+            else:
                 escaped = "|".join(_escape_tag_value(str(v)) for v in val)
-                return f"@{key}:{{{escaped}}}"
-            return None
-        elif op == FilterOperator.NIN:
-            if isinstance(val, list):
-                escaped = "|".join(_escape_tag_value(str(v)) for v in val)
-                return f"-@{key}:{{{escaped}}}"
-            return None
+                expr = f"@{key}:{{{escaped}}}"
+            return expr if op == FilterOperator.IN else f"-{expr}"
         else:
             logger.warning(f"Unsupported filter operator for Valkey: {op}")
             return None

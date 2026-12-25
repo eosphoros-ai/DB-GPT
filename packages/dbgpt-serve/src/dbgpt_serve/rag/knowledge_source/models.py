@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import Column, DateTime, Integer, String, Text
+from sqlalchemy.dialects import mysql
 
 from dbgpt.storage.metadata import BaseDao, Model
 
@@ -20,14 +21,15 @@ class KnowledgeSourceEntity(Model):
     type = Column(String(64))  # connector type (registry key)
     config = Column(Text)  # AES-GCM encrypted dict
     target_resource_ids = Column(Text)  # JSON list of external_id
-    mapping_json = Column(Text)  # JSON external_id → doc_id
+    # Maps external IDs to document IDs for the entire source.
+    mapping_json = Column(Text().with_variant(mysql.LONGTEXT(), "mysql"))
     interval_minutes = Column(Integer, default=0)  # 0 = manual only
     sync_mode = Column(String(16), default="incremental")
     conflict_strategy = Column(String(16), default="overwrite")
     sync_deletions = Column(Integer, default=0)
     status = Column(String(16), default="active")  # active|paused|running|error
     last_sync_at = Column(DateTime)
-    last_sync_cursor = Column(Text)  # JSON SyncCursor snapshot
+    last_sync_cursor = Column(Text().with_variant(mysql.LONGTEXT(), "mysql"))
     last_sync_result = Column(Text)  # JSON summary
     error_message = Column(Text)
     gmt_created = Column(DateTime)

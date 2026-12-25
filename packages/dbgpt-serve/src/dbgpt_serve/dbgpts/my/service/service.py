@@ -182,6 +182,6 @@ class Service(BaseService[ServeEntity, ServeRequest, ServerResponse]):
         try:
             inner_uninstall(name)
         except Exception as e:
-            logger.warning(f"Uninstall dbgpts [{type}:{name}] Failed! {str(e)}", e)
+            logger.warning("Uninstall dbgpts [%s:%s] failed: %s", type, name, e)
             raise ValueError(f"Uninstall dbgpts [{type}:{name}] Failed! {str(e)}", e)
         self.delete(ServeRequest(name=name, type=type))

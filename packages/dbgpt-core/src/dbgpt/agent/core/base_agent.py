@@ -1330,8 +1330,7 @@ class ConversableAgent(Role, Agent):
     ) -> str:
         logger.info(f"_a_select_llm_model:{excluded_models}")
         try:
-            all_models = await self.not_null_llm_client.models()
-            all_model_names = [item.model for item in all_models]
+            all_model_names = await self.not_null_llm_client.list_model_names()
             # TODO Currently only two strategies, priority and default, are implemented.
             if self.not_null_llm_config.llm_strategy == LLMStrategyType.Priority:
                 priority: List[str] = []
