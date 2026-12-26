@@ -39,3 +39,23 @@ def test_table_simple_info(db):
 
 def test_execute(db):
     assert list(db.run("SELECT 42")[0]) == ["42"]
+
+
+@pytest.mark.parametrize(
+    "table_name",
+    [
+        "Order Details",
+        "order",
+        "sales-2026",
+        'odd"name',
+        "my.table",
+        "a':b",
+    ],
+)
+def test_table_simple_info_quote_table_name(db, table_name):
+    quoted = db._engine.dialect.identifier_preparer.quote_identifier(table_name)
+    with db.session_scope() as session:
+        session.connection().exec_driver_sql(
+            f"CREATE TABLE {quoted} (id INTEGER, name VARCHAR);"
+        )
+    assert db.table_simple_info() == [f"{table_name}(id,name);"]

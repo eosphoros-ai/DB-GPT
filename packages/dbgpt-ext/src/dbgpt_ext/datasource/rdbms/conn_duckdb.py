@@ -108,6 +108,11 @@ class DuckDbConnector(RDBMSConnector):
                 (table_comment[0], table_comment[1]) for table_comment in table_comments
             ]
 
+    def _quote_pragma_table_name(self, name: str) -> str:
+        """Quote a table name as a SQL string literal for DuckDB PRAGMA calls."""
+        quoted_ident = self._engine.dialect.identifier_preparer.quote_identifier(name)
+        return "'" + quoted_ident.replace("'", "''") + "'"
+
     def table_simple_info(self) -> Iterable[str]:
         """Get table simple info."""
         _tables_sql = """
@@ -119,10 +124,10 @@ class DuckDbConnector(RDBMSConnector):
             results = []
             for row in tables_results:
                 table_name = row[0]
-                _sql = f"""
-                    PRAGMA  table_info({table_name})
-                """
-                cursor_colums = session.execute(text(_sql))
+                quoted_name = self._quote_pragma_table_name(table_name)
+                cursor_colums = session.connection().exec_driver_sql(
+                    f"PRAGMA table_info({quoted_name})"
+                )
                 colum_results = cursor_colums.fetchall()
                 table_colums = []
                 for row_col in colum_results:
