@@ -145,6 +145,15 @@ class LocalSandboxSession(SandboxSession):
             result = await self._run_with_limits(command)
             execution_time = time.time() - start_time
 
+            if result.get("timed_out"):
+                return ExecutionResult(
+                    status=ExecutionStatus.TIMEOUT,
+                    output=result["stdout"],
+                    error=result["stderr"] or f"执行超时 ({self.config.timeout}秒)",
+                    execution_time=execution_time,
+                    memory_usage=result.get("memory_usage", 0),
+                )
+
             return ExecutionResult(
                 status=ExecutionStatus.SUCCESS
                 if result["returncode"] == 0
@@ -231,6 +240,8 @@ class LocalSandboxSession(SandboxSession):
     async def _run_with_limits(self, command: List[str]) -> Dict[str, Any]:
         """在资源限制下运行命令"""
         process = None
+        stdout_task: Optional[asyncio.Task[None]] = None
+        stderr_task: Optional[asyncio.Task[None]] = None
         try:
             environment = dict(os.environ, **self.config.environment_vars)
             if (
@@ -275,14 +286,55 @@ class LocalSandboxSession(SandboxSession):
                             "stdout": "",
                             "stderr": "内存使用超出限制",
                             "memory_usage": memory_usage,
+                            "timed_out": False,
                         }
                 except psutil.NoSuchProcess:
                     pass
 
-            # 等待进程完成（带超时）
-            stdout, stderr = await asyncio.wait_for(
-                process.communicate(), timeout=self.config.timeout
+            stdout_chunks: List[bytes] = []
+            stderr_chunks: List[bytes] = []
+
+            async def _drain_stream(
+                stream: Optional[asyncio.StreamReader], chunks: List[bytes]
+            ) -> None:
+                if stream is None:
+                    return
+                while True:
+                    chunk = await stream.read(4096)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+
+            stdout_task = asyncio.create_task(
+                _drain_stream(process.stdout, stdout_chunks)
             )
+            stderr_task = asyncio.create_task(
+                _drain_stream(process.stderr, stderr_chunks)
+            )
+
+            # 等待进程完成（带超时），超时后仍保留已刷新的 stdout/stderr
+            timed_out = False
+            try:
+                await asyncio.wait_for(process.wait(), timeout=self.config.timeout)
+            except asyncio.TimeoutError:
+                timed_out = True
+                if process.returncode is None:
+                    await asyncio.to_thread(
+                        self.process_manager.kill_process_tree, process.pid
+                    )
+                    await process.wait()
+
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(stdout_task, stderr_task),
+                    timeout=0.5 if timed_out else self.config.timeout,
+                )
+            except asyncio.TimeoutError:
+                timed_out = True
+                for task in (stdout_task, stderr_task):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
 
             # 清理进程记录
             if process.pid in self.process_pool:
@@ -290,9 +342,10 @@ class LocalSandboxSession(SandboxSession):
 
             return {
                 "returncode": process.returncode,
-                "stdout": stdout.decode("utf-8", errors="replace"),
-                "stderr": stderr.decode("utf-8", errors="replace"),
+                "stdout": b"".join(stdout_chunks).decode("utf-8", errors="replace"),
+                "stderr": b"".join(stderr_chunks).decode("utf-8", errors="replace"),
                 "memory_usage": memory_usage,
+                "timed_out": timed_out,
             }
 
         finally:
@@ -305,6 +358,12 @@ class LocalSandboxSession(SandboxSession):
                     await process.wait()
                 if process.pid in self.process_pool:
                     self.process_pool.remove(process.pid)
+            for task in (stdout_task, stderr_task):
+                if task is not None and not task.done():
+                    task.cancel()
+            pending = [t for t in (stdout_task, stderr_task) if t is not None]
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
 
     async def get_status(self) -> Dict[str, Any]:
         """获取会话状态"""

@@ -347,6 +347,8 @@ def make_code_interpreter(
         error_text = ""
         returncode: Optional[int] = None
         execution_error: Optional[str] = None
+        status_notice: Optional[str] = None
+        timeout_message = f"Execution timed out ({EXECUTION_TIMEOUT_SECONDS}s limit)"
         stdout = b""
         stderr = b""
         stdout_text = ""
@@ -419,14 +421,10 @@ def make_code_interpreter(
 
             if returncode is None:
                 # ``_run_python_file`` returns ``None`` only on timeout.
-                output_text = (
-                    f"Execution timed out ({EXECUTION_TIMEOUT_SECONDS}s limit)"
-                )
-            elif returncode and error_text:
-                output_text = (
-                    output_text + "\n[ERROR]\n" + error_text
-                    if output_text
-                    else error_text
+                status_notice = timeout_message
+            elif returncode:
+                status_notice = (
+                    error_text.strip() or f"Python exited with code {returncode}"
                 )
         except Exception as e:
             execution_error = f"Execution error: {e}"
@@ -442,27 +440,50 @@ def make_code_interpreter(
         chunks: List[Dict[str, Any]] = [
             {"output_type": "code", "content": code.strip()},
         ]
-        if output_text.strip():
-            clean_output = output_text.strip()
+        clean_body = output_text.strip()
+        if clean_body or status_notice:
             # Raised from 2000 to 50_000: data-analysis tasks frequently need
             # more than 2000 chars of output (e.g. DataFrame summaries). Larger
             # outputs are persisted to disk by the ToolResultStorage layer
             # rather than truncated here, so the agent can read_file to recover
             # the full content.
             max_out_len = max_output_chars
-            if len(clean_output) > max_out_len:
+
+            def _truncate(text: str, limit: int) -> str:
+                if len(text) <= limit:
+                    return text
                 if legacy_truncation_notice:
-                    truncation_notice = (
-                        f"\n\n... [Output truncated, length: {len(clean_output)} chars."
-                        f" Only showing first {max_out_len} chars."
+                    notice = (
+                        f"\n\n... [Output truncated, length: {len(text)} chars."
+                        f" Only showing first {limit} chars."
                         " If you generated HTML, the file is saved.]"
                     )
                 else:
-                    truncation_notice = (
-                        f"\n\n... [Output truncated, length: {len(clean_output)} chars."
-                        f" Only showing first {max_out_len} chars.]"
+                    notice = (
+                        f"\n\n... [Output truncated, length: {len(text)} chars."
+                        f" Only showing first {limit} chars.]"
                     )
-                clean_output = clean_output[:max_out_len] + truncation_notice
+                return text[:limit] + notice
+
+            if clean_body and status_notice:
+                clean_notice = _truncate(status_notice, max_out_len)
+                sep = "\n[ERROR]\n"
+                if len(clean_body) + len(sep) + len(clean_notice) <= max_out_len:
+                    clean_output = clean_body + sep + clean_notice
+                else:
+                    body_limit = max(0, max_out_len - len(sep) - len(clean_notice))
+                    if body_limit > 0:
+                        clean_output = (
+                            _truncate(clean_body, body_limit) + sep + clean_notice
+                        )
+                    else:
+                        clean_output = (
+                            _truncate(clean_body, max_out_len) + sep + clean_notice
+                        )
+            elif status_notice:
+                clean_output = _truncate(status_notice, max_out_len)
+            else:
+                clean_output = _truncate(clean_body, max_out_len)
             chunks.append({"output_type": "text", "content": clean_output})
         else:
             chunks.append(
@@ -488,7 +509,7 @@ def make_code_interpreter(
             artifact_error = execution_error
         elif returncode is None:
             status = "timed_out"
-            artifact_error = output_text
+            artifact_error = timeout_message
         elif returncode != 0:
             status = "failed"
             artifact_error = (
