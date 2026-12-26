@@ -60,8 +60,17 @@ class LearningExcelOutputParser(BaseOutputParser):
             if not columns:
                 continue
             columns = columns.partition("### **Analysis plans**")[0]
-            pairs = re.findall(r"^- \*\*\d+\. (\w+)\((.+?)\)\*\*: ", columns, re.M)
-            return {original: alias for alias, original in pairs}
+            # The renderer keeps DuckDB identifiers verbatim. Quoted names may
+            # contain the opening parenthesis that otherwise starts the source name.
+            pairs = re.findall(
+                r'^- \*\*\d+\. (?:"((?:[^"\r\n]|"")+)"|([^("\r\n]+))\((.+?)\)\*\*: ',
+                columns,
+                re.M,
+            )
+            return {
+                original: quoted.replace('""', '"') if quoted else alias
+                for quoted, alias, original in pairs
+            }
         return {}
 
     def _build_columns_html(self, columns: List[Dict[str, str]]) -> str:

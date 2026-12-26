@@ -19,6 +19,9 @@ from dbgpt.storage.chat_history.chat_history_db import ChatHistoryDao
 from dbgpt_app.openapi.api_v1 import uploaded_dataset_registry
 from dbgpt_app.scene import BaseChat, ChatParam, ChatScene
 from dbgpt_app.scene.chat_data.chat_excel.excel_analyze.chat import ChatExcel
+from dbgpt_app.scene.chat_data.chat_excel.excel_learning.out_parser import (
+    LearningExcelOutputParser,
+)
 from dbgpt_app.scene.chat_data.chat_excel.excel_reader import (
     ExcelReader,
     TransformedExcelResponse,
@@ -165,6 +168,29 @@ def test_excel_restores_legacy_chats_from_their_own_uploads(
                     [(amount,)],
                 )
     assert old_cache.is_file()
+
+
+def test_excel_restores_learned_identifiers_on_cache_miss(
+    excel_app, excel_history, tmp_path
+):
+    source = tmp_path / "python_uploads" / "alice" / "sales.csv"
+    source.parent.mkdir(parents=True)
+    source.write_text("金额(元),类别\n18,books\n", encoding="utf-8")
+    learned = TransformedExcelResponse(
+        description="Sales",
+        columns=[
+            {"old_column_name": "金额(元)", "new_column_name": "total$"},
+            {"old_column_name": "类别", "new_column_name": '"item (type)"'},
+        ],
+        plans=[],
+    )
+    rendered = LearningExcelOutputParser().parse_view_response(None, learned, None)
+    excel_history.append(ViewMessage(content=rendered))
+    with closing(open_excel(excel_app, str(source))) as reader:
+        assert reader.get_sample_data(reader.table_name) == (
+            ["total$", "item (type)"],
+            [(18, "books")],
+        )
 
 
 def test_excel_rebuilds_changed_schema_without_replaying_learning(
