@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import uuid
@@ -6,6 +7,7 @@ from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.security.http import HTTPAuthorizationCredentials, HTTPBearer
+from starlette.authentication import SimpleUser
 from starlette.responses import JSONResponse, StreamingResponse
 
 from dbgpt.component import SystemApp
@@ -146,18 +148,58 @@ async def dialogue_new(
     return Result.succ(res)
 
 
+def authenticated_owner(
+    request: Request,
+    auth: Optional[HTTPAuthorizationCredentials] = Depends(get_bearer_token),
+    service: Service = Depends(get_service),
+) -> str:
+    """Use a server-authenticated principal or an explicitly owned API key.
+
+    A shared API key grants access to the service but does not identify an owner.
+    """
+    principal = request.scope.get("user")
+    if principal is not None and principal.is_authenticated:
+        if isinstance(principal, SimpleUser):
+            identity = principal.username
+        else:
+            try:
+                identity = principal.identity
+            except NotImplementedError:
+                identity = None
+        if isinstance(identity, str) and identity.strip():
+            return identity
+    elif auth and auth.credentials in _parse_api_keys(service.config.api_keys):
+        # The legacy /api/v1 prefix bypasses check_api_key. Check active membership
+        # here too so a revoked key cannot authenticate through a stale mapping.
+        digest = hashlib.sha256(auth.credentials.encode()).hexdigest()
+        owner = (getattr(service.config, "api_key_owners", None) or {}).get(digest)
+        if isinstance(owner, str) and owner.strip():
+            return owner
+    raise HTTPException(status_code=401, detail="Authenticated user id is required")
+
+
 @router.post(
     "/delete",
     dependencies=[Depends(check_api_key)],
 )
-async def delete(con_uid: str, service: Service = Depends(get_service)):
-    """Delete a Conversation entity
+async def delete(
+    con_uid: str,
+    sys_code: Optional[str] = None,
+    service: Service = Depends(get_service),
+    user_name: str = Depends(authenticated_owner),
+):
+    """Delete a Conversation entity owned by the caller.
 
     Args:
         con_uid (str): The conversation UID
+        sys_code (str): The system code
         service (Service): The service
+        user_name (str): The authenticated owner
     """
-    service.delete(ServeRequest(conv_uid=con_uid))
+    request = ServeRequest(conv_uid=con_uid, user_name=user_name, sys_code=sys_code)
+    deleted = service.delete(request)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Conversation not found")
     return Result.succ(None)
 
 
@@ -167,15 +209,22 @@ async def delete(con_uid: str, service: Service = Depends(get_service)):
 )
 async def clear(
     con_uid: str,
+    sys_code: Optional[str] = None,
     service: Service = Depends(get_service),
+    user_name: str = Depends(authenticated_owner),
 ):
-    """Clear a Conversation entity
+    """Clear a Conversation entity owned by the caller.
 
     Args:
         con_uid (str): The conversation UID
+        sys_code (str): The system code
         service (Service): The service
+        user_name (str): The authenticated owner
     """
-    service.clear(ServeRequest(conv_uid=con_uid))
+    request = ServeRequest(conv_uid=con_uid, user_name=user_name, sys_code=sys_code)
+    cleared = service.clear(request)
+    if not cleared:
+        raise HTTPException(status_code=404, detail="Conversation not found")
     return Result.succ(None)
 
 
