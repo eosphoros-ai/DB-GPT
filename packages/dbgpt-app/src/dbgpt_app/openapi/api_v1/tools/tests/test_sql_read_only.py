@@ -53,6 +53,39 @@ def test_accepts_single_read_only_statement(sql):
     assert read_only_sql(sql)
 
 
+def test_preserves_backslashes_inside_quoted_strings():
+    sql = r"SELECT COUNT(*) AS n FROM products WHERE code LIKE '%\_%' ESCAPE '\'"
+    assert read_only_sql(sql) == sql
+
+    with_literal_escapes = r"SELECT 'a\_b\*c\`d' AS pattern FROM products"
+    assert read_only_sql(with_literal_escapes) == with_literal_escapes
+
+    mixed = r"SELECT \* FROM my\_table WHERE code LIKE '%\_%' ESCAPE '\'"
+    assert (
+        read_only_sql(mixed)
+        == r"SELECT * FROM my_table WHERE code LIKE '%\_%' ESCAPE '\'"
+    )
+
+    quoted_ident = r'SELECT "my\_column" FROM "my\_table"'
+    assert read_only_sql(quoted_ident) == 'SELECT "my_column" FROM "my_table"'
+
+    after_escape = (
+        r"SELECT my\_column FROM my\_table "
+        r"WHERE code LIKE '%\_%' ESCAPE '\' AND my\_column = 'x'"
+    )
+    assert read_only_sql(after_escape) == (
+        r"SELECT my_column FROM my_table "
+        r"WHERE code LIKE '%\_%' ESCAPE '\' AND my_column = 'x'"
+    )
+
+    with sqlite3.connect(":memory:") as db:
+        db.execute("CREATE TABLE products (code TEXT)")
+        codes = [f"A{i:03}" for i in range(37)] + ["B_01", "B_02", "B_03"]
+        db.executemany("INSERT INTO products VALUES (?)", [(c,) for c in codes])
+        count = db.execute(read_only_sql(sql)).fetchone()[0]
+    assert count == 3
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "sql",
