@@ -44,21 +44,51 @@ _BLOCKED_FUNCTIONS = {
     "load_extension",
     "lo_export",
     "lo_import",
+    "pg_cancel_backend",
+    "pg_create_restore_point",
     "pg_ls_dir",
     "pg_logdir_ls",
+    "pg_notify",
+    "pg_promote",
     "pg_read_binary_file",
     "pg_read_file",
+    "pg_reload_conf",
+    "pg_rotate_logfile",
     "pg_sleep",
+    "pg_start_backup",
     "pg_stat_file",
+    "pg_stop_backup",
+    "pg_switch_wal",
+    "pg_terminate_backend",
     "readfile",
+    "set_config",
     "sleep",
     "shell",
     "system",
     "sys_eval",
     "sys_exec",
+    "ts_stat",
     "writefile",
     "xp_cmdshell",
 }
+_BLOCKED_FUNCTION_PREFIXES = (
+    "cursor_to_xml",
+    "database_to_xml",
+    "dblink_",
+    "lo_",
+    "pg_backup_",
+    "pg_copy_",
+    "pg_create_",
+    "pg_drop_replication",
+    "pg_logical_",
+    "pg_ls_",
+    "pg_replication_",
+    "pg_sleep",
+    "pg_stat_reset",
+    "query_to_xml",
+    "schema_to_xml",
+    "table_to_xml",
+)
 
 
 @dataclass(frozen=True)
@@ -246,7 +276,11 @@ def validate_read_only_sql(
             name = function.sql_name()
         if name:
             functions.add(str(name).lower())
-    blocked_functions = functions.intersection(_BLOCKED_FUNCTIONS)
+    blocked_functions = {
+        name
+        for name in functions
+        if name in _BLOCKED_FUNCTIONS or name.startswith(_BLOCKED_FUNCTION_PREFIXES)
+    }
     if blocked_functions:
         raise DashboardSQLSecurityError(
             "Dashboard SQL calls blocked file, command, or delay functions: "
@@ -258,7 +292,11 @@ def validate_read_only_sql(
     # never bypass the registered data-source table allowlist.
     if dialect == "duckdb":
         external = {name for name in functions if name.startswith("read_")}
-        external.update(functions.intersection({"glob", "query", "query_table"}))
+        external.update(
+            functions.intersection(
+                {"glob", "query", "query_table", "getenv", "duckdb_secrets"}
+            )
+        )
         if external or any(
             not isinstance(table.this, exp.Identifier)
             for table in statement.find_all(exp.Table)
