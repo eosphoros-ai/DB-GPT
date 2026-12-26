@@ -8,7 +8,7 @@ import {
 } from '@/client/api';
 import BlurredCard, { ChatButton } from '@/new-components/common/blurredCard';
 import ConstructLayout from '@/new-components/layout/Construct';
-import { IAgentPlugin, PostAgentQueryParams } from '@/types/agent';
+import { IAgentPlugin, IMyPlugin, PostAgentQueryParams } from '@/types/agent';
 import { ClearOutlined, DownloadOutlined, SearchOutlined, SyncOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { Button, Input, Segmented, SegmentedProps, Spin, Tag, message } from 'antd';
@@ -16,6 +16,10 @@ import cls from 'classnames';
 import moment from 'moment';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+
+// Installed items can omit marketplace metadata such as author and storage channel.
+type DbgptsItem = IAgentPlugin | (IMyPlugin & Partial<IAgentPlugin>);
+
 function Agent() {
   const { t } = useTranslation();
 
@@ -35,7 +39,7 @@ function Agent() {
     [],
   );
 
-  const { data: agents = [], refresh } = useRequest<IAgentPlugin[], []>(
+  const { data: agents = [], refresh } = useRequest<DbgptsItem[], []>(
     async () => {
       setLoading(true);
       if (activeKey === 'my') {
@@ -80,28 +84,19 @@ function Agent() {
   };
   useEffect(() => {
     refresh();
-  }, [activeKey, typeStr]);
+  }, [activeKey, typeStr, refresh]);
 
   const pluginAction = useCallback(
     async (agent: { name: string; type: string }, index: number, isInstall: boolean) => {
       if (actionIndex) return;
       setActionIndex(index);
       setLoading(true);
-      let errs = null;
-      if (isInstall) {
-        const [err] = await apiInterceptors(postDbgptsInstall(agent));
-        errs = err;
-      } else {
-        const [err] = await apiInterceptors(
-          postDbgptsUninstall({
-            name: agent.name,
-            type: agent.type,
-          }),
-        );
-        errs = err;
-      }
+      const request = isInstall
+        ? postDbgptsInstall(agent)
+        : postDbgptsUninstall({ name: agent.name, type: agent.type });
+      const [err, , result] = await apiInterceptors(request);
       setLoading(false);
-      if (!errs) {
+      if (!err && result?.success) {
         message.success('success');
         refresh();
       }

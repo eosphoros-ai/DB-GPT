@@ -13,6 +13,7 @@ from dbgpt_serve.rag.api.schemas import (
     DocumentServeRequest,
     DocumentServeResponse,
 )
+from dbgpt_serve.rag.models.chunk_db import DocumentChunkEntity
 
 CFG = Config()
 
@@ -68,6 +69,17 @@ class KnowledgeDocumentEntity(Model):
 
 
 class KnowledgeDocumentDao(BaseDao):
+    def create_document_with_chunks(
+        self, document: KnowledgeDocumentEntity, chunks: List[DocumentChunkEntity]
+    ) -> None:
+        """Publish a completed document and its chunks in one transaction."""
+        with self.session() as session:
+            session.add(document)
+            session.flush()
+            for chunk in chunks:
+                chunk.document_id = document.id
+            session.add_all(chunks)
+
     def create_knowledge_document(self, document: KnowledgeDocumentEntity):
         session = self.get_raw_session()
         knowledge_document = KnowledgeDocumentEntity(

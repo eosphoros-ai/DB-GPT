@@ -34,9 +34,10 @@ The service layer API refers to the API exposed on port 5670 after starting the 
 - Chat API
 - Editor API
 - LLM Manage API
-- Agent API
 - AWEL API
 - Model API
+
+The legacy Agent plugin market and its six management endpoints have been removed. The server no longer loads plugin ZIP files at startup. DBGPTS and expert suites keep their existing APIs.
 
 :::info
 Note: After starting the webserver, open http://127.0.0.1:5670/docs to view details
@@ -60,7 +61,6 @@ import TabItem from '@theme/TabItem';
     {label: 'Editor API', value: 'editorapi'},
     {label: 'Model API', value: 'modelapi'},
     {label: 'LLM Manage API', value: 'llmanageapi'},
-    {label: 'Agent API', value: 'agentapi'},
     {label: 'AWEL API', value: 'awelapi'},
   ]}>
   <TabItem value="chatapi">    
@@ -130,19 +130,6 @@ import TabItem from '@theme/TabItem';
     api/worker/models/shutdown
     api/controller/models
     api/controller/heartbeat
-  ```
-  </TabItem>
-  <TabItem value="agentapi">   
-    
-  Agent API Lists
-
-  ```python
-    api/v1/agent/hub/update
-    api/v1/agent/query
-    api/v1/agent/my
-    api/v1/agent/install
-    api/v1/agent/uninstall
-    api/v1/personal/agent/upload
   ```
   </TabItem>
   <TabItem value="awelapi">   

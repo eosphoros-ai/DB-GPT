@@ -49,7 +49,11 @@ from dbgpt_app.openapi.api_view_model import (
 from dbgpt_app.scene import BaseChat, ChatFactory, ChatParam, ChatScene
 from dbgpt_serve.agent.db.gpts_app import UserRecentAppsDao, adapt_native_app_model
 from dbgpt_serve.core import blocking_func_to_async
-from dbgpt_serve.datasource.manages.db_conn_info import DBConfig, DbTypeInfo
+from dbgpt_serve.datasource.manages.db_conn_info import (
+    MASKED_PASSWORD,
+    DBConfig,
+    DbTypeInfo,
+)
 from dbgpt_serve.datasource.service.db_summary_client import DBSummaryClient
 from dbgpt_serve.flow.service.service import Service as FlowService
 from dbgpt_serve.utils.auth import UserRequest, get_user_from_headers
@@ -76,27 +80,22 @@ def _authorize_local_user_file(conv_uid: str, file_key: str, user_id: str) -> st
     safe_user = _resolve_user_id(user_id)
     owner_root = Path(_resolve_upload_dir(str(upload_work_dir()), safe_user)).resolve()
     resolved = Path(file_key).resolve()
-    try:
-        resolved.relative_to(owner_root)
-        authorized = True
-    except ValueError:
-        authorized = False
+    authorized = resolved.is_relative_to(owner_root)
     if (
         not authorized
         and conv_uid
-        and not any(c in conv_uid for c in ("/", "\\"))
+        and not any(c in conv_uid for c in ("/", "\\", "\x00"))
         and conv_uid not in {".", ".."}
     ):
         from dbgpt.configs.model_config import KNOWLEDGE_UPLOAD_ROOT_PATH
 
-        conversation = ChatHistoryDao().get_by_uid(conv_uid)
-        if conversation is not None and conversation.user_name == safe_user:
-            legacy_root = (Path(KNOWLEDGE_UPLOAD_ROOT_PATH) / conv_uid).resolve()
-            try:
-                resolved.relative_to(legacy_root)
-                authorized = True
-            except ValueError:
-                pass
+        # Only the configured root is trusted, not a symlink named after a chat.
+        legacy_root = Path(KNOWLEDGE_UPLOAD_ROOT_PATH).resolve() / conv_uid
+        if resolved.is_relative_to(legacy_root):
+            conversation = ChatHistoryDao().get_by_uid(conv_uid)
+            authorized = (
+                conversation is not None and conversation.user_name == safe_user
+            )
     if not authorized or not resolved.is_file():
         from fastapi import HTTPException
 
@@ -224,7 +223,7 @@ async def db_connect_list(
     # 排除部分数据库不允许用户访问
     if results and len(results):
         results = [
-            d
+            {**d, "db_pwd": MASKED_PASSWORD} if d.get("db_pwd") else d
             for d in results
             if d.get("db_name") not in ["auth", "dbgpt", "test", "public"]
         ]

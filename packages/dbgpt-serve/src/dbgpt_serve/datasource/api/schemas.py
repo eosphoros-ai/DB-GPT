@@ -17,6 +17,9 @@ class DatasourceServeRequest(BaseModel):
     db_port: Optional[int] = Field(0, description="Database port.")
     db_user: Optional[str] = Field("", description="Database user.")
     db_pwd: Optional[str] = Field("", description="Database password.")
+    password_changed: bool = Field(
+        False, exclude=True, description="Treat a mask as a literal password."
+    )
     comment: Optional[str] = Field("", description="Comment for the database.")
     ext_config: Optional[Dict[str, Any]] = Field(
         None, description="Extra configuration for the datasource."
@@ -76,6 +79,9 @@ class DatasourceCreateRequest(BaseModel):
         None, description="Optional description of the datasource."
     )
     id: Optional[int] = Field(None, description="The datasource id")
+    password_changed: bool = Field(
+        False, exclude=True, description="Treat a mask as a literal password."
+    )
 
     class Config:
         json_schema_extra = {

@@ -5,13 +5,18 @@ and building Document objects with rich metadata for indexing.
 Also supports incremental sync via git diff.
 """
 
+import errno
 import hashlib
 import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
+from collections import deque
+from enum import Enum, auto
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Union
 
 from dbgpt.core import Document
@@ -71,6 +76,15 @@ SKIP_FILES = {
 }
 
 
+class _SkippedFile(Enum):
+    """Only a definitive exclusion or confirmed empty file can retire a path."""
+
+    FILTERED = auto()
+    EXCLUDED = auto()
+    UNREADABLE = auto()
+    EMPTY = auto()
+
+
 class GitRepoKnowledge(Knowledge):
     """Load Markdown and code files from a Git repository.
 
@@ -120,6 +134,8 @@ class GitRepoKnowledge(Knowledge):
         self._encoding = encoding
         self._clone_dir = None
         self._head_commit = None
+        self.excluded_links: Set[str] = set()
+        self.empty_paths: Set[str] = set()
         self._effective_skip_dirs = SKIP_DIRS | (extra_skip_dirs or set())
         self._extra_skip_extensions = extra_skip_extensions or set()
         self._include_dirs = include_dirs
@@ -271,31 +287,74 @@ class GitRepoKnowledge(Knowledge):
                 documents.append(doc)
         return documents
 
-    def _read_single_file(self, rel_path: str) -> Optional[Document]:
-        """Read a single file from clone dir and return a Document."""
-        abs_path = os.path.join(self._clone_dir, rel_path)
-        if not os.path.isfile(abs_path):
-            return None
+    def _read_single_file(self, rel_path: str) -> Union[Document, _SkippedFile]:
+        """Read a checkout entry, distinguishing policy decisions from I/O errors."""
+        rel_path = rel_path.replace("/", os.sep)
+        if not self.should_index_file(rel_path):
+            return _SkippedFile.FILTERED
 
         try:
-            with open(abs_path, encoding=self._encoding, errors="ignore") as f:
-                content = f.read()
-        except Exception as e:
-            logger.warning(f"Failed to read {rel_path}: {e}")
-            return None
+            root = Path(self._clone_dir).resolve(strict=True)
+            path = root / rel_path
+            try:
+                target = path.resolve(strict=True)
+            except (OSError, RuntimeError) as exc:
+                # Python 3.13+ raises ELOOP for a loop during strict resolution.
+                if isinstance(exc, OSError) and exc.errno not in (
+                    errno.ENOENT,
+                    errno.ELOOP,
+                ):
+                    raise
+                # A dangling or circular link differs from a missing checkout file.
+                if path.is_symlink():
+                    return _SkippedFile.EXCLUDED
+                raise
+            # Check the destination, but keep the alias as the document path.
+            if not target.is_relative_to(root):
+                return _SkippedFile.EXCLUDED
+            relative = str(target.relative_to(root))
+            if relative != rel_path and not self.should_index_file(relative):
+                return _SkippedFile.EXCLUDED
 
-        return self.build_document_from_content(rel_path, content)
+            checked = target.lstat()
+            if not stat.S_ISREG(checked.st_mode):
+                return _SkippedFile.EXCLUDED
+
+            with target.open(encoding=self._encoding) as f:
+                # Never read a replacement file swapped in after validation.
+                if not os.path.samestat(checked, os.fstat(f.fileno())):
+                    return _SkippedFile.UNREADABLE
+                try:
+                    content = f.read()
+                except UnicodeDecodeError:
+                    # Keep readable text as before, but never infer an empty
+                    # file from a decoder that discarded invalid bytes.
+                    f.seek(0)
+                    f.reconfigure(errors="ignore")
+                    content = f.read()
+                    if not content.strip():
+                        raise
+        except (OSError, LookupError, RuntimeError, ValueError) as e:
+            logger.warning(f"Failed to read {rel_path}: {e}")
+            return _SkippedFile.UNREADABLE
+
+        return self.build_document_from_content(rel_path, content) or _SkippedFile.EMPTY
 
     def _load(self) -> List[Document]:
         """Clone the git repo and load all supported files as Documents."""
         if not self._repo_url:
             raise ValueError("repo_url is required")
 
+        self.excluded_links.clear()
+        self.empty_paths.clear()
         self._clone_repo(shallow=True)
 
         # Scan all supported files
         documents = []
         for root, dirs, files in os.walk(self._clone_dir):
+            # os.walk puts links to directories in dirs, even when an alias
+            # previously pointed at a file. Validate them without descending.
+            files.extend(d for d in dirs if os.path.islink(os.path.join(root, d)))
             dirs[:] = [
                 d
                 for d in dirs
@@ -306,8 +365,14 @@ class GitRepoKnowledge(Knowledge):
                     os.path.join(root, filename), self._clone_dir
                 )
                 doc = self._read_single_file(rel_path)
-                if doc:
+                if isinstance(doc, Document):
                     documents.append(doc)
+                elif doc is _SkippedFile.EMPTY:
+                    self.empty_paths.add(rel_path)
+                elif doc is _SkippedFile.EXCLUDED and os.path.islink(
+                    os.path.join(root, filename)
+                ):
+                    self.excluded_links.add(rel_path)
 
         md_count = sum(
             1 for d in documents if d.metadata.get("file_type") == "markdown"
@@ -322,6 +387,65 @@ class GitRepoKnowledge(Knowledge):
         self._cleanup_clone()
         return documents
 
+    def _affected_links(self, changed: Set[str]) -> Set[str]:
+        """Find unchanged aliases that depend on a changed checkout entry."""
+        if not changed:
+            return set()
+        # Git stores a link's text, so a target-only edit never appears in the
+        # alias's diff. Read the index once without scanning regular file contents.
+        entries = subprocess.check_output(
+            ["git", "ls-files", "--stage", "-z"], cwd=self._clone_dir
+        )
+        links: Dict[Path, Path] = {}
+        for entry in entries.split(b"\0"):
+            if entry.startswith(b"120000 "):
+                path = Path(os.fsdecode(entry.partition(b"\t")[2]))
+                link = Path(self._clone_dir) / path
+                if link.is_symlink():
+                    links[path] = link.readlink()
+
+        if not links:
+            return set()
+        touched = {Path(name) for name in changed}
+        return {
+            str(alias)
+            for alias in links.keys() - touched
+            if self.should_index_file(str(alias))
+            and self._link_depends_on_change(alias, links, touched)
+        }
+
+    @staticmethod
+    def _link_depends_on_change(
+        alias: Path, links: Dict[Path, Path], changed: Set[Path]
+    ) -> bool:
+        # Follow only tracked links, including intermediate directory links.
+        # Resolving just the final path would miss retargets and dangling links.
+        pending = deque([alias.name])
+        parent = alias.parent
+        remaining: Dict[Path, int] = {}
+        while pending:
+            part = pending.popleft()
+            if part == "..":
+                if parent == Path("."):
+                    return False
+                parent = parent.parent
+                continue
+            path = parent / part
+            if path in changed:
+                return True
+            if path not in links:
+                parent = path
+                continue
+            if links[path].is_absolute():
+                return False
+            # A directory link may occur twice (dir/../dir/page.md). A cycle
+            # revisits the link without consuming any of the remaining path.
+            if path in remaining and len(pending) >= remaining[path]:
+                return False
+            remaining[path] = len(pending)
+            pending.extendleft(reversed(links[path].parts))
+        return False
+
     def load_incremental(self, last_commit: str) -> Optional[Dict]:
         """Load only changed files since last_commit using git diff.
 
@@ -329,7 +453,8 @@ class GitRepoKnowledge(Knowledge):
             last_commit: The commit SHA from the last sync.
 
         Returns:
-            Dict with keys: head_commit, added, modified, deleted.
+            Dict with head_commit, added, modified, deleted and unreadable paths.
+            Retry unreadable changes before advancing the sync checkpoint.
             Returns None if git diff fails (caller should fall back to full load).
         """
         if not self._repo_url:
@@ -340,54 +465,71 @@ class GitRepoKnowledge(Knowledge):
 
         # Run git diff to find changed files
         diff_result = subprocess.run(
-            ["git", "diff", "--name-status", last_commit, "HEAD"],
+            ["git", "diff", "--name-status", "-z", last_commit, "HEAD"],
             cwd=self._clone_dir,
             capture_output=True,
-            text=True,
         )
 
         if diff_result.returncode != 0:
             logger.warning(
                 f"git diff failed (commit {last_commit} not reachable?): "
-                f"{diff_result.stderr}"
+                f"{os.fsdecode(diff_result.stderr)}"
             )
             self._cleanup_clone()
             return None
 
-        # Parse diff output
+        # NUL separators preserve non-ASCII paths, whitespace and rename pairs.
         added = []
         modified = []
         deleted = []
-
-        for line in diff_result.stdout.strip().split("\n"):
-            if not line.strip():
+        unreadable = []
+        updates: Dict[str, tuple[str, str]] = {}
+        entries = iter(os.fsdecode(diff_result.stdout).split("\0"))
+        for status in entries:
+            if not status:
+                break
+            change = status[0]
+            original = next(entries).replace("/", os.sep)
+            path = original
+            if change in ("R", "C"):
+                path = next(entries).replace("/", os.sep)
+            if change == "D":
+                # A previous sync may have used different filters. The service
+                # checks whether this exact path belongs to the source branch.
+                deleted.append(original)
                 continue
-            parts = line.split("\t", 1)
-            if len(parts) != 2:
+            if change not in ("A", "C", "M", "R", "T"):
                 continue
-            status, file_path = parts
+            updates[path] = (change, original)
 
-            # Normalize status (R100 → R, etc.)
-            status_char = status[0]
+        changed = set(deleted) | set(updates)
+        changed.update(old for change, old in updates.values() if change == "R")
+        try:
+            for alias in sorted(self._affected_links(changed)):
+                updates[alias] = ("M", alias)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            # A full scan cannot reconstruct confirmed Git deletions. Keep the
+            # checkpoint and retry this diff when its dependencies are readable.
+            logger.warning("Could not inspect Git links: %s", exc)
+            unreadable.extend(sorted(changed))
+            updates.clear()
+            deleted.clear()
 
-            if status_char == "D":
-                ext = os.path.splitext(file_path)[1].lower()
-                path_parts = file_path.split("/")
-                if any(p.startswith(".") for p in path_parts):
-                    continue
-                if ext in SCAN_EXTENSIONS:
-                    deleted.append(file_path)
-            elif status_char in ("A", "M", "R"):
-                # For renames, file_path may contain old\tnew
-                if status_char == "R" and "\t" in file_path:
-                    _, file_path = file_path.split("\t", 1)
-
-                doc = self._read_single_file(file_path)
-                if doc:
-                    if status_char == "A":
-                        added.append(doc)
-                    else:
-                        modified.append(doc)
+        for path, (change, original) in updates.items():
+            doc = self._read_single_file(path)
+            if doc is _SkippedFile.UNREADABLE:
+                unreadable.append(path)
+                continue
+            if change == "R" or (
+                change in ("M", "T")
+                and doc in (_SkippedFile.EXCLUDED, _SkippedFile.EMPTY)
+            ):
+                deleted.append(original)
+            if isinstance(doc, Document):
+                if change in ("A", "C"):
+                    added.append(doc)
+                else:
+                    modified.append(doc)
 
         logger.info(
             f"Incremental diff from {last_commit[:8]}..{self._head_commit[:8]}: "
@@ -401,6 +543,7 @@ class GitRepoKnowledge(Knowledge):
             "added": added,
             "modified": modified,
             "deleted": deleted,
+            "unreadable": unreadable,
         }
 
     @classmethod

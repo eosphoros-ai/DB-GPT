@@ -1,6 +1,8 @@
+import glob
 import io
 import logging
 import os
+from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, NamedTuple, Optional
 
 import chardet
@@ -109,9 +111,13 @@ def read_from_df(
     file_name: str,
     table_name: str,
 ):
-    file_client = FileClient()
-    file_info = file_client.read_file(conv_uid=None, file_key=file_path)
+    file_info = FileClient().read_file(conv_uid=None, file_key=file_path)
+    return _import_with_pandas(db, file_info, file_name, table_name)
 
+
+def _import_with_pandas(
+    db: "DuckDBPyConnection", file_info: bytes, file_name: str, table_name: str
+) -> str:
     result = chardet.detect(file_info)
     encoding = result["encoding"]
     confidence = result["confidence"]
@@ -121,21 +127,21 @@ def read_from_df(
         f"(Confidence: {confidence})"
     )
     # read excel file
-    if file_name.endswith(".xlsx") or file_name.endswith(".xls"):
-        df_tmp = pd.read_excel(file_info, index_col=False)
+    if file_name.lower().endswith((".xlsx", ".xls")):
+        df_tmp = pd.read_excel(io.BytesIO(file_info), index_col=False)
         df = pd.read_excel(
-            file_info,
+            io.BytesIO(file_info),
             index_col=False,
             converters={i: csv_colunm_foramt for i in range(df_tmp.shape[1])},
         )
-    elif file_name.endswith(".csv"):
+    elif file_name.lower().endswith(".csv"):
         df_tmp = pd.read_csv(
-            file_info if isinstance(file_info, str) else io.BytesIO(file_info),
+            io.BytesIO(file_info),
             index_col=False,
             encoding=encoding,
         )
         df = pd.read_csv(
-            file_info if isinstance(file_info, str) else io.BytesIO(file_info),
+            io.BytesIO(file_info),
             index_col=False,
             encoding=encoding,
             converters={i: csv_colunm_foramt for i in range(df_tmp.shape[1])},
@@ -170,12 +176,21 @@ def read_from_df(
                     print("Can't transform column: " + column_name)
 
     df = df.rename(columns=lambda x: x.strip().replace(" ", "_"))
-    # write data in duckdb
-    db.register("temp_df_table", df)
     # The table is explicitly created due to the issue at
     # https://github.com/eosphoros-ai/DB-GPT/issues/2437.
-    db.execute(f"CREATE TABLE {table_name} AS SELECT * FROM temp_df_table")
+    db.from_df(df).create(table_name)
     return table_name
+
+
+_FILE_READERS = {
+    ".csv": "read_csv_auto",
+    ".csv.gz": "read_csv_auto",
+    ".tsv": "read_csv_auto",
+    ".xlsx": "read_xlsx",
+    ".json": "read_json_auto",
+    ".jsonl": "read_json_auto",
+    ".parquet": "read_parquet",
+}
 
 
 def read_direct(
@@ -184,42 +199,36 @@ def read_direct(
     file_name: str,
     table_name: str,
 ):
-    try:
-        # Try to import data automatically, It will automatically detect from the file
-        # extension
-        db.sql(f"create table {table_name} as SELECT * FROM '{file_path}'")
-        return
-    except Exception as e:
-        logger.warning(f"Error while reading file: {str(e)}")
-    file_extension = os.path.splitext(file_path)[1]
-    load_params = {}
-    if file_extension == ".csv":
-        load_func = "read_csv"
-        load_params = {}
-    elif file_extension == ".xlsx":
-        load_func = "read_xlsx"
-        load_params["empty_as_varchar"] = "true"
-        load_params["ignore_errors"] = "true"
-    elif file_extension == ".xls":
-        return read_from_df(db, file_path, file_name, table_name)
-    elif file_extension == ".json":
-        load_func = "read_json_auto"
-    elif file_extension == ".parquet":
-        load_func = "read_parquet"
-    else:
+    """Import a single local file already resolved and authorized by ChatExcel."""
+    file_extension = os.path.splitext(file_path)[1].lower()
+    if file_path.lower().endswith(".csv.gz"):
+        file_extension = ".csv.gz"
+    reader = _FILE_READERS.get(file_extension)
+    if not reader and file_extension != ".xls":
         raise ValueError(f"Unsupported file format: {file_extension}")
 
-    func_args = ", ".join([f"{k}={v}" for k, v in load_params.items()])
-    if func_args:
-        from_exp = f"FROM {load_func}('{file_path}', {func_args})"
-    else:
-        from_exp = f"FROM {load_func}('{file_path}')"
-    load_sql = f"create table {table_name} as SELECT * {from_exp}"
-    try:
-        db.sql(load_sql)
-    except Exception as e:
-        logger.warning(f"Error while reading file: {str(e)}")
-        return read_from_df(db, file_path, file_name, table_name)
+    # DuckDB expands globs even in bound paths. Read only the selected file.
+    path = glob.escape(file_path)
+    if reader:
+        try:
+            db.table_function(reader, [path]).create(table_name)
+            return
+        except duckdb.Error as exc:
+            if file_extension not in (".csv", ".xlsx"):
+                raise
+            logger.warning("Error while reading file: %s", exc)
+
+    if file_extension == ".xlsx":
+        try:
+            db.sql(
+                "SELECT * FROM read_xlsx(?, empty_as_varchar=true, ignore_errors=true)",
+                params=[path],
+            ).create(table_name)
+            return
+        except duckdb.Error as exc:
+            logger.warning("Error while reading Excel file: %s", exc)
+    # The same authorized upload may live outside the legacy FileClient root.
+    return _import_with_pandas(db, Path(file_path).read_bytes(), file_name, table_name)
 
 
 class ExcelReader:
@@ -261,12 +270,34 @@ class ExcelReader:
         else:
             curr_table = self.table_name
 
+        if read_type == "direct":
+            # Both fresh and cached chats query materialized tables from here on.
+            self.db.execute("SET enable_external_access = false")
+
         if show_columns:
             # Print table schema
             result = self.db.sql(f"DESCRIBE {curr_table}")
             columns = result.fetchall()
             for column in columns:
                 print(column)
+
+    def has_analysis_table(self) -> bool:
+        """Check the materialized table, not just the database file."""
+        return (self.table_name,) in self.db.execute("SHOW TABLES").fetchall()
+
+    def restore_analysis_table(self, aliases: Dict[str, str]) -> None:
+        """Rebuild from this upload without another model call or chat turn."""
+        source = self.db.table(self.temp_table_name)
+        # Never drop a new column or apply an old mapping to a changed schema.
+        unique_names = {name.casefold() for name in aliases.values()}
+        if aliases.keys() == set(source.columns) and len(unique_names) == len(aliases):
+            source = source.project(
+                *[
+                    duckdb.ColumnExpression(self.temp_table_name, column).alias(alias)
+                    for column, alias in aliases.items()
+                ]
+            )
+        source.create(self.table_name)
 
     def close(self):
         if self.db:
