@@ -446,3 +446,28 @@ CREATE TABLE IF NOT EXISTS `dbgpt_serve_model_provider_config` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_provider_config_provider` (`provider`)
 ) ENGINE=InnoDB AUTO_INCREMENT=1 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Model provider configuration table';
+
+-- Repair gpts_messages.trace_id on existing v0.8.3 installations by selecting
+-- the metadata database and running only this block. The first message write
+-- may already have added the column without its index.
+SET @trace_ddl = IF(
+  EXISTS (SELECT 1 FROM information_schema.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'gpts_messages'
+            AND COLUMN_NAME = 'trace_id'),
+  'SELECT 1',
+  'ALTER TABLE `gpts_messages` ADD COLUMN `trace_id` varchar(64) DEFAULT NULL'
+);
+PREPARE trace_stmt FROM @trace_ddl;
+EXECUTE trace_stmt;
+DEALLOCATE PREPARE trace_stmt;
+
+SET @trace_ddl = IF(
+  EXISTS (SELECT 1 FROM information_schema.STATISTICS
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'gpts_messages'
+            AND INDEX_NAME = 'ix_gpts_messages_trace_id'),
+  'SELECT 1',
+  'ALTER TABLE `gpts_messages` ADD INDEX `ix_gpts_messages_trace_id` (`trace_id`)'
+);
+PREPARE trace_stmt FROM @trace_ddl;
+EXECUTE trace_stmt;
+DEALLOCATE PREPARE trace_stmt;

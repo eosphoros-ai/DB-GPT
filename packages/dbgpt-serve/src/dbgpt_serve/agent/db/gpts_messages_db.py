@@ -17,6 +17,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.mysql import LONGTEXT
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
 
 from dbgpt.agent.util.conv_utils import parse_conv_id
 from dbgpt.storage.metadata import BaseDao, Model, ensure_column
@@ -93,15 +94,18 @@ class GptsMessagesEntity(Model):
 
 
 class GptsMessagesDao(BaseDao):
-    def append(self, entity: dict):
-        # Lightweight additive migration: ensure trace_id exists on existing DBs
-        # (create_all won't add columns to existing tables). Run-once & idempotent.
+    def _message_session(self) -> Session:
+        # Agent initialization reads full messages before the first append.
+        # Check legacy tables before either operation opens a transaction.
         ensure_column(
             self._db_manager,
             GptsMessagesEntity.__tablename__,
             GptsMessagesEntity.trace_id,
         )
-        session = self.get_raw_session()
+        return self.get_raw_session()
+
+    def append(self, entity: dict):
+        session = self._message_session()
         kwargs = dict(
             conv_id=entity.get("conv_id"),
             sender=entity.get("sender"),
@@ -145,7 +149,7 @@ class GptsMessagesDao(BaseDao):
     def get_by_agent(
         self, conv_id: str, agent: str
     ) -> Optional[List[GptsMessagesEntity]]:
-        session = self.get_raw_session()
+        session = self._message_session()
         real_conv_id, _ = parse_conv_id(conv_id)
         gpts_messages = session.query(GptsMessagesEntity)
         if agent:
@@ -173,7 +177,7 @@ class GptsMessagesDao(BaseDao):
         return sorted_results
 
     def get_by_conv_id(self, conv_id: str) -> Optional[List[GptsMessagesEntity]]:
-        session = self.get_raw_session()
+        session = self._message_session()
         gpts_messages = session.query(GptsMessagesEntity)
         if conv_id:
             gpts_messages = gpts_messages.filter(GptsMessagesEntity.conv_id == conv_id)
@@ -188,7 +192,7 @@ class GptsMessagesDao(BaseDao):
         agent2: str,
         current_goal: Optional[str] = None,
     ) -> Optional[List[GptsMessagesEntity]]:
-        session = self.get_raw_session()
+        session = self._message_session()
         gpts_messages = session.query(GptsMessagesEntity)
         if agent1 and agent2:
             gpts_messages = gpts_messages.filter(
@@ -214,7 +218,7 @@ class GptsMessagesDao(BaseDao):
         return result
 
     def get_last_message(self, conv_id: str) -> Optional[GptsMessagesEntity]:
-        session = self.get_raw_session()
+        session = self._message_session()
         gpts_messages = session.query(GptsMessagesEntity)
         if conv_id:
             gpts_messages = gpts_messages.filter(
