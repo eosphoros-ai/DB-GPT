@@ -1,7 +1,7 @@
 """DuckDB connector."""
 
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Optional, Type
+from typing import Any, Dict, Iterable, List, Optional, Type
 
 from sqlalchemy import create_engine, text
 
@@ -110,24 +110,29 @@ class DuckDbConnector(RDBMSConnector):
 
     def table_simple_info(self) -> Iterable[str]:
         """Get table simple info."""
-        _tables_sql = """
-                SELECT name FROM sqlite_master WHERE type='table'
-            """
+        _sql = """
+            SELECT t.table_name, c.column_name
+            FROM duckdb_tables() AS t
+            JOIN duckdb_columns() AS c
+              ON t.database_name = c.database_name
+             AND t.schema_name = c.schema_name
+             AND t.table_name = c.table_name
+            WHERE NOT t.internal
+              AND NOT c.internal
+              AND t.database_name = current_database()
+              AND t.schema_name = COALESCE(
+                  CAST(:schema_name AS VARCHAR),
+                  current_schema()
+              )
+            ORDER BY t.table_oid, c.column_index
+        """
         with self.session_scope() as session:
-            cursor = session.execute(text(_tables_sql))
-            tables_results = cursor.fetchall()
-            results = []
-            for row in tables_results:
-                table_name = row[0]
-                _sql = f"""
-                    PRAGMA  table_info({table_name})
-                """
-                cursor_colums = session.execute(text(_sql))
-                colum_results = cursor_colums.fetchall()
-                table_colums = []
-                for row_col in colum_results:
-                    field_info = list(row_col)
-                    table_colums.append(field_info[1])
-
-                results.append(f"{table_name}({','.join(table_colums)});")
-            return results
+            cursor = session.execute(text(_sql), {"schema_name": self._schema or None})
+            rows = cursor.fetchall()
+        table_columns: Dict[str, List[str]] = {}
+        for table_name, column_name in rows:
+            table_columns.setdefault(table_name, []).append(column_name)
+        return [
+            f"{table_name}({','.join(columns)});"
+            for table_name, columns in table_columns.items()
+        ]
