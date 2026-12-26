@@ -116,6 +116,106 @@ def test_incremental_sync_checks_new_and_retargeted_links(repo, tmp_path):
     assert set(changes["deleted"]) == {os.path.join("docs", "guide.md"), "old.py"}
 
 
+@pytest.mark.parametrize("action", ["update", "delete", "empty", "restore", "rename"])
+def test_incremental_revisits_only_aliases_of_changed_targets(repo, action):
+    (repo / "docs/副本.md").symlink_to("guide.md")
+    (repo / "other.md").write_text("Other", encoding="utf-8")
+    (repo / "unrelated.md").symlink_to("other.md")
+    target = repo / "README.md"
+    if action == "restore":
+        target.unlink()
+    _commit(repo)
+    previous = _git(repo, "rev-parse", "HEAD")
+    if action == "delete":
+        target.unlink()
+    elif action == "rename":
+        target.rename(repo / "renamed.md")
+    else:
+        target.write_text(" \n" if action == "empty" else "New", encoding="utf-8")
+    _commit(repo)
+
+    changes = GitRepoKnowledge(repo_url=repo.as_uri()).load_incremental(previous)
+
+    paths = {
+        "README.md",
+        os.path.join("docs", "guide.md"),
+        os.path.join("docs", "副本.md"),
+    }
+    updated = changes["added"] + changes["modified"]
+    assert not changes["unreadable"]
+    if action in ("delete", "empty", "rename"):
+        expected = ["renamed.md"] if action == "rename" else []
+        assert [d.metadata["file_path"] for d in updated] == expected
+        assert set(changes["deleted"]) == paths
+    else:
+        assert not changes["deleted"]
+        assert len(updated) == len(paths)
+        assert {d.metadata["file_path"]: d.content for d in updated} == {
+            path: "New" for path in paths
+        }
+
+
+def test_incremental_revisits_aliases_when_intermediate_link_changes(repo):
+    (repo / "copy.md").symlink_to("docs/guide.md")
+    (repo / "other.md").write_text("Other", encoding="utf-8")
+    (repo / "unrelated.md").symlink_to("other.md")
+    _commit(repo)
+    previous = _git(repo, "rev-parse", "HEAD")
+    (repo / "docs/guide.md").unlink()
+    (repo / "docs/guide.md").symlink_to("../other.md")
+    _commit(repo)
+
+    changes = GitRepoKnowledge(repo_url=repo.as_uri()).load_incremental(previous)
+
+    assert {d.metadata["file_path"]: d.content for d in changes["modified"]} == {
+        os.path.join("docs", "guide.md"): "Other",
+        "copy.md": "Other",
+    }
+    assert not changes["deleted"]
+
+
+def test_incremental_link_through_directory_respects_filters_and_cycles(repo):
+    (repo / "pages").mkdir()
+    (repo / "jump").symlink_to("pages", target_is_directory=True)
+    (repo / "alias.md").symlink_to("jump/page.md")
+    (repo / "repeat.md").symlink_to("jump/../jump/page.md")
+    (repo / "docs/filtered.md").symlink_to("../jump/page.md")
+    (repo / "loop.md").symlink_to("loop.md")
+    target = repo / "pages/page.md"
+    target.write_text("Before", encoding="utf-8")
+    _commit(repo)
+    previous = _git(repo, "rev-parse", "HEAD")
+    target.write_text("After", encoding="utf-8")
+    _commit(repo)
+
+    changes = GitRepoKnowledge(
+        repo_url=repo.as_uri(), extra_skip_dirs={"docs"}
+    ).load_incremental(previous)
+
+    assert not changes["deleted"] and not changes["unreadable"]
+    assert {d.metadata["file_path"]: d.content for d in changes["modified"]} == {
+        os.path.join("pages", "page.md"): "After",
+        "alias.md": "After",
+        "repeat.md": "After",
+    }
+
+
+def test_incremental_retries_diff_if_link_inspection_fails(repo, monkeypatch):
+    _commit(repo)
+    previous = _git(repo, "rev-parse", "HEAD")
+    (repo / "README.md").unlink()
+    _commit(repo)
+
+    def fail_readlink(path):
+        raise PermissionError("Temporary read failure")
+
+    monkeypatch.setattr(Path, "readlink", fail_readlink)
+    changes = GitRepoKnowledge(repo_url=repo.as_uri()).load_incremental(previous)
+
+    assert changes["unreadable"] == ["README.md"]
+    assert not changes["deleted"]
+
+
 def test_incremental_retires_only_previous_paths_rejected_by_policy(repo):
     (repo / "keep.md").write_text("Keep me", encoding="utf-8")
     (repo / "旧文档.md").write_text("Previous content", encoding="utf-8")
@@ -151,7 +251,7 @@ def test_incremental_does_not_delete_on_read_error(repo, monkeypatch):
     monkeypatch.setattr(Path, "open", fail_read)
     changes = GitRepoKnowledge(repo_url=repo.as_uri()).load_incremental(previous)
     assert changes["deleted"] == []
-    assert changes["unreadable"] == ["README.md"]
+    assert set(changes["unreadable"]) == {"README.md", os.path.join("docs", "guide.md")}
 
 
 def test_incremental_retires_only_files_confirmed_empty(repo):

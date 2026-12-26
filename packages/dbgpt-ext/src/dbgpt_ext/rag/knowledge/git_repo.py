@@ -14,6 +14,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+from collections import deque
 from enum import Enum, auto
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Union
@@ -386,6 +387,65 @@ class GitRepoKnowledge(Knowledge):
         self._cleanup_clone()
         return documents
 
+    def _affected_links(self, changed: Set[str]) -> Set[str]:
+        """Find unchanged aliases that depend on a changed checkout entry."""
+        if not changed:
+            return set()
+        # Git stores a link's text, so a target-only edit never appears in the
+        # alias's diff. Read the index once without scanning regular file contents.
+        entries = subprocess.check_output(
+            ["git", "ls-files", "--stage", "-z"], cwd=self._clone_dir
+        )
+        links: Dict[Path, Path] = {}
+        for entry in entries.split(b"\0"):
+            if entry.startswith(b"120000 "):
+                path = Path(os.fsdecode(entry.partition(b"\t")[2]))
+                link = Path(self._clone_dir) / path
+                if link.is_symlink():
+                    links[path] = link.readlink()
+
+        if not links:
+            return set()
+        touched = {Path(name) for name in changed}
+        return {
+            str(alias)
+            for alias in links.keys() - touched
+            if self.should_index_file(str(alias))
+            and self._link_depends_on_change(alias, links, touched)
+        }
+
+    @staticmethod
+    def _link_depends_on_change(
+        alias: Path, links: Dict[Path, Path], changed: Set[Path]
+    ) -> bool:
+        # Follow only tracked links, including intermediate directory links.
+        # Resolving just the final path would miss retargets and dangling links.
+        pending = deque([alias.name])
+        parent = alias.parent
+        remaining: Dict[Path, int] = {}
+        while pending:
+            part = pending.popleft()
+            if part == "..":
+                if parent == Path("."):
+                    return False
+                parent = parent.parent
+                continue
+            path = parent / part
+            if path in changed:
+                return True
+            if path not in links:
+                parent = path
+                continue
+            if links[path].is_absolute():
+                return False
+            # A directory link may occur twice (dir/../dir/page.md). A cycle
+            # revisits the link without consuming any of the remaining path.
+            if path in remaining and len(pending) >= remaining[path]:
+                return False
+            remaining[path] = len(pending)
+            pending.extendleft(reversed(links[path].parts))
+        return False
+
     def load_incremental(self, last_commit: str) -> Optional[Dict]:
         """Load only changed files since last_commit using git diff.
 
@@ -423,6 +483,7 @@ class GitRepoKnowledge(Knowledge):
         modified = []
         deleted = []
         unreadable = []
+        updates: Dict[str, tuple[str, str]] = {}
         entries = iter(os.fsdecode(diff_result.stdout).split("\0"))
         for status in entries:
             if not status:
@@ -439,7 +500,22 @@ class GitRepoKnowledge(Knowledge):
                 continue
             if change not in ("A", "C", "M", "R", "T"):
                 continue
+            updates[path] = (change, original)
 
+        changed = set(deleted) | set(updates)
+        changed.update(old for change, old in updates.values() if change == "R")
+        try:
+            for alias in sorted(self._affected_links(changed)):
+                updates[alias] = ("M", alias)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            # A full scan cannot reconstruct confirmed Git deletions. Keep the
+            # checkpoint and retry this diff when its dependencies are readable.
+            logger.warning("Could not inspect Git links: %s", exc)
+            unreadable.extend(sorted(changed))
+            updates.clear()
+            deleted.clear()
+
+        for path, (change, original) in updates.items():
             doc = self._read_single_file(path)
             if doc is _SkippedFile.UNREADABLE:
                 unreadable.append(path)
