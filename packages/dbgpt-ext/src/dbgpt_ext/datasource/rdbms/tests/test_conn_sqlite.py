@@ -6,6 +6,7 @@ import os
 import tempfile
 
 import pytest
+from sqlalchemy.dialects import mysql
 
 from dbgpt_ext.datasource.rdbms.conn_sqlite import SQLiteConnector
 
@@ -102,9 +103,78 @@ def test_query_ex(db):
     assert result == [1]
 
 
-def test_convert_sql_write_to_select(db):
-    # TODO
-    pass
+def test_colon_in_a_value_is_not_a_parameter(db):
+    db.run("CREATE TABLE notes (body TEXT DEFAULT ':new');")
+    db.run("INSERT INTO notes (body) VALUES (':urgent')")
+    sql = "SELECT body FROM notes WHERE body LIKE '%:urgent%'"
+
+    assert db.run(sql) == [("body",), (":urgent",)]
+    assert db.query_ex(sql) == (["body"], [(":urgent",)])
+
+
+@pytest.mark.parametrize("value", ['{"done":true}', "a::b", ":a:b", "12:30", ":"])
+def test_colons_reach_the_database_unchanged(db, value):
+    assert db.run(f"SELECT '{value}' AS v") == [("v",), (value,)]
+    assert db.query_ex(f"SELECT '{value}' AS v") == (["v"], [(value,)])
+
+
+def test_query_ex_keeps_parameters_and_colons_the_caller_escaped(db):
+    sql = r"SELECT '\:urgent' AS label"
+
+    assert db.query_ex(sql) == (["label"], [(":urgent",)])
+    assert db.query_ex(f"{sql}, :day AS day", params={"day": 7}) == (
+        ["label", "day"],
+        [(":urgent", 7)],
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "1",
+        """'{"Done":true,"x":"f(1)"}'""",
+        "'it''s late, go'",
+        '"Now, please"',
+        r"'a, b\'",
+        r"'C:\'",
+    ],
+)
+def test_convert_sql_write_to_select(db, value):
+    select_sql = db.convert_sql_write_to_select(
+        f"INSERT INTO notes (body, day) VALUES ({value}, '2')"
+    )
+
+    assert select_sql == f"SELECT * FROM notes WHERE body={value} AND day='2'"
+
+
+@pytest.mark.parametrize("value", [r"'it\'s late, go'", "'a\\\nb), go'"])
+def test_convert_sql_write_to_select_in_mysql(db, monkeypatch, value):
+    # A backslash escapes a quote in MySQL, but not in SQLite
+    monkeypatch.setattr(db._engine, "dialect", mysql.dialect())
+
+    select_sql = db.convert_sql_write_to_select(
+        f"INSERT INTO notes (body, day) VALUES ({value}, '2')"
+    )
+
+    assert select_sql == f"SELECT * FROM notes WHERE body={value} AND day='2'"
+
+
+@pytest.mark.parametrize("comment", ["", " /* 'note)' */"])
+def test_run_reads_back_a_value_ending_in_a_backslash(db, comment):
+    db.run("CREATE TABLE notes (body TEXT, day TEXT);")
+
+    result = db.run(rf"INSERT INTO notes (body, day) VALUES ('a, b\', 'c:\'){comment}")
+
+    assert result == [("body", "day"), ("a, b\\", "c:\\")]
+
+
+def test_run_reads_back_a_value_with_commas(db):
+    db.run("CREATE TABLE notes (body TEXT);")
+    body = '{"Done":true,"x":1}'
+
+    result = db.run(f"INSERT INTO notes (body) VALUES ('{body}')")
+
+    assert result == [("body",), (body,)]
 
 
 def test_get_grants(db):

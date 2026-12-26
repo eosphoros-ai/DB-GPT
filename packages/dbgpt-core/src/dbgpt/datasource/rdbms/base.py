@@ -33,6 +33,7 @@ from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
 from sqlalchemy.orm import scoped_session, sessionmaker
 from sqlalchemy.orm.session import Session
 from sqlalchemy.schema import CreateTable
+from sqlalchemy.sql.elements import TextClause
 
 from dbgpt.datasource.base import BaseConnector
 from dbgpt.util.i18n_utils import _
@@ -41,6 +42,15 @@ from dbgpt_ext.datasource.schema import DBType
 from ..parameter import BaseDatasourceParameters
 
 logger = logging.getLogger(__name__)
+
+
+def text_without_params(sql: str) -> TextClause:
+    """Wrap SQL that has no bind parameters in ``text()``.
+
+    ``text()`` reads ``:name`` as a parameter even inside a quoted value. Escaping the
+    colons, except those the caller already escaped, sends them as they are.
+    """
+    return text(re.sub(r"(?<!\\):", r"\\:", sql))
 
 
 def _format_index(index: sqlalchemy.engine.interfaces.ReflectedIndex) -> str:
@@ -437,11 +447,13 @@ class RDBMSConnector(BaseConnector):
         logger.info(f"Write[{write_sql}]")
         db_cache = self._engine.url.database
         with self.session_scope(commit=False) as session:
-            result = session.execute(text(write_sql))
+            result = session.execute(text_without_params(write_sql))
             session.commit()
             # TODO  Subsequent optimization of dynamically specified database submission
             #  loss target problem
-            session.execute(text(f"use `{db_cache}`"))
+            # Elsewhere `USE` would raise although the write is already saved
+            if self._is_like_mysql():
+                session.execute(text(f"use `{db_cache}`"))
             logger.info(f"SQL[{write_sql}], result:{result.rowcount}")
             return result.rowcount
 
@@ -458,7 +470,7 @@ class RDBMSConnector(BaseConnector):
         if not query:
             return result
         with self.session_scope() as session:
-            cursor = session.execute(text(query))
+            cursor = session.execute(text_without_params(query))
             if cursor.returns_rows:
                 if fetch == "all":
                     result = cursor.fetchall()
@@ -546,7 +558,7 @@ class RDBMSConnector(BaseConnector):
                 )
 
             try:
-                sql = text(query)
+                sql = text(query) if params else text_without_params(query)
 
                 if self.dialect == "sqlite" and (
                     timeout is not None or cancel_event is not None
@@ -704,7 +716,7 @@ class RDBMSConnector(BaseConnector):
                 "DDL execution determines whether to enable through configuration "
             )
             with self.session_scope(commit=False) as session:
-                cursor = session.execute(text(command))
+                cursor = session.execute(text_without_params(command))
                 if cursor.returns_rows:
                     result = cursor.fetchall()
                     field_names = tuple(i[0:] for i in cursor.keys())
@@ -744,6 +756,15 @@ class RDBMSConnector(BaseConnector):
             logger.warning(f"Run SQL command failed: {e}")
             return []
 
+    def _is_like_mysql(self) -> bool:
+        """Whether names are quoted with backticks, as in MySQL.
+
+        Such databases also have `USE`, and a backslash escapes a quote in their
+        strings. ClickHouse is one of them, and its connector has no engine.
+        """
+        engine = getattr(self, "_engine", None)
+        return engine is None or engine.dialect.identifier_preparer.initial_quote == "`"
+
     def convert_sql_write_to_select(self, write_sql: str) -> str:
         """Convert SQL write command to a SELECT command.
 
@@ -770,15 +791,27 @@ class RDBMSConnector(BaseConnector):
 
         # Handle according to command type
         if cmd_type == "insert":
+            # Quoted text can hold brackets and commas
+            if self._is_like_mysql():
+                quoted = r"""'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*\""""
+            else:
+                # PostgreSQL and DuckDB also have E'...', where a backslash escapes
+                escaped = r"(?<=\b[eE])'(?:\\[\s\S]|''|[^'\\])*'(?!')"
+                quoted = rf"""{escaped}|(?<!\b[eE])'[^']*'|"[^"]*\""""
             match = re.match(
-                r"insert\s+into\s+(\w+)\s*\(([^)]+)\)\s*values\s*\(([^)]+)\)",
-                write_sql.lower(),
+                r"insert\s+into\s+(\w+)\s*\(([^)]+)\)\s*values\s*"
+                rf"\(((?:{quoted}|[^'\")])+|[^)]+)\)",
+                write_sql,
+                re.IGNORECASE,
             )
             if match:
                 # Get the table name, columns, and values
                 table_name, columns, values = match.groups()
                 columns = columns.split(",")
-                values = values.split(",")
+                if values.count(",") < len(columns):
+                    values = values.split(",")
+                else:
+                    values = re.findall(rf"(?:{quoted}|[^,])+", values)
                 # Build the WHERE clause
                 where_clause = " AND ".join(
                     [
