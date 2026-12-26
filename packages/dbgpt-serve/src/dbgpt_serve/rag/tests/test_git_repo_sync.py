@@ -176,14 +176,15 @@ async def test_git_read_failure_keeps_data_and_checkpoint(sync_case):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fallback", [False, True])
-async def test_full_sync_retires_only_confirmed_excluded_links(
+async def test_full_sync_retires_only_excluded_links_and_confirmed_empty_files(
     sync_case, tmp_path, monkeypatch, fallback
 ):
     service, space, _, vectors = sync_case
     removed = add_guide(service, "repo", "main", "rejected")
+    empty = add_guide(service, "repo", "main", "empty", "empty.md")
     other = add_guide(service, "repo", "other", "other-branch")
     keep = []
-    for path in ("not-scanned.md", ".draft.md", "unreadable.md"):
+    for path in ("not-scanned.md", ".draft.md", "unreadable.md", "invalid.md"):
         keep.append(add_guide(service, "repo", "main", path, path))
 
     root = tmp_path / "checkout"
@@ -193,7 +194,9 @@ async def test_full_sync_retires_only_confirmed_excluded_links(
         (root / "guide.md").symlink_to("build/generated.md")
     except (OSError, NotImplementedError):
         pytest.skip("File symlinks are unavailable")
-    (root / ".draft.md").write_text("Draft", encoding="utf-8")
+    (root / ".draft.md").write_bytes(b"")
+    (root / "empty.md").write_bytes(b" \t\n")
+    (root / "invalid.md").write_bytes(b"\xff")
     (root / "unreadable.md").write_text("Retry later", encoding="utf-8")
 
     def checkout(knowledge, shallow):
@@ -219,8 +222,12 @@ async def test_full_sync_retires_only_confirmed_excluded_links(
         result = await sync._async_sync_repo("1", space, "repo")
     assert result["status"] == "completed"
     assert service._document_dao.document_by_id(removed) is None
+    assert service._document_dao.document_by_id(empty) is None
     assert all(service._document_dao.document_by_id(i) for i in [other, *keep])
-    vectors.delete_by_ids.assert_called_once_with("rejected")
+    assert sorted(call.args[0] for call in vectors.delete_by_ids.call_args_list) == [
+        "empty",
+        "rejected",
+    ]
 
 
 @pytest.mark.asyncio

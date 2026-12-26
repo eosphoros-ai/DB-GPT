@@ -76,7 +76,7 @@ SKIP_FILES = {
 
 
 class _SkippedFile(Enum):
-    """Only a definitive exclusion can retire a previously indexed path."""
+    """Only a definitive exclusion or confirmed empty file can retire a path."""
 
     FILTERED = auto()
     EXCLUDED = auto()
@@ -134,6 +134,7 @@ class GitRepoKnowledge(Knowledge):
         self._clone_dir = None
         self._head_commit = None
         self.excluded_links: Set[str] = set()
+        self.empty_paths: Set[str] = set()
         self._effective_skip_dirs = SKIP_DIRS | (extra_skip_dirs or set())
         self._extra_skip_extensions = extra_skip_extensions or set()
         self._include_dirs = include_dirs
@@ -318,11 +319,20 @@ class GitRepoKnowledge(Knowledge):
             if not stat.S_ISREG(checked.st_mode):
                 return _SkippedFile.EXCLUDED
 
-            with target.open(encoding=self._encoding, errors="ignore") as f:
+            with target.open(encoding=self._encoding) as f:
                 # Never read a replacement file swapped in after validation.
                 if not os.path.samestat(checked, os.fstat(f.fileno())):
                     return _SkippedFile.UNREADABLE
-                content = f.read()
+                try:
+                    content = f.read()
+                except UnicodeDecodeError:
+                    # Keep readable text as before, but never infer an empty
+                    # file from a decoder that discarded invalid bytes.
+                    f.seek(0)
+                    f.reconfigure(errors="ignore")
+                    content = f.read()
+                    if not content.strip():
+                        raise
         except (OSError, LookupError, RuntimeError, ValueError) as e:
             logger.warning(f"Failed to read {rel_path}: {e}")
             return _SkippedFile.UNREADABLE
@@ -335,6 +345,7 @@ class GitRepoKnowledge(Knowledge):
             raise ValueError("repo_url is required")
 
         self.excluded_links.clear()
+        self.empty_paths.clear()
         self._clone_repo(shallow=True)
 
         # Scan all supported files
@@ -355,6 +366,8 @@ class GitRepoKnowledge(Knowledge):
                 doc = self._read_single_file(rel_path)
                 if isinstance(doc, Document):
                     documents.append(doc)
+                elif doc is _SkippedFile.EMPTY:
+                    self.empty_paths.add(rel_path)
                 elif doc is _SkippedFile.EXCLUDED and os.path.islink(
                     os.path.join(root, filename)
                 ):
@@ -431,7 +444,10 @@ class GitRepoKnowledge(Knowledge):
             if doc is _SkippedFile.UNREADABLE:
                 unreadable.append(path)
                 continue
-            if change == "R" or (change in ("M", "T") and doc is _SkippedFile.EXCLUDED):
+            if change == "R" or (
+                change in ("M", "T")
+                and doc in (_SkippedFile.EXCLUDED, _SkippedFile.EMPTY)
+            ):
                 deleted.append(original)
             if isinstance(doc, Document):
                 if change in ("A", "C"):

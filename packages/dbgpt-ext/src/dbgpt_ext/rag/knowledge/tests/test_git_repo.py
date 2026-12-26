@@ -154,6 +154,26 @@ def test_incremental_does_not_delete_on_read_error(repo, monkeypatch):
     assert changes["unreadable"] == ["README.md"]
 
 
+def test_incremental_retires_only_files_confirmed_empty(repo):
+    for name in ("blank.md", "empty.py", "invalid.md", "mixed.md"):
+        (repo / name).write_text("Original", encoding="utf-8")
+    _commit(repo)
+    previous = _git(repo, "rev-parse", "HEAD")
+    (repo / "blank.md").write_bytes(b" \t\r\n")
+    (repo / "empty.py").write_bytes(b"")
+    (repo / "invalid.md").write_bytes(b"\xff\n")
+    (repo / "mixed.md").write_bytes(b"Readable\xff")
+    (repo / "new.md").write_bytes(b"")
+    _commit(repo)
+
+    changes = GitRepoKnowledge(repo_url=repo.as_uri()).load_incremental(previous)
+
+    assert set(changes["deleted"]) == {"blank.md", "empty.py"}
+    assert changes["unreadable"] == ["invalid.md"]
+    assert [doc.content for doc in changes["modified"]] == ["Readable"]
+    assert changes["added"] == []
+
+
 def test_incremental_keeps_valid_retarget_and_renamed_document(repo):
     (repo / "before.md").write_text("Other guide", encoding="utf-8")
     _commit(repo)

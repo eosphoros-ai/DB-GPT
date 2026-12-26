@@ -231,7 +231,11 @@ class GitRepoSyncService:
             )
 
             indexed_count, _ = await self._index_documents(
-                space, repo_url, branch, documents, git_knowledge.excluded_links
+                space,
+                repo_url,
+                branch,
+                documents,
+                git_knowledge.excluded_links | git_knowledge.empty_paths,
             )
             stats = {
                 "total_files": len(documents),
