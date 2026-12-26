@@ -1,8 +1,9 @@
 import hashlib
 import json
+from collections import Counter, defaultdict
 from copy import deepcopy
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from .models import (
     AnswerExecuteModel,
@@ -13,7 +14,9 @@ from .models import (
 
 
 def md5_list(values: List[str]) -> str:
-    s = ",".join([v if v is not None else "" for v in values])
+    # Serialize as a JSON list so the row count and the value boundaries are
+    # part of the hash: ["a,b"] and ["a", "b"] must not collide.
+    s = json.dumps([v if v is not None else "" for v in values], ensure_ascii=False)
     return hashlib.md5(s.encode("utf-8")).hexdigest()
 
 
@@ -56,22 +59,86 @@ def accurate_decimal(
     return out
 
 
-def sort_columns_by_key(
-    table: Dict[str, List[str]], sort_key: str
-) -> Dict[str, List[str]]:
-    if sort_key not in table:
-        raise ValueError(f"base col not exist: {sort_key}")
-    base = table[sort_key]
-    row_count = len(base)
-    for k, col in table.items():
-        if len(col) != row_count:
-            raise ValueError(f"col length diff: {k}")
-    indices = list(range(row_count))
-    indices.sort(key=lambda i: "" if base[i] is None else str(base[i]))
-    sorted_table = {}
-    for k in table.keys():
-        sorted_table[k] = [table[k][i] for i in indices]
-    return sorted_table
+# Upper bound on the column pairs tried for one unordered comparison. Real
+# results need about one try per column; only tables with many columns that hold
+# the same values in different rows can need more.
+MAX_COLUMN_MATCH_STEPS = 10000
+
+
+class ColumnMatchLimitError(Exception):
+    """The columns of two results are too ambiguous to match."""
+
+
+def contains_same_rows(std: List[List[str]], tgt: List[List[str]]) -> bool:
+    """Check if some target columns hold the standard rows, in any row order.
+
+    Each standard column is paired with its own target column. Rows are compared
+    on the paired columns only, so neither an extra target column nor the column
+    order can change the answer.
+
+    Raises:
+        ColumnMatchLimitError: If no answer is found within
+            ``MAX_COLUMN_MATCH_STEPS`` tries.
+    """
+    if not std or len({len(col) for col in std + tgt}) != 1:
+        return False
+
+    tgt_by_values = defaultdict(list)
+    for idx, col in enumerate(tgt):
+        tgt_by_values[tuple(sorted(col))].append(idx)
+    pairs = [(col, tgt_by_values.get(tuple(sorted(col)), [])) for col in std]
+    # Start with the columns that have the fewest candidates.
+    pairs.sort(key=lambda pair: len(pair[1]))
+    used = set()
+    steps = 0
+
+    def options(depth: int, std_rows: List[int], tgt_rows: List[int]):
+        """Yield each target column that can pair with the standard one at depth.
+
+        Two rows have the same number when they agree on all paired columns.
+        """
+        nonlocal steps
+        std_col, candidates = pairs[depth]
+        tried = set()
+        for idx in candidates:
+            tgt_col = tuple(tgt[idx])
+            if idx in used or tgt_col in tried:
+                continue
+            tried.add(tgt_col)
+            steps += 1
+            if steps > MAX_COLUMN_MATCH_STEPS:
+                raise ColumnMatchLimitError(
+                    f"no column match within {MAX_COLUMN_MATCH_STEPS} tries"
+                )
+            numbers: Dict[Tuple[int, str], int] = {}
+            next_std = [
+                numbers.setdefault(row, len(numbers)) for row in zip(std_rows, std_col)
+            ]
+            next_tgt = [
+                numbers.setdefault(row, len(numbers)) for row in zip(tgt_rows, tgt_col)
+            ]
+            if Counter(next_std) == Counter(next_tgt):
+                yield idx, next_std, next_tgt
+
+    # Depth-first search with its own stack, so a wide table does not reach
+    # Python's recursion limit. ``chosen`` holds the pick of each finished depth.
+    start = [0] * len(std[0])
+    stack = [options(0, start, start)]
+    chosen: List[int] = []
+    while stack:
+        if len(chosen) == len(stack):
+            used.discard(chosen.pop())
+        option = next(stack[-1], None)
+        if option is None:
+            stack.pop()
+            continue
+        if len(stack) == len(pairs):
+            return True
+        idx, next_std, next_tgt = option
+        used.add(idx)
+        chosen.append(idx)
+        stack.append(options(len(stack), next_std, next_tgt))
+    return False
 
 
 class DataCompareService:
@@ -92,6 +159,7 @@ class DataCompareService:
             return DataCompareResult.failed("leftResult is null")
 
         # 对每个标准答案都进行对比，只要包含了一个标准答案，即认为结果正确，否则结果错误
+        undecided: Optional[DataCompareResult] = None
         for std in cfg.standard_result:
             if not isinstance(std, dict):
                 continue
@@ -100,10 +168,17 @@ class DataCompareService:
             if cfg.order_by:
                 res = self._compare_ordered(std_fmt, cfg, tgt_fmt)
             else:
-                res = self._compare_unordered(std_fmt, cfg, tgt_fmt)
+                try:
+                    res = self._compare_unordered(std_fmt, cfg, tgt_fmt)
+                except ColumnMatchLimitError as e:
+                    # Undecided is not WRONG, but another standard may match.
+                    undecided = DataCompareResult.exception(
+                        f"compareResult Exception! {e}"
+                    )
+                    continue
             if res.compare_result == DataCompareResultEnum.RIGHT:
                 return res
-        return DataCompareResult.wrong("compareResult wrong!")
+        return undecided or DataCompareResult.wrong("compareResult wrong!")
 
     def _compare_ordered(
         self,
@@ -112,23 +187,21 @@ class DataCompareService:
         tgt: Dict[str, List[str]],
     ) -> DataCompareResult:
         try:
-            std_md5 = set()
-            for col_vals in std.values():
-                lst = ["" if v is None else str(v) for v in col_vals]
-                std_md5.add(md5_list(lst))
+            # Count the columns instead of collecting them in a set, so two
+            # equal standard columns need two matching target columns.
+            std_md5 = Counter(
+                md5_list(["" if v is None else str(v) for v in col_vals])
+                for col_vals in std.values()
+            )
+            tgt_md5 = Counter(
+                md5_list(["" if v is None else str(v) for v in col_vals])
+                for col_vals in tgt.values()
+            )
 
-            tgt_md5 = set()
-            for col_vals in tgt.values():
-                lst = ["" if v is None else str(v) for v in col_vals]
-                tgt_md5.add(md5_list(lst))
-
-            tgt_size = len(tgt_md5)
-            inter = tgt_md5.intersection(std_md5)
-
-            if tgt_size == len(inter) and tgt_size == len(std_md5):
+            if tgt_md5 == std_md5:
                 return DataCompareResult.right("compareResult success!")
 
-            if len(std_md5) == len(inter):
+            if not std_md5 - tgt_md5:
                 if cfg.strategy == "EXACT_MATCH":
                     return DataCompareResult.failed("compareResult failed!")
                 elif cfg.strategy == "CONTAIN_MATCH":
@@ -144,36 +217,15 @@ class DataCompareService:
         tgt: Dict[str, List[str]],
     ) -> DataCompareResult:
         try:
-            tgt_md5 = []
-            tgt_cols = []
-            for k, col_vals in tgt.items():
-                lst = ["" if v is None else str(v) for v in col_vals]
-                lst.sort()
-                tgt_md5.append(md5_list(lst))
-                tgt_cols.append(k)
-
-            for std_key, std_vals in std.items():
-                std_list = ["" if v is None else str(v) for v in std_vals]
-                std_list.sort()
-                std_md5 = md5_list(std_list)
-                if std_md5 not in tgt_md5:
-                    return DataCompareResult.wrong("compareResult wrong!")
-
-                idx = tgt_md5.index(std_md5)
-                tgt_key = tgt_cols[idx]
-
-                std_sorted = sort_columns_by_key(std, std_key)
-                tgt_sorted = sort_columns_by_key(tgt, tgt_key)
-
-                ordered_cfg = DataCompareStrategyConfig(
-                    strategy=cfg.strategy,
-                    order_by=True,
-                    standard_result=cfg.standard_result,
-                )
-                res = self._compare_ordered(std_sorted, ordered_cfg, tgt_sorted)
-                if res.compare_result == DataCompareResultEnum.RIGHT:
-                    return res
+            std_cols = [["" if v is None else str(v) for v in c] for c in std.values()]
+            tgt_cols = [["" if v is None else str(v) for v in c] for c in tgt.values()]
+            if contains_same_rows(std_cols, tgt_cols):
+                if len(std_cols) == len(tgt_cols) or cfg.strategy == "CONTAIN_MATCH":
+                    return DataCompareResult.right("compareResult success!")
+                return DataCompareResult.failed("compareResult failed!")
             return DataCompareResult.wrong("compareResult wrong!")
+        except ColumnMatchLimitError:
+            raise
         except Exception as e:
             return DataCompareResult.exception(f"compareResult Exception! {e}")
 
