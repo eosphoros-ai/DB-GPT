@@ -7,6 +7,7 @@ from dbgpt.util.dbgpts.base import INSTALL_DIR
 from dbgpt.util.dbgpts.repo import (
     inner_copy_and_install,
     inner_uninstall,
+    resolve_install_source,
 )
 from dbgpt.util.pagination_utils import PaginationResult
 from dbgpt_serve.core import BaseService
@@ -125,17 +126,16 @@ class Service(BaseService[ServeEntity, ServeRequest, ServerResponse]):
         name: str,
         type: str,
         repo: str,
-        dbgpt_path: str,
+        dbgpt_path: Optional[str] = None,
         user_name: Optional[str] = None,
         sys_code: Optional[str] = None,
     ):
         logger.info(f"install_gpts {name}")
 
-        # install(name, repo)
+        # Accept the legacy dbgpt_path argument for compatibility only.
+        source = resolve_install_source(repo, type, name)
         try:
-            from pathlib import Path
-
-            inner_copy_and_install(repo, name, Path(dbgpt_path))
+            inner_copy_and_install(repo, name, source)
         except Exception as e:
             logger.exception(f"install_gpts failed!{str(e)}")
             raise ValueError(f"Install dbgpts [{type}:{name}] Failed! {str(e)}", e)
@@ -150,7 +150,7 @@ class Service(BaseService[ServeEntity, ServeRequest, ServerResponse]):
             InstalledPackage(
                 name=name,
                 repo=repo,
-                root=dbgpt_path,
+                root=str(source),
                 package=type,
             )
         )

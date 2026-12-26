@@ -195,7 +195,9 @@ async def source_refresh(
         return Result.failed(err_code="E0020", msg=f"Dbgpts Hub refresh Error! {e}")
 
 
-@router.post("/install", response_model=Result[str])
+@router.post(
+    "/install", response_model=Result[str], dependencies=[Depends(check_api_key)]
+)
 async def install(request: ServeRequest):
     logger.info(f"dbgpts install:{request.name},{request.type}")
 
@@ -215,13 +217,12 @@ async def install(request: ServeRequest):
             name=request.name,
             type=request.type,
             repo=request.storage_channel,
-            dbgpt_path=request.storage_url,
             user_name=None,
             sys_code=None,
         )
         return Result.succ(None)
     except Exception as e:
-        logger.error("Plugin Install Error!", e)
+        logger.error("Plugin install failed: %s", e)
         return Result.failed(err_code="E0021", msg=f"Plugin Install Error {e}")
 
 
