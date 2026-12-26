@@ -103,7 +103,64 @@ def test_incremental_sync_checks_new_and_retargeted_links(repo, tmp_path):
         ("new.md", "Updated")
     ]
     assert [d.metadata["file_path"] for d in changes["modified"]] == ["README.md"]
-    assert changes["deleted"] == ["old.py"]
+    assert set(changes["deleted"]) == {os.path.join("docs", "guide.md"), "old.py"}
+
+
+def test_incremental_retires_only_previous_paths_rejected_by_policy(repo):
+    (repo / "keep.md").write_text("Keep me", encoding="utf-8")
+    (repo / "旧文档.md").write_text("Previous content", encoding="utf-8")
+    _commit(repo)
+    previous = _git(repo, "rev-parse", "HEAD")
+
+    (repo / "build").mkdir()
+    (repo / "build/generated.md").write_text("Generated", encoding="utf-8")
+    for name in ("docs/guide.md", "旧文档.md", "new.md"):
+        link = repo / name
+        link.unlink(missing_ok=True)
+        link.symlink_to(os.path.relpath(repo / "build/generated.md", link.parent))
+    _commit(repo)
+
+    changes = GitRepoKnowledge(repo_url=repo.as_uri()).load_incremental(previous)
+
+    assert set(changes["deleted"]) == {os.path.join("docs", "guide.md"), "旧文档.md"}
+    assert not changes["added"] and not changes["modified"]
+
+
+def test_incremental_does_not_delete_on_read_error(repo, monkeypatch):
+    _commit(repo)
+    previous = _git(repo, "rev-parse", "HEAD")
+    (repo / "README.md").write_text("Updated", encoding="utf-8")
+    _commit(repo)
+    original_open = Path.open
+
+    def fail_read(path, *args, **kwargs):
+        if path.name == "README.md":
+            raise PermissionError("Temporary read failure")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", fail_read)
+    changes = GitRepoKnowledge(repo_url=repo.as_uri()).load_incremental(previous)
+    assert changes["deleted"] == []
+    assert changes["unreadable"] == ["README.md"]
+
+
+def test_incremental_keeps_valid_retarget_and_renamed_document(repo):
+    (repo / "before.md").write_text("Other guide", encoding="utf-8")
+    _commit(repo)
+    previous = _git(repo, "rev-parse", "HEAD")
+    (repo / "before.md").rename(repo / "after.md")
+    (repo / "docs/guide.md").unlink()
+    (repo / "docs/guide.md").symlink_to("../after.md")
+    _commit(repo)
+
+    changes = GitRepoKnowledge(repo_url=repo.as_uri()).load_incremental(previous)
+
+    assert changes["deleted"] == ["before.md"]
+    updated = changes["added"] + changes["modified"]
+    assert {d.metadata["file_path"]: d.content for d in updated} == {
+        "after.md": "Other guide",
+        os.path.join("docs", "guide.md"): "Other guide",
+    }
 
 
 def test_internal_links_respect_index_filters(repo):

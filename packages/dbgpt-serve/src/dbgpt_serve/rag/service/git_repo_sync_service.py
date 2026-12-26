@@ -17,13 +17,18 @@ import asyncio
 import json
 import logging
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import Dict, List, NamedTuple, Optional, Set
 
 from dbgpt.rag.knowledge.base import KnowledgeType
 
 from ..domain.factory import DomainKnowledgeIndexFactory
 
 logger = logging.getLogger(__name__)
+
+
+class _IndexedDocument(NamedTuple):
+    id: int
+    content_hash: str
 
 
 class GitRepoSyncService:
@@ -188,13 +193,16 @@ class GitRepoSyncService:
         This is the actual sync logic, running as an asyncio task.
         """
         try:
+            filters = {
+                "exclude_dirs": exclude_dirs or [],
+                "exclude_extensions": exclude_extensions or [],
+                "include_dirs": include_dirs or [],
+            }
             git_knowledge = self._build_git_knowledge(
                 knowledge_id=knowledge_id,
                 repo_url=repo_url,
                 branch=branch,
-                exclude_dirs=exclude_dirs,
-                exclude_extensions=exclude_extensions,
-                include_dirs=include_dirs,
+                **filters,
             )
 
             # Clone and load documents
@@ -238,6 +246,12 @@ class GitRepoSyncService:
                 "failed": 0,
             }
 
+            indexed = self._indexed_documents(
+                space.name,
+                repo_url,
+                branch,
+                {doc.metadata.get("file_path", "") for doc in documents},
+            )
             for doc in documents:
                 try:
                     file_path = doc.metadata.get("file_path", "")
@@ -245,8 +259,8 @@ class GitRepoSyncService:
                     content_hash = doc.metadata.get("content_hash", "")
 
                     # Check for existing document with same content hash
-                    existing = self._find_document_by_file_path(space.name, file_path)
-                    if existing and self._get_doc_hash(existing) == content_hash:
+                    existing = indexed.get(file_path)
+                    if existing and existing.content_hash == content_hash:
                         stats["skipped"] += 1
                         continue
 
@@ -351,7 +365,9 @@ class GitRepoSyncService:
                     logger.warning(f"Code graph build failed: {e}")
 
             # Update space context with sync info
-            self._update_space_context(space, repo_url, branch, head_commit, "full")
+            self._update_space_context(
+                space, repo_url, branch, head_commit, "full", filters
+            )
 
             # Mark sync as finished
             self._set_sync_status(space, "FINISHED")
@@ -478,8 +494,18 @@ class GitRepoSyncService:
     ) -> Dict:
         """Background task: incremental sync."""
         try:
+            context = self._get_space_context(space)
+            filters = {}
+            if (
+                context.get("git_repo_url") == repo_url
+                and context.get("git_branch") == branch
+            ):
+                saved = context.get("git_index_filters") or {}
+                for key in ("exclude_dirs", "exclude_extensions", "include_dirs"):
+                    if saved.get(key):
+                        filters[key] = saved[key]
             git_knowledge = self._build_git_knowledge(
-                knowledge_id=knowledge_id, repo_url=repo_url, branch=branch
+                knowledge_id=knowledge_id, repo_url=repo_url, branch=branch, **filters
             )
             logger.info(
                 f"Starting incremental sync for {repo_url} "
@@ -489,14 +515,7 @@ class GitRepoSyncService:
                 diff_result = git_knowledge.load_incremental(last_commit)
             except Exception as e:
                 logger.error(f"Incremental sync failed, falling back to full sync: {e}")
-                # Reset status before full sync
-                self._set_sync_status(space, "FINISHED")
-                return await self._async_sync_repo(
-                    knowledge_id=knowledge_id,
-                    space=space,
-                    repo_url=repo_url,
-                    branch=branch,
-                )
+                diff_result = None
 
             if diff_result is None:
                 self._set_sync_status(space, "FINISHED")
@@ -505,8 +524,16 @@ class GitRepoSyncService:
                     space=space,
                     repo_url=repo_url,
                     branch=branch,
+                    **filters,
                 )
 
+            # Abort before any deletion or checkpoint update. A full sync would
+            # also skip unreadable files and lose the opportunity to retry them.
+            if diff_result.get("unreadable"):
+                raise RuntimeError(
+                    f"Could not read {len(diff_result['unreadable'])} changed Git "
+                    "file(s). Retry the incremental sync."
+                )
             head_commit = diff_result["head_commit"]
             added = diff_result["added"]
             modified = diff_result["modified"]
@@ -521,10 +548,16 @@ class GitRepoSyncService:
                 space.name, space.vector_type
             )
 
+            updates = added + modified
+            paths = {doc.metadata.get("file_path", "") for doc in updates}
+            indexed = self._indexed_documents(
+                space.name, repo_url, branch, paths.union(deleted)
+            )
+
             # Delete removed files
             deleted_count = 0
             for file_path in deleted:
-                doc_entity = self._find_document_by_file_path(space.name, file_path)
+                doc_entity = indexed.get(file_path)
                 if doc_entity:
                     self.service.delete_document(str(doc_entity.id))
                     deleted_count += 1
@@ -540,10 +573,10 @@ class GitRepoSyncService:
             chunk_parameter = ChunkParameters(chunk_strategy="CHUNK_BY_MARKDOWN_HEADER")
             indexed_count = 0
 
-            for doc in added + modified:
+            for doc in updates:
                 try:
                     file_path = doc.metadata.get("file_path", "")
-                    existing = self._find_document_by_file_path(space.name, file_path)
+                    existing = indexed.get(file_path)
                     if existing:
                         self.service.delete_document(str(existing.id))
 
@@ -612,7 +645,7 @@ class GitRepoSyncService:
                     )
 
             self._update_space_context(
-                space, repo_url, branch, head_commit, "incremental"
+                space, repo_url, branch, head_commit, "incremental", filters
             )
 
             # Mark sync as finished
@@ -641,49 +674,62 @@ class GitRepoSyncService:
     # Helpers
     # -------------------------------------------------------------------------
 
-    def _find_document_by_file_path(self, space_name: str, file_path: str):
-        """Find a document by its file_path in meta_info."""
+    def _indexed_documents(
+        self, space_name: str, repo_url: str, branch: str, paths: Set[str]
+    ) -> Dict[str, _IndexedDocument]:
+        """Look up this batch once, matching ownership before replacing any rows."""
         from ..models.document_db import KnowledgeDocumentEntity
 
-        docs = self.service._document_dao.get_knowledge_documents(
-            KnowledgeDocumentEntity(
-                space=space_name, doc_type=KnowledgeType.GIT_REPO.name
-            ),
-            page=1,
-            page_size=10000,
+        query = KnowledgeDocumentEntity(
+            space=space_name, doc_type=KnowledgeType.GIT_REPO.name
         )
-        if not docs:
-            return None
-        for doc in docs:
-            try:
-                meta = (
-                    json.loads(doc.summary)
-                    if doc.summary and doc.summary.startswith("{")
-                    else {}
-                )
-            except (json.JSONDecodeError, TypeError):
-                meta = {}
-            if meta.get("file_path") == file_path:
-                return doc
-        return None
-
-    def _get_doc_hash(self, doc) -> str:
-        """Get content_hash from document meta_info."""
-        try:
-            meta = (
-                json.loads(doc.summary)
-                if doc.summary and doc.summary.startswith("{")
-                else {}
+        remaining = paths - {""}
+        indexed = {}
+        page, page_size = 1, 1000
+        while remaining:
+            docs = self.service._document_dao.get_knowledge_documents(
+                query, page=page, page_size=page_size
             )
-        except (json.JSONDecodeError, TypeError):
-            meta = {}
-        return meta.get("content_hash", "")
+            for doc in docs:
+                try:
+                    meta = json.loads(doc.summary or "{}")
+                except (json.JSONDecodeError, TypeError):
+                    continue
+                if not isinstance(meta, dict):
+                    continue
+                path = meta.get("file_path")
+                if (
+                    isinstance(path, str)
+                    and path in remaining
+                    and meta.get("repo_url") == repo_url
+                    and meta.get("branch") == branch
+                ):
+                    indexed[path] = _IndexedDocument(
+                        doc.id, meta.get("content_hash", "")
+                    )
+                    remaining.remove(path)
+            if len(docs) < page_size:
+                break
+            page += 1
+        return indexed
 
-    def _update_space_context(self, space, repo_url, branch, head_commit, sync_mode):
+    def _update_space_context(
+        self,
+        space,
+        repo_url,
+        branch,
+        head_commit,
+        sync_mode,
+        filters: Dict[str, List[str]],
+    ):
         """Update knowledge space context with sync information."""
         context = self._get_space_context(space)
         context["git_repo_url"] = repo_url
         context["git_branch"] = branch
+        if any(filters.values()):
+            context["git_index_filters"] = filters
+        else:
+            context.pop("git_index_filters", None)
         if head_commit:
             context["last_sync_commit"] = head_commit
             context["last_sync_time"] = datetime.now().isoformat()

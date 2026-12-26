@@ -40,7 +40,7 @@ from ..api.schemas import (
     SpaceServeRequest,
     SpaceServeResponse,
 )
-from ..chunk_metadata import prepare_document_chunks
+from ..chunk_metadata import parse_chunk_metadata, prepare_document_chunks
 from ..config import SERVE_SERVICE_COMPONENT_NAME, ServeConfig
 from ..models.chunk_db import DocumentChunkDao, DocumentChunkEntity
 from ..models.document_db import (
@@ -359,8 +359,20 @@ class Service(BaseService[KnowledgeSpaceEntity, SpaceServeRequest, SpaceServeRes
         space = spaces[0]
 
         vector_ids = docuemnt.vector_ids
-        if vector_ids is not None:
-            vector_store_connector = self.create_vector_store(space.name)
+        if not vector_ids and docuemnt.doc_type == KnowledgeType.GIT_REPO.name:
+            # Git imports store confirmed vector IDs on chunks. Never infer a
+            # vector ID from a row number or a partially indexed chunk's position.
+            chunks = self._chunk_dao.get_document_chunk_identities(docuemnt.id)
+            ids = []
+            for row in chunks:
+                value = parse_chunk_metadata(row.meta_info).get("vector_id")
+                if isinstance(value, str) and value and "," not in value:
+                    ids.append(value)
+            vector_ids = ",".join(ids)
+        if vector_ids:
+            vector_store_connector = self.storage_manager.get_storage_connector(
+                space.name, space.vector_type
+            )
             # delete vector by ids
             vector_store_connector.delete_by_ids(vector_ids)
         # delete chunks
