@@ -1,0 +1,188 @@
+import json
+from contextlib import closing
+from io import BytesIO
+from types import SimpleNamespace
+
+import duckdb
+import pytest
+from fastapi import HTTPException
+
+from dbgpt import SystemApp
+from dbgpt.core.interface.file import (
+    FileStorageClient,
+    FileStorageSystem,
+    LocalFileStorage,
+)
+from dbgpt.storage.chat_history.chat_history_db import ChatHistoryDao
+from dbgpt_app.openapi.api_v1 import uploaded_dataset_registry
+from dbgpt_app.scene import BaseChat, ChatParam, ChatScene
+from dbgpt_app.scene.chat_data.chat_excel.excel_analyze.chat import ChatExcel
+from dbgpt_app.scene.chat_data.chat_excel.excel_reader import (
+    ExcelReader,
+    TransformedExcelResponse,
+)
+
+
+@pytest.mark.parametrize("name", ["O'Brien.csv", "sales[1].csv"])
+def test_direct_import_reads_the_literal_csv_name(tmp_path, name):
+    source = tmp_path / name
+    source.write_bytes(b"amount\n42\n")
+    (tmp_path / "sales1.csv").write_bytes(b"amount\n99\n")
+
+    with closing(ExcelReader("chat", str(source), read_type="direct")) as reader:
+        assert reader.get_sample_data(reader.temp_table_name) == (["amount"], [(42,)])
+
+
+@pytest.fixture
+def excel_app(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    monkeypatch.setattr(uploaded_dataset_registry, "upload_work_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        "dbgpt.configs.model_config.KNOWLEDGE_UPLOAD_ROOT_PATH", str(data)
+    )
+    monkeypatch.setattr("dbgpt.util.file_client.KNOWLEDGE_UPLOAD_ROOT_PATH", str(data))
+    monkeypatch.setattr(
+        "dbgpt_app.scene.chat_data.chat_excel.excel_analyze.chat.DATA_DIR", str(data)
+    )
+    monkeypatch.setattr(
+        ChatHistoryDao,
+        "get_by_uid",
+        lambda self, uid: SimpleNamespace(user_name="alice"),
+    )
+    # File import happens before model and conversation services are initialized.
+    monkeypatch.setattr(BaseChat, "__init__", lambda self, **kwargs: None)
+    app = SystemApp()
+    storage = FileStorageSystem({"local": LocalFileStorage(str(tmp_path / "storage"))})
+    app.register(FileStorageClient, storage_system=storage)
+    return app
+
+
+def open_excel(app, selection, user="alice"):
+    params = ChatParam(
+        chat_session_id="chat",
+        current_user_input="Analyze",
+        model_name="test",
+        select_param=selection,
+        chat_mode=ChatScene.ChatExcel,
+        user_name=user,
+    )
+    return ChatExcel(params, app).excel_reader
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [str, lambda p: {"file_path": str(p)}, lambda p: json.dumps({"file_path": str(p)})],
+    ids=["absolute", "object", "json"],
+)
+def test_excel_rejects_unowned_paths_before_import(excel_app, tmp_path, selection):
+    source = tmp_path / "outside.csv"
+    source.write_bytes(b"amount\n99\n")
+    with pytest.raises(HTTPException) as error:
+        open_excel(excel_app, selection(source))
+    assert error.value.status_code == 404
+    assert not list(tmp_path.rglob("*.duckdb"))
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_excel_reopens_local_upload_for_its_owner(excel_app, tmp_path, legacy):
+    if legacy:
+        source = tmp_path / "data" / "chat" / "chat_sales.csv"
+        selection = json.dumps({"file_path": str(source)})
+    else:
+        source = tmp_path / "python_uploads" / "alice" / "O'Brien.csv"
+        selection = str(source)
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"amount\n42\n")
+
+    with closing(open_excel(excel_app, selection)) as reader:
+        reader.transform_table(
+            reader.temp_table_name,
+            reader.table_name,
+            TransformedExcelResponse(
+                description="Sales",
+                columns=[{"old_column_name": "amount", "new_column_name": "total"}],
+                plans=[],
+            ),
+        )
+    with closing(open_excel(excel_app, selection)) as reader:
+        assert reader.get_sample_data(reader.table_name) == (["total"], [(42,)])
+    with pytest.raises(HTTPException) as error:
+        open_excel(excel_app, selection, user="bob")
+    assert error.value.status_code == 404
+
+
+def test_excel_reads_stored_upload(excel_app):
+    fs = FileStorageClient.get_instance(excel_app)
+    uri = fs.save_file(
+        "dbgpt_app_file",
+        "sales.csv",
+        BytesIO(b"amount\n42\n"),
+        custom_metadata={"user_name": "alice", "conv_uid": "chat"},
+    )
+    with closing(open_excel(excel_app, {"file_path": uri})) as reader:
+        assert reader.get_sample_data(reader.temp_table_name) == (["amount"], [(42,)])
+
+
+def test_excel_limits_external_access_after_import_and_on_reopen(excel_app, tmp_path):
+    source = tmp_path / "python_uploads" / "alice" / "sales.csv"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"amount\n42\n")
+    for _ in range(2):
+        with closing(open_excel(excel_app, str(source))) as reader:
+            _, rows = reader.run(
+                "SELECT current_setting('enable_external_access'), sum(amount) "
+                "FROM temp_table",
+                reader.temp_table_name,
+                transform=False,
+            )
+            assert rows == [(False, 42)]
+
+
+def test_excel_keeps_encoding_fallback_for_local_uploads(excel_app, tmp_path):
+    source = tmp_path / "python_uploads" / "alice" / "cities.csv"
+    source.parent.mkdir(parents=True)
+    source.write_bytes("region\nMünchen\n".encode("latin-1"))
+    with closing(open_excel(excel_app, str(source))) as reader:
+        assert reader.get_sample_data(reader.temp_table_name) == (
+            ["region"],
+            [("München",)],
+        )
+
+
+@pytest.mark.parametrize("ext", ["xlsx", "json", "parquet"])
+def test_excel_reads_supported_upload_formats(excel_app, tmp_path, ext):
+    source = tmp_path / "python_uploads" / "alice" / f"O'Brien[1].{ext}"
+    source.parent.mkdir(parents=True)
+    if ext == "xlsx":
+        from openpyxl import Workbook
+
+        workbook = Workbook()
+        workbook.active.append(["amount"])
+        workbook.active.append([42])
+        workbook.save(source)
+    elif ext == "parquet":
+        with duckdb.connect(":memory:") as db:
+            db.sql("SELECT 42 AS amount").to_parquet(str(source))
+    else:
+        source.write_bytes(b'[{"amount":42}]')
+
+    with closing(open_excel(excel_app, {"file_path": str(source)})) as reader:
+        assert reader.get_sample_data(reader.temp_table_name) == (["amount"], [(42,)])
+
+
+@pytest.mark.parametrize("link_root", [False, True])
+def test_excel_rejects_symlinks_outside_legacy_uploads(excel_app, tmp_path, link_root):
+    outside = tmp_path / "other"
+    outside.mkdir()
+    source = outside / "sales.csv"
+    source.write_bytes(b"amount\n99\n")
+    legacy = tmp_path / "data" / "chat"
+    legacy.parent.mkdir()
+    if link_root:
+        legacy.symlink_to(outside, target_is_directory=True)
+    else:
+        legacy.mkdir()
+        (legacy / source.name).symlink_to(source)
+    with pytest.raises(HTTPException) as error:
+        open_excel(excel_app, str(legacy / source.name))
+    assert error.value.status_code == 404

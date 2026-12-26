@@ -76,27 +76,22 @@ def _authorize_local_user_file(conv_uid: str, file_key: str, user_id: str) -> st
     safe_user = _resolve_user_id(user_id)
     owner_root = Path(_resolve_upload_dir(str(upload_work_dir()), safe_user)).resolve()
     resolved = Path(file_key).resolve()
-    try:
-        resolved.relative_to(owner_root)
-        authorized = True
-    except ValueError:
-        authorized = False
+    authorized = resolved.is_relative_to(owner_root)
     if (
         not authorized
         and conv_uid
-        and not any(c in conv_uid for c in ("/", "\\"))
+        and not any(c in conv_uid for c in ("/", "\\", "\x00"))
         and conv_uid not in {".", ".."}
     ):
         from dbgpt.configs.model_config import KNOWLEDGE_UPLOAD_ROOT_PATH
 
-        conversation = ChatHistoryDao().get_by_uid(conv_uid)
-        if conversation is not None and conversation.user_name == safe_user:
-            legacy_root = (Path(KNOWLEDGE_UPLOAD_ROOT_PATH) / conv_uid).resolve()
-            try:
-                resolved.relative_to(legacy_root)
-                authorized = True
-            except ValueError:
-                pass
+        # Only the configured root is trusted, not a symlink named after a chat.
+        legacy_root = Path(KNOWLEDGE_UPLOAD_ROOT_PATH).resolve() / conv_uid
+        if resolved.is_relative_to(legacy_root):
+            conversation = ChatHistoryDao().get_by_uid(conv_uid)
+            authorized = (
+                conversation is not None and conversation.user_name == safe_user
+            )
     if not authorized or not resolved.is_file():
         from fastapi import HTTPException
 
