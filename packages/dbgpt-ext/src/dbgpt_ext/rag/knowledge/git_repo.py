@@ -10,8 +10,10 @@ import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Union
 
 from dbgpt.core import Document
@@ -273,14 +275,31 @@ class GitRepoKnowledge(Knowledge):
 
     def _read_single_file(self, rel_path: str) -> Optional[Document]:
         """Read a single file from clone dir and return a Document."""
-        abs_path = os.path.join(self._clone_dir, rel_path)
-        if not os.path.isfile(abs_path):
+        rel_path = rel_path.replace("/", os.sep)
+        if not self.should_index_file(rel_path):
             return None
 
         try:
-            with open(abs_path, encoding=self._encoding, errors="ignore") as f:
+            root = Path(self._clone_dir).resolve(strict=True)
+            target = (root / rel_path).resolve(strict=True)
+            # Check the destination, but keep the alias as the document path.
+            relative = str(target.relative_to(root))
+            if relative != rel_path and not self.should_index_file(relative):
+                return None
+
+            checked = target.lstat()
+            if not stat.S_ISREG(checked.st_mode):
+                return None
+
+            with target.open(encoding=self._encoding, errors="ignore") as f:
+                # Never read a replacement file swapped in after validation.
+                if not os.path.samestat(checked, os.fstat(f.fileno())):
+                    return None
                 content = f.read()
-        except Exception as e:
+        except (FileNotFoundError, RuntimeError, ValueError):
+            # Broken link, symlink loop, or a target outside the checkout.
+            return None
+        except (OSError, LookupError) as e:
             logger.warning(f"Failed to read {rel_path}: {e}")
             return None
 

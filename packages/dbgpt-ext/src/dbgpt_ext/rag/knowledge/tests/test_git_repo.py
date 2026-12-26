@@ -1,0 +1,137 @@
+"""Regression tests for Git knowledge imports using local repositories."""
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from ..git_repo import GitRepoKnowledge
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=repo, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _commit(repo: Path) -> None:
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "Update documentation")
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    if not shutil.which("git"):
+        pytest.skip("Git is required for repository imports")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "-b", "main")
+    _git(root, "config", "user.name", "Test")
+    _git(root, "config", "user.email", "test@example.org")
+    (root / "README.md").write_text("Guide", encoding="utf-8")
+    (root / "docs").mkdir()
+    try:
+        (root / "docs/guide.md").symlink_to("../README.md")
+    except (OSError, NotImplementedError):
+        pytest.skip("File symlinks are unavailable")
+    return root
+
+
+def test_full_sync_keeps_internal_aliases_and_skips_external_links(repo, tmp_path):
+    outside = tmp_path / "outside.md"
+    outside.write_text("Not repository content", encoding="utf-8")
+    (repo / "outside.md").symlink_to(outside)
+    (repo / "docs/indirect.md").symlink_to("../outside.md")
+    (repo / "docs/copy.md").symlink_to("guide.md")
+    (repo / "broken.md").symlink_to("missing.md")
+    (repo / "loop.md").symlink_to("loop.md")
+    _commit(repo)
+
+    documents = GitRepoKnowledge(repo_url=repo.as_uri()).load()
+
+    assert {Path(d.metadata["file_path"]).as_posix(): d.content for d in documents} == {
+        "README.md": "Guide",
+        "docs/guide.md": "Guide",
+        "docs/copy.md": "Guide",
+    }
+
+
+def test_sync_skips_a_file_replaced_between_validation_and_open(
+    repo, tmp_path, monkeypatch
+):
+    (repo / "keep.py").write_text("value = 1", encoding="utf-8")
+    _commit(repo)
+    replacement = tmp_path / "replacement.md"
+    replacement.write_text("Not repository content", encoding="utf-8")
+    original_open = Path.open
+
+    def open_replacement(path, *args, **kwargs):
+        # Simulate opening a different file after checking the resolved target.
+        if path.name == "README.md":
+            path = replacement
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_replacement)
+    documents = GitRepoKnowledge(repo_url=repo.as_uri()).load()
+
+    assert [d.metadata["file_path"] for d in documents] == ["keep.py"]
+
+
+def test_incremental_sync_checks_new_and_retargeted_links(repo, tmp_path):
+    (repo / "old.py").write_text("old = True", encoding="utf-8")
+    _commit(repo)
+    previous = _git(repo, "rev-parse", "HEAD")
+
+    outside = tmp_path / "outside.md"
+    outside.write_text("Not repository content", encoding="utf-8")
+    (repo / "docs/guide.md").unlink()
+    (repo / "docs/guide.md").symlink_to(outside)
+    (repo / "docs/other.md").symlink_to("guide.md")
+    (repo / "old.py").unlink()
+    (repo / "README.md").write_text("Updated", encoding="utf-8")
+    (repo / "new.md").symlink_to("README.md")
+    _commit(repo)
+
+    changes = GitRepoKnowledge(repo_url=repo.as_uri()).load_incremental(previous)
+
+    assert changes["head_commit"] == _git(repo, "rev-parse", "HEAD")
+    assert [(d.metadata["file_path"], d.content) for d in changes["added"]] == [
+        ("new.md", "Updated")
+    ]
+    assert [d.metadata["file_path"] for d in changes["modified"]] == ["README.md"]
+    assert changes["deleted"] == ["old.py"]
+
+
+def test_internal_links_respect_index_filters(repo):
+    for target in (
+        ".hidden.md",
+        ".hidden/config.json",
+        "node_modules/library.js",
+        "private/page.md",
+        "excluded.py",
+        "data.bin",
+    ):
+        path = repo / "docs" / target
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("Excluded", encoding="utf-8")
+        (repo / "docs" / f"alias-{path.name}.md").symlink_to(target)
+    (repo / "docs/page.md").write_text("Visible", encoding="utf-8")
+    (repo / "docs/alias.md").symlink_to("page.md")
+    (repo / "docs/hidden.py").symlink_to("page.md")
+    _commit(repo)
+
+    documents = GitRepoKnowledge(
+        repo_url=repo.as_uri(),
+        include_dirs={"docs"},
+        extra_skip_dirs={"private"},
+        extra_skip_extensions={".py"},
+    ).load()
+
+    assert {d.metadata["file_path"] for d in documents} == {
+        os.path.join("docs", "page.md"),
+        os.path.join("docs", "alias.md"),
+    }
