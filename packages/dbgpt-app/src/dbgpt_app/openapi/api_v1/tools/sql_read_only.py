@@ -29,6 +29,11 @@ def read_only_sql(sql: str) -> str:
         # as writable CTEs can have an outer SELECT, and SELECT INTO writes too.
         for token in statements[0].flatten():
             if (
+                token.ttype in T.Comment.Multiline
+                and token.value.startswith("/*!")
+            ):
+                raise ReadOnlySqlError("查询中不允许包含 MySQL 可执行注释。")
+            if (
                 token.ttype in T.Keyword.DDL
                 or (token.ttype in T.Keyword.DML and token.normalized != "SELECT")
                 or (token.ttype in T.Keyword and token.normalized == "INTO")
