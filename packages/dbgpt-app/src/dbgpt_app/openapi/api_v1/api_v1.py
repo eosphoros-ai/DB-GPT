@@ -49,7 +49,11 @@ from dbgpt_app.openapi.api_view_model import (
 from dbgpt_app.scene import BaseChat, ChatFactory, ChatParam, ChatScene
 from dbgpt_serve.agent.db.gpts_app import UserRecentAppsDao, adapt_native_app_model
 from dbgpt_serve.core import blocking_func_to_async
-from dbgpt_serve.datasource.manages.db_conn_info import DBConfig, DbTypeInfo
+from dbgpt_serve.datasource.manages.db_conn_info import (
+    MASKED_PASSWORD,
+    DBConfig,
+    DbTypeInfo,
+)
 from dbgpt_serve.datasource.service.db_summary_client import DBSummaryClient
 from dbgpt_serve.flow.service.service import Service as FlowService
 from dbgpt_serve.utils.auth import UserRequest, get_user_from_headers
@@ -219,7 +223,7 @@ async def db_connect_list(
     # 排除部分数据库不允许用户访问
     if results and len(results):
         results = [
-            d
+            {**d, "db_pwd": MASKED_PASSWORD} if d.get("db_pwd") else d
             for d in results
             if d.get("db_name") not in ["auth", "dbgpt", "test", "public"]
         ]

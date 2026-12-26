@@ -18,6 +18,7 @@ from dbgpt_serve.datasource.manages.connect_config_db import (
     ConnectConfigDao,
     ConnectConfigEntity,
 )
+from dbgpt_serve.datasource.manages.db_conn_info import MASKED_PASSWORD
 
 from ...rag.storage_manager import StorageManager
 from ..api.schemas import (
@@ -126,6 +127,11 @@ class Service(
         else:
             persisted_state = model_to_dict(request)
             desc = request.comment
+        if (
+            persisted_state.get("db_pwd") == MASKED_PASSWORD
+            and not request.password_changed
+        ):
+            raise ValueError("Enter a password for the new datasource.")
         if "ext_config" in persisted_state and isinstance(
             persisted_state["ext_config"], dict
         ):
@@ -199,12 +205,6 @@ class Service(
         else:
             persisted_state = model_to_dict(request)
             desc = request.comment
-        if "ext_config" in persisted_state and isinstance(
-            persisted_state["ext_config"], dict
-        ):
-            persisted_state["ext_config"] = json.dumps(
-                persisted_state["ext_config"], ensure_ascii=False
-            )
         persisted_state["comment"] = desc
         db_name = persisted_state.get("db_name")
         if not db_name:
@@ -214,6 +214,19 @@ class Service(
             raise HTTPException(
                 status_code=400,
                 detail=f"there is no datasource name:{db_name} exists",
+            )
+        if (
+            persisted_state.get("db_pwd") == MASKED_PASSWORD
+            and not request.password_changed
+        ):
+            self.datasource_manager.saved_password(
+                datasources, persisted_state, request.id
+            )
+            # Leave the original value (including environment references) untouched.
+            del persisted_state["db_pwd"]
+        if isinstance(persisted_state.get("ext_config"), dict):
+            persisted_state["ext_config"] = json.dumps(
+                persisted_state["ext_config"], ensure_ascii=False
             )
         res = self._dao.update({"id": datasources.id}, persisted_state)
         # Connection params (host/user/pwd/ext_config/...) may have just
@@ -276,6 +289,9 @@ class Service(
         param_cls = self.datasource_manager._get_param_cls(res.db_type)
         param = param_cls.from_persisted_state(model_to_dict(res))
         param_dict = param.to_dict()
+        for key, column in param_cls._persisted_state_mapping().items():
+            if column == "db_pwd" and param_dict.get(key):
+                param_dict[key] = MASKED_PASSWORD
         return DatasourceQueryResponse(
             type=res.db_type,
             params=param_dict,

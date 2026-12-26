@@ -135,6 +135,35 @@ describe('data source connection form', () => {
     expect(api.postDbAdd).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['unchanged', undefined],
+    ['replaced', 'replacement'],
+    ['cleared', ''],
+    ['literal mask', '******'],
+  ])('tests and saves the same credential when %s', async (_, value) => {
+    render(
+      <DatabaseForm
+        dbTypeList={options}
+        choiceDBType='maxcompute'
+        editValue='42'
+        initialParams={{ project: 'sales', access_key: '******' }}
+        onCancel={vi.fn()}
+        onSuccess={vi.fn()}
+      />,
+    );
+    if (value !== undefined) {
+      const input = screen.getByLabelText('访问密钥 Secret');
+      fireEvent.change(input, { target: { value: '' } });
+      fireEvent.change(input, { target: { value } });
+    }
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
+    await waitFor(() => expect(api.postDbEdit).toHaveBeenCalledOnce());
+    const data = api.postDbTestConnect.mock.calls[0][0];
+    expect(data).toMatchObject({ id: '42', params: { access_key: value ?? '******' } });
+    expect(!!data.password_changed).toBe(value === '******');
+    expect(api.postDbEdit).toHaveBeenCalledWith(data);
+  });
+
   it('blocks saving after a failed connection test and clears stale feedback after editing', async () => {
     api.postDbTestConnect.mockResolvedValue([{ message: '连接被拒绝' }]);
     render(
