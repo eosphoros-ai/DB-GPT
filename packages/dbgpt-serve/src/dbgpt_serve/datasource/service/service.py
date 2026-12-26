@@ -1,6 +1,7 @@
+import hashlib
 import json
 import logging
-from typing import List, Optional, Union
+from typing import Dict, List, Optional, Union
 
 from fastapi import HTTPException
 
@@ -283,13 +284,27 @@ class Service(
             results.append(self._to_query_response(item))
         return results
 
+    def _connection_parameters(
+        self, res: DatasourceServeResponse
+    ) -> BaseDatasourceParameters:
+        param_cls = self.datasource_manager._get_param_cls(res.db_type)
+        return param_cls.from_persisted_state(model_to_dict(res))
+
+    def get_connection_revisions(self) -> Dict[str, str]:
+        """Fingerprint connection parameters before masking credentials for the API."""
+        revisions = {}
+        for item in self.dao.get_list({}):
+            params = self._connection_parameters(item).to_dict()
+            payload = json.dumps(params, ensure_ascii=False, sort_keys=True)
+            revisions[item.db_name] = hashlib.sha256(payload.encode()).hexdigest()
+        return revisions
+
     def _to_query_response(
         self, res: DatasourceServeResponse
     ) -> DatasourceQueryResponse:
-        param_cls = self.datasource_manager._get_param_cls(res.db_type)
-        param = param_cls.from_persisted_state(model_to_dict(res))
+        param = self._connection_parameters(res)
         param_dict = param.to_dict()
-        for key, column in param_cls._persisted_state_mapping().items():
+        for key, column in param._persisted_state_mapping().items():
             if column == "db_pwd" and param_dict.get(key):
                 param_dict[key] = MASKED_PASSWORD
         return DatasourceQueryResponse(

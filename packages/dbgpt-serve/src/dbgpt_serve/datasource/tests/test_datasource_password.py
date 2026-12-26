@@ -66,6 +66,19 @@ def test_new_password_allows_change_of_target(service):
     assert config["db_pwd"] == "new-password"
 
 
+def test_connection_revision_tracks_password_but_not_description(service):
+    before = service.get_connection_revisions()["sales"]
+    source = service.get_list()[0]
+    source.description = "Updated sales"
+    service.update(source)
+    assert service.get_connection_revisions()["sales"] == before
+
+    source.params["password"] = "replacement"
+    service.update(source)
+    assert service.get_list()[0].params["password"] == "******"
+    assert service.get_connection_revisions()["sales"] != before
+
+
 @pytest.mark.parametrize("password", ["replacement", "", "******"])
 def test_explicit_password_change(service, password):
     source = service.get_list()[0]
