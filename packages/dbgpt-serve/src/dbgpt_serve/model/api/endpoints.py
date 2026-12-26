@@ -181,6 +181,8 @@ _PROVIDER_NAME_OVERRIDES = {
     "orcarouter": "OrcaRouter",
     "inferencenet": "Inference.net",
     "proxy/inferencenet": "Inference.net",
+    "martllm": "MartLLM",
+    "proxy/martllm": "MartLLM",
 }
 
 
