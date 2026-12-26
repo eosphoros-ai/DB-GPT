@@ -1,7 +1,9 @@
 import json
 import logging
+import re
 from typing import Dict, List, NamedTuple
 
+from dbgpt.core.interface.message import BaseMessage, ModelMessageRoleType
 from dbgpt.core.interface.output_parser import BaseOutputParser
 from dbgpt_app.scene.chat_data.chat_excel.excel_reader import TransformedExcelResponse
 
@@ -45,6 +47,22 @@ class LearningExcelOutputParser(BaseOutputParser):
             return TransformedExcelResponse(
                 description=model_out_text, columns=columns, plans=plans
             )
+
+    @staticmethod
+    def history_aliases(messages: List[BaseMessage]) -> Dict[str, str]:
+        """Older chats persist the learning result as a rendered column list."""
+        for message in messages:
+            if message.type not in (ModelMessageRoleType.VIEW, ModelMessageRoleType.AI):
+                continue
+            if not isinstance(message.content, str):
+                continue
+            columns = message.content.partition("### **Data Structure**\n")[2]
+            if not columns:
+                continue
+            columns = columns.partition("### **Analysis plans**")[0]
+            pairs = re.findall(r"^- \*\*\d+\. (\w+)\((.+?)\)\*\*: ", columns, re.M)
+            return {original: alias for alias, original in pairs}
+        return {}
 
     def _build_columns_html(self, columns: List[Dict[str, str]]) -> str:
         html_columns = "### **Data Structure**\n"

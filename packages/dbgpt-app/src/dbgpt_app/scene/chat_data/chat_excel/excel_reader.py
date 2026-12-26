@@ -281,6 +281,24 @@ class ExcelReader:
             for column in columns:
                 print(column)
 
+    def has_analysis_table(self) -> bool:
+        """Check the materialized table, not just the database file."""
+        return (self.table_name,) in self.db.execute("SHOW TABLES").fetchall()
+
+    def restore_analysis_table(self, aliases: Dict[str, str]) -> None:
+        """Rebuild from this upload without another model call or chat turn."""
+        source = self.db.table(self.temp_table_name)
+        # Never drop a new column or apply an old mapping to a changed schema.
+        unique_names = {name.casefold() for name in aliases.values()}
+        if aliases.keys() == set(source.columns) and len(unique_names) == len(aliases):
+            source = source.project(
+                *[
+                    duckdb.ColumnExpression(self.temp_table_name, column).alias(alias)
+                    for column, alias in aliases.items()
+                ]
+            )
+        source.create(self.table_name)
+
     def close(self):
         if self.db:
             self.db.close()

@@ -14,6 +14,7 @@ from dbgpt.core.interface.file import (
     FileStorageSystem,
     LocalFileStorage,
 )
+from dbgpt.core.interface.message import ViewMessage
 from dbgpt.storage.chat_history.chat_history_db import ChatHistoryDao
 from dbgpt_app.openapi.api_v1 import uploaded_dataset_registry
 from dbgpt_app.scene import BaseChat, ChatParam, ChatScene
@@ -35,7 +36,12 @@ def test_direct_import_reads_the_literal_csv_name(tmp_path, name):
 
 
 @pytest.fixture
-def excel_app(tmp_path, monkeypatch):
+def excel_history():
+    return []
+
+
+@pytest.fixture
+def excel_app(tmp_path, monkeypatch, excel_history):
     data = tmp_path / "data"
     monkeypatch.setattr(uploaded_dataset_registry, "upload_work_dir", lambda: tmp_path)
     monkeypatch.setattr(
@@ -50,17 +56,21 @@ def excel_app(tmp_path, monkeypatch):
         "get_by_uid",
         lambda self, uid: SimpleNamespace(user_name="alice"),
     )
+
     # File import happens before model and conversation services are initialized.
-    monkeypatch.setattr(BaseChat, "__init__", lambda self, **kwargs: None)
+    def init_chat(self, **kwargs):
+        self.history_messages = excel_history
+
+    monkeypatch.setattr(BaseChat, "__init__", init_chat)
     app = SystemApp()
     storage = FileStorageSystem({"local": LocalFileStorage(str(tmp_path / "storage"))})
     app.register(FileStorageClient, storage_system=storage)
     return app
 
 
-def open_excel(app, selection, user="alice"):
+def open_excel(app, selection, user="alice", session="chat"):
     params = ChatParam(
-        chat_session_id="chat",
+        chat_session_id=session,
         current_user_input="Analyze",
         model_name="test",
         select_param=selection,
@@ -110,6 +120,71 @@ def test_excel_reopens_local_upload_for_its_owner(excel_app, tmp_path, legacy):
     with pytest.raises(HTTPException) as error:
         open_excel(excel_app, selection, user="bob")
     assert error.value.status_code == 404
+
+
+def test_excel_isolates_local_files_and_detects_replacement(excel_app, tmp_path):
+    root = tmp_path / "python_uploads"
+    sales = root / "alice" / "sales.csv"
+    sources = [
+        (sales, "alice", 18),
+        (root / "bob" / "sales.csv", "bob", 24),
+        (root / "alice" / "reports" / "sales.csv", "alice", 32),
+        (sales, "alice", 19),
+    ]
+    for path, user, value in sources:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"amount\n{value}\n", encoding="utf-8")
+        with closing(open_excel(excel_app, str(path), user)) as reader:
+            assert reader.get_sample_data(reader.temp_table_name) == (
+                ["amount"],
+                [(value,)],
+            )
+
+
+def test_excel_restores_legacy_chats_from_their_own_uploads(
+    excel_app, excel_history, tmp_path
+):
+    data = tmp_path / "data"
+    old_cache = data / "_chat_excel_tmp" / "_chat_excel_sales.csv.duckdb"
+    old_cache.parent.mkdir(parents=True)
+    with duckdb.connect(str(old_cache)) as db:
+        db.execute("CREATE TABLE data_analysis_table AS SELECT 99 AS total")
+
+    excel_history.append(
+        ViewMessage(content="### **Data Structure**\n- **1. total(amount)**: _Sales_\n")
+    )
+    for session, amount in [("first", 18), ("second", 9)]:
+        source = data / session / f"{session}_sales.csv"
+        source.parent.mkdir()
+        source.write_text(f"amount\n{amount}\n", encoding="utf-8")
+        selection = json.dumps({"file_path": str(source)})
+        for _ in range(2):
+            with closing(open_excel(excel_app, selection, session=session)) as reader:
+                assert reader.get_sample_data(reader.table_name) == (
+                    ["total"],
+                    [(amount,)],
+                )
+    assert old_cache.is_file()
+
+
+def test_excel_rebuilds_changed_schema_without_replaying_learning(
+    excel_app, excel_history, tmp_path
+):
+    source = tmp_path / "python_uploads" / "alice" / "sales.csv"
+    source.parent.mkdir(parents=True)
+    source.write_text("amount\n18\n", encoding="utf-8")
+    excel_history.append(
+        ViewMessage(content="### **Data Structure**\n- **1. total(amount)**: _Sales_\n")
+    )
+    with closing(open_excel(excel_app, str(source))) as reader:
+        assert reader.get_sample_data(reader.table_name) == (["total"], [(18,)])
+    source.write_text("units,price\n3,7\n", encoding="utf-8")
+    with closing(open_excel(excel_app, str(source))) as reader:
+        assert reader.get_sample_data(reader.table_name) == (
+            ["units", "price"],
+            [(3, 7)],
+        )
+    assert len(excel_history) == 1
 
 
 def test_excel_reads_stored_upload(excel_app):
