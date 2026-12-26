@@ -1,3 +1,4 @@
+import gzip
 import json
 from contextlib import closing
 from io import BytesIO
@@ -168,6 +169,25 @@ def test_excel_reads_supported_upload_formats(excel_app, tmp_path, ext):
 
     with closing(open_excel(excel_app, {"file_path": str(source)})) as reader:
         assert reader.get_sample_data(reader.temp_table_name) == (["amount"], [(42,)])
+
+
+@pytest.mark.parametrize(
+    "extension, content",
+    [
+        ("tsv", b"item\tamount\nbook\t18\npen\t9\n"),
+        ("jsonl", b'{"item":"book","amount":18}\n{"item":"pen","amount":9}\n'),
+        ("csv.gz", gzip.compress(b"item,amount\nbook,18\npen,9\n")),
+    ],
+    ids=["tsv", "jsonl", "csv.gz"],
+)
+def test_excel_imports_local_tabular_formats(excel_app, tmp_path, extension, content):
+    source = tmp_path / "python_uploads" / "alice" / f"O'Brien[1].{extension}"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(content)
+    with closing(open_excel(excel_app, str(source))) as reader:
+        columns, rows = reader.get_sample_data(reader.temp_table_name)
+        assert columns == ["item", "amount"]
+        assert sorted(rows) == [("book", 18), ("pen", 9)]
 
 
 @pytest.mark.parametrize("link_root", [False, True])

@@ -184,8 +184,11 @@ def _import_with_pandas(
 
 _FILE_READERS = {
     ".csv": "read_csv_auto",
+    ".csv.gz": "read_csv_auto",
+    ".tsv": "read_csv_auto",
     ".xlsx": "read_xlsx",
     ".json": "read_json_auto",
+    ".jsonl": "read_json_auto",
     ".parquet": "read_parquet",
 }
 
@@ -198,6 +201,8 @@ def read_direct(
 ):
     """Import a single local file already resolved and authorized by ChatExcel."""
     file_extension = os.path.splitext(file_path)[1].lower()
+    if file_path.lower().endswith(".csv.gz"):
+        file_extension = ".csv.gz"
     reader = _FILE_READERS.get(file_extension)
     if not reader and file_extension != ".xls":
         raise ValueError(f"Unsupported file format: {file_extension}")
