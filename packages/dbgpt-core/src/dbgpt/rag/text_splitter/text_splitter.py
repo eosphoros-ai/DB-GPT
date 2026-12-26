@@ -872,7 +872,7 @@ class SeparatorTextSplitter(CharacterTextSplitter):
             splits = list(text)
         if self._merge:
             return self._merge_splits(splits, separator, chunk_overlap=0, **kwargs)
-        return list(filter(None, text.split(separator)))
+        return list(filter(None, splits))
 
 
 @register_resource(
