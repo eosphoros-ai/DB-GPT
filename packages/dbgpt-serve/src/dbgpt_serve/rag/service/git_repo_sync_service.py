@@ -17,11 +17,15 @@ import asyncio
 import json
 import logging
 from datetime import datetime
-from typing import Dict, List, NamedTuple, Optional, Set
+from typing import TYPE_CHECKING, Dict, List, NamedTuple, Optional, Set
 
+from dbgpt.core import Chunk, Document
 from dbgpt.rag.knowledge.base import KnowledgeType
 
 from ..domain.factory import DomainKnowledgeIndexFactory
+
+if TYPE_CHECKING:
+    from ..models.models import KnowledgeSpaceEntity
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +33,7 @@ logger = logging.getLogger(__name__)
 class _IndexedDocument(NamedTuple):
     id: int
     content_hash: str
+    status: str
 
 
 class GitRepoSyncService:
@@ -225,139 +230,15 @@ class GitRepoSyncService:
                 f"from {repo_url}, HEAD={head_commit}"
             )
 
-            # Index documents through DomainIndex pipeline
-            storage_connector = self.service.storage_manager.get_storage_connector(
-                space.name, space.vector_type
+            indexed_count, _ = await self._index_documents(
+                space, repo_url, branch, documents, git_knowledge.excluded_links
             )
-            domain_type_raw = (space.domain_type or "git_repo").lower()
-            domain_type_norm = (
-                "git_repo" if domain_type_raw == "gitrepo" else domain_type_raw
-            )
-            domain_index = DomainKnowledgeIndexFactory.create(domain_type_norm)
-
-            from dbgpt_ext.rag import ChunkParameters
-
-            chunk_parameter = ChunkParameters(chunk_strategy="CHUNK_BY_MARKDOWN_HEADER")
-
             stats = {
                 "total_files": len(documents),
-                "indexed": 0,
-                "skipped": 0,
+                "indexed": indexed_count,
+                "skipped": len(documents) - indexed_count,
                 "failed": 0,
             }
-
-            indexed = self._indexed_documents(
-                space.name,
-                repo_url,
-                branch,
-                {doc.metadata.get("file_path", "") for doc in documents}
-                | git_knowledge.excluded_links,
-            )
-            for path in git_knowledge.excluded_links:
-                if path in indexed:
-                    self.service.delete_document(str(indexed[path].id))
-            for doc in documents:
-                try:
-                    file_path = doc.metadata.get("file_path", "")
-                    doc_name = doc.metadata.get("doc_name", "")
-                    content_hash = doc.metadata.get("content_hash", "")
-
-                    # Check for existing document with same content hash
-                    existing = indexed.get(file_path)
-                    if existing and existing.content_hash == content_hash:
-                        stats["skipped"] += 1
-                        continue
-
-                    # Delete old version if exists
-                    if existing:
-                        self.service.delete_document(str(existing.id))
-
-                    # Create document entity
-                    from ..models.document_db import KnowledgeDocumentEntity
-
-                    doc_entity = KnowledgeDocumentEntity(
-                        doc_name=doc_name or file_path,
-                        doc_type=KnowledgeType.GIT_REPO.name,
-                        space=space.name,
-                        content=repo_url,
-                        status="RUNNING",
-                        summary=json.dumps(doc.metadata, ensure_ascii=False),
-                        gmt_created=datetime.now(),
-                        gmt_modified=datetime.now(),
-                    )
-                    doc_id = self.service._document_dao.create_knowledge_document(
-                        doc_entity
-                    )
-
-                    # Index through DomainIndex
-                    from dbgpt_ext.rag.knowledge.git_repo import (
-                        GitRepoKnowledge as GK,
-                    )
-
-                    single_knowledge = GK(
-                        repo_url=repo_url, branch=branch, metadata=doc.metadata
-                    )
-                    single_knowledge._load = lambda d=doc: [d]
-
-                    chunks = await domain_index.extract(
-                        single_knowledge, chunk_parameter
-                    )
-                    chunks = await domain_index.transform(chunks)
-                    await domain_index.load(
-                        chunks,
-                        vector_store=storage_connector,
-                        max_chunks_once_load=self.service.config.max_chunks_once_load,
-                        max_threads=self.service.config.max_threads,
-                    )
-
-                    # Save chunk details
-                    from ..models.chunk_db import DocumentChunkEntity
-
-                    chunk_entities = [
-                        DocumentChunkEntity(
-                            doc_name=doc_name or file_path,
-                            doc_type=KnowledgeType.GIT_REPO.name,
-                            document_id=doc_id,
-                            content=chunk.content,
-                            meta_info=json.dumps(chunk.metadata, ensure_ascii=False),
-                            gmt_created=datetime.now(),
-                            gmt_modified=datetime.now(),
-                        )
-                        for chunk in chunks
-                    ]
-                    self.service._chunk_dao.create_documents_chunks(chunk_entities)
-
-                    # Update document status
-                    doc_entity.id = doc_id
-                    doc_entity.status = "FINISHED"
-                    doc_entity.chunk_size = len(chunks)
-                    doc_entity.result = "success"
-                    self.service._document_dao.update_knowledge_document(doc_entity)
-
-                    stats["indexed"] += 1
-                except Exception as e:
-                    logger.error(
-                        f"Failed to index document "
-                        f"{doc.metadata.get('file_path', '')}: {e}"
-                    )
-                    stats["failed"] += 1
-                    # Fix: update document status to FAILED
-                    try:
-                        from ..models.document_db import KnowledgeDocumentEntity
-
-                        failed_doc = KnowledgeDocumentEntity(
-                            doc_name=doc.metadata.get("doc_name", ""),
-                            doc_type=KnowledgeType.GIT_REPO.name,
-                            space=space.name,
-                            content=repo_url,
-                            status="FAILED",
-                            result=f"Error: {str(e)[:200]}",
-                            gmt_created=datetime.now(),
-                            gmt_modified=datetime.now(),
-                        )
-                        self.service._document_dao.create_knowledge_document(failed_doc)
-                    except Exception:
-                        pass
 
             # Build code graph if requested
             if build_graph and stats["indexed"] > 0:
@@ -522,7 +403,6 @@ class GitRepoSyncService:
                 diff_result = None
 
             if diff_result is None:
-                self._set_sync_status(space, "FINISHED")
                 return await self._async_sync_repo(
                     knowledge_id=knowledge_id,
                     space=space,
@@ -548,105 +428,9 @@ class GitRepoSyncService:
                 f"{len(modified)} modified, {len(deleted)} deleted"
             )
 
-            storage_connector = self.service.storage_manager.get_storage_connector(
-                space.name, space.vector_type
+            indexed_count, deleted_count = await self._index_documents(
+                space, repo_url, branch, added + modified, set(deleted)
             )
-
-            updates = added + modified
-            paths = {doc.metadata.get("file_path", "") for doc in updates}
-            indexed = self._indexed_documents(
-                space.name, repo_url, branch, paths.union(deleted)
-            )
-
-            # Delete removed files
-            deleted_count = 0
-            for file_path in deleted:
-                doc_entity = indexed.get(file_path)
-                if doc_entity:
-                    self.service.delete_document(str(doc_entity.id))
-                    deleted_count += 1
-
-            # Index added and modified files
-            domain_type_raw = (space.domain_type or "git_repo").lower()
-            domain_type_norm = (
-                "git_repo" if domain_type_raw == "gitrepo" else domain_type_raw
-            )
-            domain_index = DomainKnowledgeIndexFactory.create(domain_type_norm)
-            from dbgpt_ext.rag import ChunkParameters
-
-            chunk_parameter = ChunkParameters(chunk_strategy="CHUNK_BY_MARKDOWN_HEADER")
-            indexed_count = 0
-
-            for doc in updates:
-                try:
-                    file_path = doc.metadata.get("file_path", "")
-                    existing = indexed.get(file_path)
-                    if existing:
-                        self.service.delete_document(str(existing.id))
-
-                    from ..models.document_db import KnowledgeDocumentEntity
-
-                    doc_entity = KnowledgeDocumentEntity(
-                        doc_name=doc.metadata.get("doc_name", file_path),
-                        doc_type=KnowledgeType.GIT_REPO.name,
-                        space=space.name,
-                        content=repo_url,
-                        status="RUNNING",
-                        summary=json.dumps(doc.metadata, ensure_ascii=False),
-                        gmt_created=datetime.now(),
-                        gmt_modified=datetime.now(),
-                    )
-                    doc_id = self.service._document_dao.create_knowledge_document(
-                        doc_entity
-                    )
-
-                    from dbgpt_ext.rag.knowledge.git_repo import (
-                        GitRepoKnowledge as GK,
-                    )
-
-                    single_knowledge = GK(
-                        repo_url=repo_url, branch=branch, metadata=doc.metadata
-                    )
-                    single_knowledge._load = lambda d=doc: [d]
-
-                    chunks = await domain_index.extract(
-                        single_knowledge, chunk_parameter
-                    )
-                    chunks = await domain_index.transform(chunks)
-                    await domain_index.load(
-                        chunks,
-                        vector_store=storage_connector,
-                        max_chunks_once_load=self.service.config.max_chunks_once_load,
-                        max_threads=self.service.config.max_threads,
-                    )
-
-                    from ..models.chunk_db import DocumentChunkEntity
-
-                    chunk_entities = [
-                        DocumentChunkEntity(
-                            doc_name=doc.metadata.get("doc_name", file_path),
-                            doc_type=KnowledgeType.GIT_REPO.name,
-                            document_id=doc_id,
-                            content=chunk.content,
-                            meta_info=json.dumps(chunk.metadata, ensure_ascii=False),
-                            gmt_created=datetime.now(),
-                            gmt_modified=datetime.now(),
-                        )
-                        for chunk in chunks
-                    ]
-                    self.service._chunk_dao.create_documents_chunks(chunk_entities)
-
-                    doc_entity.id = doc_id
-                    doc_entity.status = "FINISHED"
-                    doc_entity.chunk_size = len(chunks)
-                    doc_entity.result = "success"
-                    self.service._document_dao.update_knowledge_document(doc_entity)
-                    indexed_count += 1
-                except Exception as e:
-                    logger.error(
-                        f"Failed to index document "
-                        f"{doc.metadata.get('file_path', '')}: {e}"
-                    )
 
             self._update_space_context(
                 space, repo_url, branch, head_commit, "incremental", filters
@@ -677,6 +461,133 @@ class GitRepoSyncService:
     # -------------------------------------------------------------------------
     # Helpers
     # -------------------------------------------------------------------------
+
+    async def _index_documents(
+        self,
+        space: "KnowledgeSpaceEntity",
+        repo_url: str,
+        branch: str,
+        documents: List[Document],
+        removed: Set[str],
+    ) -> tuple[int, int]:
+        """Write replacements first and retire only confirmed, owned paths."""
+        from dbgpt_ext.rag import ChunkParameters
+        from dbgpt_ext.rag.knowledge.git_repo import GitRepoKnowledge
+
+        connector = self.service.storage_manager.get_storage_connector(
+            space.name, space.vector_type
+        )
+        domain = (space.domain_type or "git_repo").lower()
+        index = DomainKnowledgeIndexFactory.create(
+            "git_repo" if domain == "gitrepo" else domain
+        )
+        params = ChunkParameters(chunk_strategy="CHUNK_BY_MARKDOWN_HEADER")
+        paths = {doc.metadata["file_path"] for doc in documents}
+        indexed = self._indexed_documents(space.name, repo_url, branch, paths | removed)
+        written = 0
+        failures = 0
+        for doc in documents:
+            path = doc.metadata["file_path"]
+            existing = indexed.get(path)
+            # A retry can include both successful files and interrupted rows
+            # from an earlier sync. Only completed versions are reusable.
+            if (
+                existing
+                and existing.status == "FINISHED"
+                and existing.content_hash
+                and existing.content_hash == doc.metadata.get("content_hash")
+            ):
+                continue
+
+            vector_ids: List[str] = []
+            try:
+                knowledge = GitRepoKnowledge(
+                    repo_url=repo_url, branch=branch, metadata=doc.metadata
+                )
+                knowledge._load = lambda d=doc: [d]
+                chunks = await index.extract(knowledge, params)
+                chunks = await index.transform(chunks)
+                await index.load(
+                    chunks,
+                    vector_store=connector,
+                    max_chunks_once_load=self.service.config.max_chunks_once_load,
+                    max_threads=self.service.config.max_threads,
+                    written_vector_ids=vector_ids,
+                )
+                # A heading-only page can legitimately yield zero chunks.
+                # A store can also skip failed chunks without raising.
+                if (
+                    len(vector_ids) != len(chunks)
+                    or len(set(vector_ids)) != len(chunks)
+                    or not all(vector_ids)
+                ):
+                    raise RuntimeError(
+                        f"Indexed {len(vector_ids)} of {len(chunks)} chunks"
+                    )
+                self._save_document(space.name, repo_url, doc, chunks)
+            except Exception:
+                logger.exception("Failed to index Git document %s", path)
+                failures += 1
+                # Only undo IDs returned by this write, never infer IDs from
+                # chunk positions or the previous version of the document.
+                confirmed = [
+                    value
+                    for value in vector_ids
+                    if isinstance(value, str) and value and "," not in value
+                ]
+                if confirmed:
+                    connector.delete_by_ids(",".join(dict.fromkeys(confirmed)))
+                continue
+
+            if existing:
+                self.service.delete_document(str(existing.id))
+            written += 1
+
+        if failures:
+            raise RuntimeError(f"Failed to index {failures} Git file(s). Retry sync.")
+
+        # Defer removals until all successors are durable. This also covers a
+        # rename reported by Git as a separate deletion and addition.
+        deleted = 0
+        for path in sorted(removed - paths):
+            if path in indexed:
+                self.service.delete_document(str(indexed[path].id))
+                deleted += 1
+        return written, deleted
+
+    def _save_document(
+        self, space_name: str, repo_url: str, doc: Document, chunks: List[Chunk]
+    ) -> None:
+        """Persist the new version without disturbing the current document."""
+        from ..models.chunk_db import DocumentChunkEntity
+        from ..models.document_db import KnowledgeDocumentEntity
+
+        name = doc.metadata.get("doc_name") or doc.metadata["file_path"]
+        now = datetime.now()
+        document = KnowledgeDocumentEntity(
+            doc_name=name,
+            doc_type=KnowledgeType.GIT_REPO.name,
+            space=space_name,
+            content=repo_url,
+            status="FINISHED",
+            summary=json.dumps(doc.metadata, ensure_ascii=False),
+            chunk_size=len(chunks),
+            result="success",
+            gmt_created=now,
+            gmt_modified=now,
+        )
+        rows = [
+            DocumentChunkEntity(
+                doc_name=name,
+                doc_type=KnowledgeType.GIT_REPO.name,
+                content=chunk.content,
+                meta_info=json.dumps(chunk.metadata, ensure_ascii=False),
+                gmt_created=now,
+                gmt_modified=now,
+            )
+            for chunk in chunks
+        ]
+        self.service._document_dao.create_document_with_chunks(document, rows)
 
     def _indexed_documents(
         self, space_name: str, repo_url: str, branch: str, paths: Set[str]
@@ -709,7 +620,7 @@ class GitRepoSyncService:
                     and meta.get("branch") == branch
                 ):
                     indexed[path] = _IndexedDocument(
-                        doc.id, meta.get("content_hash", "")
+                        doc.id, meta.get("content_hash", ""), doc.status
                     )
                     remaining.remove(path)
             if len(docs) < page_size:

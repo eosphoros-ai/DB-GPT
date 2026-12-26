@@ -2,9 +2,10 @@
 
 import json
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+from sqlalchemy import event
 
 from dbgpt.rag.knowledge.base import KnowledgeType
 from dbgpt.storage.metadata import DatabaseManager
@@ -246,3 +247,174 @@ async def test_incremental_uses_only_matching_full_sync_filters(sync_case, monke
         )
         assert result["status"] == "completed"
     assert decisions == [[False, False, True], [True, True, True]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["rename", "modify", "full"])
+async def test_git_write_failure_preserves_previous_index_until_retry(
+    sync_case, monkeypatch, mode
+):
+    service, space, changes, vectors = sync_case
+    sync = GitRepoSyncService(service)
+    old_id = add_guide(service, "repo", "main", "old-guide")
+    path = "renamed.md" if mode == "rename" else "guide.md"
+    doc = GitRepoKnowledge(repo_url="repo").build_document_from_content(
+        path, "# Updated\n\nNew content"
+    )
+    if mode != "rename":
+        changes["deleted"] = []
+    changes["modified"] = [doc]
+
+    def scan(knowledge):
+        knowledge._head_commit = "after"
+        return [doc]
+
+    monkeypatch.setattr(GitRepoKnowledge, "load", scan)
+
+    async def run():
+        if mode == "full":
+            return await sync._async_sync_repo("1", space, "repo")
+        return await sync._async_incremental_sync(
+            "1",
+            space,
+            "repo",
+            last_commit=json.loads(space.context)["last_sync_commit"],
+        )
+
+    vectors.aload_document_with_limit = AsyncMock(
+        side_effect=RuntimeError("index unavailable")
+    )
+    result = await run()
+    assert result["status"] == "failed"
+    assert sync.get_index_status("1")["status"] == "FAILED"
+    assert json.loads(space.context)["last_sync_commit"] == "before"
+    assert service._document_dao.document_by_id(old_id)
+    assert service._chunk_dao.get_document_chunk_identities(old_id)
+    vectors.delete_by_ids.assert_not_called()
+
+    vectors.aload_document_with_limit = AsyncMock(return_value=["new-guide"])
+    result = await run()
+    assert result["status"] == "completed"
+    assert result["indexed"] == 1
+    assert json.loads(space.context)["last_sync_commit"] == "after"
+    assert sync.get_index_status("1")["status"] == "FINISHED"
+    assert not service._chunk_dao.get_document_chunk_identities(old_id)
+    vectors.delete_by_ids.assert_called_once_with("old-guide")
+    docs = service._document_dao.get_knowledge_documents(
+        KnowledgeDocumentEntity(space="manuals")
+    )
+    assert len(docs) == 1
+    assert json.loads(docs[0].summary)["file_path"] == path
+    chunks = service._chunk_dao.get_document_chunk_identities(docs[0].id)
+    assert [json.loads(c.meta_info)["vector_id"] for c in chunks] == ["new-guide"]
+
+
+@pytest.mark.asyncio
+async def test_partial_index_write_only_rolls_back_confirmed_new_vectors(sync_case):
+    service, space, changes, vectors = sync_case
+    old_id = add_guide(service, "repo", "main", "old-guide")
+    doc = GitRepoKnowledge(repo_url="repo").build_document_from_content(
+        "renamed.md", "# First\n\nOne\n\n# Second\n\nTwo"
+    )
+    changes["modified"] = [doc]
+    vectors.aload_document_with_limit = AsyncMock(return_value=["partial-id"])
+
+    result = await GitRepoSyncService(service)._async_incremental_sync(
+        "1", space, "repo", last_commit="before"
+    )
+
+    assert len(vectors.aload_document_with_limit.call_args.args[0]) == 2
+    assert result["status"] == "failed"
+    assert json.loads(space.context)["last_sync_commit"] == "before"
+    assert service._document_dao.document_by_id(old_id)
+    assert service._chunk_dao.get_document_chunk_identities(old_id)
+    vectors.delete_by_ids.assert_called_once_with("partial-id")
+
+
+@pytest.mark.asyncio
+async def test_heading_only_markdown_does_not_block_a_normal_update(sync_case):
+    service, space, changes, vectors = sync_case
+    knowledge = GitRepoKnowledge(repo_url="repo")
+    changes["deleted"] = []
+    changes["added"] = [
+        knowledge.build_document_from_content("chapter.md", "# Heading"),
+        knowledge.build_document_from_content("page.md", "Index this page"),
+    ]
+
+    async def write(chunks, *args):
+        return [c.chunk_id for c in chunks]
+
+    vectors.aload_document_with_limit = write
+    sync = GitRepoSyncService(service)
+    result = await sync._async_incremental_sync(
+        "1", space, "repo", last_commit="before"
+    )
+    assert result["status"] == "completed"
+    assert sync.get_index_status("1")["finished"] == 2
+    assert json.loads(space.context)["last_sync_commit"] == "after"
+
+
+@pytest.mark.asyncio
+async def test_chunk_insert_failure_rolls_back_document_and_allows_retry(sync_case):
+    service, space, changes, vectors = sync_case
+    old_id = add_guide(service, "repo", "main", "old-guide")
+    changes["deleted"] = []
+    changes["modified"] = [
+        GitRepoKnowledge(repo_url="repo").build_document_from_content(
+            "guide.md", "Replacement"
+        )
+    ]
+    vectors.aload_document_with_limit = AsyncMock(
+        side_effect=[["new-vector"], ["retry-vector"]]
+    )
+    sync = GitRepoSyncService(service)
+
+    def fail_insert(mapper, connection, target):
+        raise RuntimeError("Chunk insert failed")
+
+    event.listen(DocumentChunkEntity, "before_insert", fail_insert)
+    try:
+        result = await sync._async_incremental_sync(
+            "1", space, "repo", last_commit="before"
+        )
+    finally:
+        event.remove(DocumentChunkEntity, "before_insert", fail_insert)
+
+    assert result["status"] == "failed"
+    assert sync.get_index_status("1")["total_files"] == 1
+    assert json.loads(space.context)["last_sync_commit"] == "before"
+    assert service._chunk_dao.get_document_chunk_identities(old_id)
+    vectors.delete_by_ids.assert_called_once_with("new-vector")
+    result = await sync._async_incremental_sync(
+        "1", space, "repo", last_commit="before"
+    )
+    assert result["status"] == "completed"
+    assert sync.get_index_status("1")["finished"] == 1
+    assert not service._chunk_dao.get_document_chunk_identities(old_id)
+    vectors.delete_by_ids.assert_called_with("old-guide")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["RUNNING", "FAILED", "FINISHED"])
+async def test_full_sync_only_skips_completed_versions(sync_case, monkeypatch, status):
+    service, space, _, vectors = sync_case
+    doc = GitRepoKnowledge(repo_url="repo").build_document_from_content(
+        "guide.md", "Guide"
+    )
+    service._document_dao.create_knowledge_document(
+        KnowledgeDocumentEntity(
+            space=space.name,
+            doc_type=KnowledgeType.GIT_REPO.name,
+            status=status,
+            summary=json.dumps(doc.metadata),
+        )
+    )
+    monkeypatch.setattr(GitRepoKnowledge, "load", lambda _: [doc])
+    vectors.aload_document_with_limit = AsyncMock(return_value=["indexed-guide"])
+    sync = GitRepoSyncService(service)
+    result = await sync._async_sync_repo("1", space, "repo")
+
+    assert result["status"] == "completed"
+    assert result["indexed"] == int(status != "FINISHED")
+    assert result["skipped"] == int(status == "FINISHED")
+    assert sync.get_index_status("1")["finished"] == 1
