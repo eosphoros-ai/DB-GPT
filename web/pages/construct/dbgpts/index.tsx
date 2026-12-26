@@ -80,28 +80,19 @@ function Agent() {
   };
   useEffect(() => {
     refresh();
-  }, [activeKey, typeStr]);
+  }, [activeKey, typeStr, refresh]);
 
   const pluginAction = useCallback(
     async (agent: { name: string; type: string }, index: number, isInstall: boolean) => {
       if (actionIndex) return;
       setActionIndex(index);
       setLoading(true);
-      let errs = null;
-      if (isInstall) {
-        const [err] = await apiInterceptors(postDbgptsInstall(agent));
-        errs = err;
-      } else {
-        const [err] = await apiInterceptors(
-          postDbgptsUninstall({
-            name: agent.name,
-            type: agent.type,
-          }),
-        );
-        errs = err;
-      }
+      const request = isInstall
+        ? postDbgptsInstall(agent)
+        : postDbgptsUninstall({ name: agent.name, type: agent.type });
+      const [err, , result] = await apiInterceptors(request);
       setLoading(false);
-      if (!errs) {
+      if (!err && result?.success) {
         message.success('success');
         refresh();
       }
