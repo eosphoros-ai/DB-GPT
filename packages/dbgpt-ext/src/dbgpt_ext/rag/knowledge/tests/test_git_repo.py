@@ -1,5 +1,6 @@
 """Regression tests for Git knowledge imports using local repositories."""
 
+import errno
 import os
 import shutil
 import subprocess
@@ -49,10 +50,19 @@ def test_full_sync_keeps_internal_aliases_and_skips_external_links(repo, tmp_pat
     (repo / "docs/copy.md").symlink_to("guide.md")
     (repo / "broken.md").symlink_to("missing.md")
     (repo / "loop.md").symlink_to("loop.md")
+    (repo / "folder.md").symlink_to("docs", target_is_directory=True)
     _commit(repo)
 
-    documents = GitRepoKnowledge(repo_url=repo.as_uri()).load()
+    knowledge = GitRepoKnowledge(repo_url=repo.as_uri())
+    documents = knowledge.load()
 
+    assert knowledge.excluded_links == {
+        "outside.md",
+        os.path.join("docs", "indirect.md"),
+        "broken.md",
+        "loop.md",
+        "folder.md",
+    }
     assert {Path(d.metadata["file_path"]).as_posix(): d.content for d in documents} == {
         "README.md": "Guide",
         "docs/guide.md": "Guide",
@@ -161,6 +171,53 @@ def test_incremental_keeps_valid_retarget_and_renamed_document(repo):
         "after.md": "Other guide",
         os.path.join("docs", "guide.md"): "Other guide",
     }
+
+
+def test_incremental_reports_removals_even_after_filters_change(repo):
+    drafts = repo / "drafts"
+    drafts.mkdir()
+    for name in ("removed", "moved", "kept"):
+        (drafts / f"{name}.md").write_text(name, encoding="utf-8")
+    _commit(repo)
+    previous = _git(repo, "rev-parse", "HEAD")
+    (drafts / "removed.md").unlink()
+    (drafts / "moved.md").rename(repo / "published.md")
+    (drafts / "kept.md").write_text("Changed", encoding="utf-8")
+    _commit(repo)
+
+    changes = GitRepoKnowledge(
+        repo_url=repo.as_uri(), extra_skip_dirs={"drafts"}
+    ).load_incremental(previous)
+
+    assert set(changes["deleted"]) == {
+        os.path.join("drafts", "removed.md"),
+        os.path.join("drafts", "moved.md"),
+    }
+    updated = changes["added"] + changes["modified"]
+    assert [d.metadata["file_path"] for d in updated] == ["published.md"]
+
+
+def test_incremental_cycle_does_not_block_other_updates(repo, monkeypatch):
+    _commit(repo)
+    previous = _git(repo, "rev-parse", "HEAD")
+    (repo / "docs/guide.md").unlink()
+    (repo / "docs/guide.md").symlink_to("guide.md")
+    (repo / "README.md").write_text("Updated", encoding="utf-8")
+    _commit(repo)
+    resolve = Path.resolve
+
+    def resolve_strict(path, strict=False):
+        if strict and path.name == "guide.md":
+            # Python 3.13+ reports ELOOP instead of RuntimeError.
+            raise OSError(errno.ELOOP, "Too many levels of symbolic links")
+        return resolve(path, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve_strict)
+    changes = GitRepoKnowledge(repo_url=repo.as_uri()).load_incremental(previous)
+
+    assert changes["unreadable"] == []
+    assert changes["deleted"] == [os.path.join("docs", "guide.md")]
+    assert [doc.content for doc in changes["modified"]] == ["Updated"]
 
 
 def test_internal_links_respect_index_filters(repo):

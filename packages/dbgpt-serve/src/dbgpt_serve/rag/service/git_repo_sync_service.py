@@ -250,8 +250,12 @@ class GitRepoSyncService:
                 space.name,
                 repo_url,
                 branch,
-                {doc.metadata.get("file_path", "") for doc in documents},
+                {doc.metadata.get("file_path", "") for doc in documents}
+                | git_knowledge.excluded_links,
             )
+            for path in git_knowledge.excluded_links:
+                if path in indexed:
+                    self.service.delete_document(str(indexed[path].id))
             for doc in documents:
                 try:
                     file_path = doc.metadata.get("file_path", "")

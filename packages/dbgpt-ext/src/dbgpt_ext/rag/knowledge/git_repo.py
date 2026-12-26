@@ -5,6 +5,7 @@ and building Document objects with rich metadata for indexing.
 Also supports incremental sync via git diff.
 """
 
+import errno
 import hashlib
 import logging
 import os
@@ -77,6 +78,7 @@ SKIP_FILES = {
 class _SkippedFile(Enum):
     """Only a definitive exclusion can retire a previously indexed path."""
 
+    FILTERED = auto()
     EXCLUDED = auto()
     UNREADABLE = auto()
     EMPTY = auto()
@@ -131,6 +133,7 @@ class GitRepoKnowledge(Knowledge):
         self._encoding = encoding
         self._clone_dir = None
         self._head_commit = None
+        self.excluded_links: Set[str] = set()
         self._effective_skip_dirs = SKIP_DIRS | (extra_skip_dirs or set())
         self._extra_skip_extensions = extra_skip_extensions or set()
         self._include_dirs = include_dirs
@@ -286,14 +289,20 @@ class GitRepoKnowledge(Knowledge):
         """Read a checkout entry, distinguishing policy decisions from I/O errors."""
         rel_path = rel_path.replace("/", os.sep)
         if not self.should_index_file(rel_path):
-            return _SkippedFile.EXCLUDED
+            return _SkippedFile.FILTERED
 
         try:
             root = Path(self._clone_dir).resolve(strict=True)
             path = root / rel_path
             try:
                 target = path.resolve(strict=True)
-            except (FileNotFoundError, RuntimeError):
+            except (OSError, RuntimeError) as exc:
+                # Python 3.13+ raises ELOOP for a loop during strict resolution.
+                if isinstance(exc, OSError) and exc.errno not in (
+                    errno.ENOENT,
+                    errno.ELOOP,
+                ):
+                    raise
                 # A dangling or circular link differs from a missing checkout file.
                 if path.is_symlink():
                     return _SkippedFile.EXCLUDED
@@ -325,11 +334,15 @@ class GitRepoKnowledge(Knowledge):
         if not self._repo_url:
             raise ValueError("repo_url is required")
 
+        self.excluded_links.clear()
         self._clone_repo(shallow=True)
 
         # Scan all supported files
         documents = []
         for root, dirs, files in os.walk(self._clone_dir):
+            # os.walk puts links to directories in dirs, even when an alias
+            # previously pointed at a file. Validate them without descending.
+            files.extend(d for d in dirs if os.path.islink(os.path.join(root, d)))
             dirs[:] = [
                 d
                 for d in dirs
@@ -342,6 +355,10 @@ class GitRepoKnowledge(Knowledge):
                 doc = self._read_single_file(rel_path)
                 if isinstance(doc, Document):
                     documents.append(doc)
+                elif doc is _SkippedFile.EXCLUDED and os.path.islink(
+                    os.path.join(root, filename)
+                ):
+                    self.excluded_links.add(rel_path)
 
         md_count = sum(
             1 for d in documents if d.metadata.get("file_type") == "markdown"
@@ -403,8 +420,9 @@ class GitRepoKnowledge(Knowledge):
             if change in ("R", "C"):
                 path = next(entries).replace("/", os.sep)
             if change == "D":
-                if self.should_index_file(original):
-                    deleted.append(original)
+                # A previous sync may have used different filters. The service
+                # checks whether this exact path belongs to the source branch.
+                deleted.append(original)
                 continue
             if change not in ("A", "C", "M", "R", "T"):
                 continue
@@ -414,8 +432,7 @@ class GitRepoKnowledge(Knowledge):
                 unreadable.append(path)
                 continue
             if change == "R" or (change in ("M", "T") and doc is _SkippedFile.EXCLUDED):
-                if self.should_index_file(original):
-                    deleted.append(original)
+                deleted.append(original)
             if isinstance(doc, Document):
                 if change in ("A", "C"):
                     added.append(doc)

@@ -1,6 +1,7 @@
-"""Incremental Git sync must retire only documents belonging to this checkout."""
+"""Full and incremental Git sync must preserve the last usable index on failure."""
 
 import json
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -54,8 +55,8 @@ def sync_case(tmp_path, monkeypatch):
         manager.engine.dispose()
 
 
-def add_guide(service, repo, branch, vector_id):
-    meta = {"repo_url": repo, "branch": branch, "file_path": "guide.md"}
+def add_guide(service, repo, branch, vector_id, path="guide.md"):
+    meta = {"repo_url": repo, "branch": branch, "file_path": path}
     doc_id = service._document_dao.create_knowledge_document(
         KnowledgeDocumentEntity(
             space="manuals",
@@ -170,6 +171,55 @@ async def test_git_read_failure_keeps_data_and_checkpoint(sync_case):
     assert service._document_dao.document_by_id(doc_id)
     assert service._chunk_dao.get_document_chunk_identities(doc_id)
     vectors.delete_by_ids.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fallback", [False, True])
+async def test_full_sync_retires_only_confirmed_excluded_links(
+    sync_case, tmp_path, monkeypatch, fallback
+):
+    service, space, _, vectors = sync_case
+    removed = add_guide(service, "repo", "main", "rejected")
+    other = add_guide(service, "repo", "other", "other-branch")
+    keep = []
+    for path in ("not-scanned.md", ".draft.md", "unreadable.md"):
+        keep.append(add_guide(service, "repo", "main", path, path))
+
+    root = tmp_path / "checkout"
+    (root / "build").mkdir(parents=True)
+    (root / "build/generated.md").write_text("Excluded", encoding="utf-8")
+    try:
+        (root / "guide.md").symlink_to("build/generated.md")
+    except (OSError, NotImplementedError):
+        pytest.skip("File symlinks are unavailable")
+    (root / ".draft.md").write_text("Draft", encoding="utf-8")
+    (root / "unreadable.md").write_text("Retry later", encoding="utf-8")
+
+    def checkout(knowledge, shallow):
+        knowledge._clone_dir = str(root)
+        knowledge._head_commit = "after"
+
+    original_open = Path.open
+
+    def open_file(path, *args, **kwargs):
+        if path.name == "unreadable.md":
+            raise PermissionError("Temporary read failure")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_file)
+    monkeypatch.setattr(GitRepoKnowledge, "_clone_repo", checkout)
+    monkeypatch.setattr(GitRepoKnowledge, "load_incremental", lambda *_: None)
+    sync = GitRepoSyncService(service)
+    if fallback:
+        result = await sync._async_incremental_sync(
+            "1", space, "repo", last_commit="before"
+        )
+    else:
+        result = await sync._async_sync_repo("1", space, "repo")
+    assert result["status"] == "completed"
+    assert service._document_dao.document_by_id(removed) is None
+    assert all(service._document_dao.document_by_id(i) for i in [other, *keep])
+    vectors.delete_by_ids.assert_called_once_with("rejected")
 
 
 @pytest.mark.asyncio
