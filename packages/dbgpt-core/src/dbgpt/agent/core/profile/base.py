@@ -8,6 +8,7 @@ from jinja2.meta import find_undeclared_variables
 from jinja2.sandbox import Environment, SandboxedEnvironment
 
 from dbgpt._private.pydantic import BaseModel, ConfigDict, Field, model_validator
+from dbgpt.util.cache_utils import cached
 from dbgpt.util.configure import ConfigInfo, DynConfig
 
 VALID_TEMPLATE_KEYS = {
@@ -575,7 +576,8 @@ class ProfileConfig(BaseModel):
                 raise ValueError("role must be specified if factory is not specified")
         return values
 
-    @cachetools.cached(cachetools.TTLCache(maxsize=100, ttl=10))
+    # Pydantic treats cachetools 8's callable wrapper as an unannotated field.
+    @cached(cachetools.TTLCache(maxsize=100, ttl=10))
     def create_profile(
         self,
         profile_id: Optional[int] = None,
