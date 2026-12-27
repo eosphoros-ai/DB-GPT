@@ -38,6 +38,22 @@ def _unescape_markdown_outside_strings(sql: str) -> str:
                 i += 1
             parts.append(sql[start:i])
             plain_start = i
+        elif ch == "\\" and i + 1 < n and sql[i + 1] in "_`*":
+            i += 2
+        elif ch in ('"', "`"):
+            quote = ch
+            i += 1
+            while i < n:
+                if sql[i] == "\\" and i + 1 < n and sql[i + 1] in "_`*":
+                    i += 2
+                    continue
+                if sql[i] == quote:
+                    if i + 1 < n and sql[i + 1] == quote:
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                i += 1
         elif ch == "-" and i + 1 < n and sql[i + 1] == "-":
             if i > plain_start:
                 parts.append(_MARKDOWN_ESCAPES.sub(r"\1", sql[plain_start:i]))

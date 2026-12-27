@@ -69,6 +69,22 @@ def test_preserves_backslashes_inside_quoted_strings():
     quoted_ident = r'SELECT "my\_column" FROM "my\_table"'
     assert read_only_sql(quoted_ident) == 'SELECT "my_column" FROM "my_table"'
 
+    quoted_ident_comment_tokens = (
+        r'SELECT "my--\_column", "my/*\_col" FROM "my--\_table"'
+    )
+    assert (
+        read_only_sql(quoted_ident_comment_tokens)
+        == 'SELECT "my--_column", "my/*_col" FROM "my--_table"'
+    )
+
+    backtick_ident_comment_tokens = (
+        r"SELECT `my--\_column`, `my/*\_col` FROM `my--\_table`"
+    )
+    assert (
+        read_only_sql(backtick_ident_comment_tokens)
+        == "SELECT `my--_column`, `my/*_col` FROM `my--_table`"
+    )
+
     after_escape = (
         r"SELECT my\_column FROM my\_table "
         r"WHERE code LIKE '%\_%' ESCAPE '\' AND my\_column = 'x'"
