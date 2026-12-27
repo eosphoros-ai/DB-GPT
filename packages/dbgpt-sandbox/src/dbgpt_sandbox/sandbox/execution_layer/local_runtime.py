@@ -5,10 +5,12 @@
 import asyncio
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -234,6 +236,7 @@ class LocalSandboxSession(SandboxSession):
     async def _run_with_limits(self, command: List[str]) -> Dict[str, Any]:
         """在资源限制下运行命令"""
         process = None
+        completed = False
         try:
             environment = dict(os.environ, **self.config.environment_vars)
             if (
@@ -257,6 +260,7 @@ class LocalSandboxSession(SandboxSession):
                 stderr=asyncio.subprocess.PIPE,
                 cwd=self.work_dir,
                 env=environment,
+                start_new_session=os.name == "posix",
             )
 
             # 记录进程 PID
@@ -302,6 +306,7 @@ class LocalSandboxSession(SandboxSession):
                 _, stderr, returncode = await asyncio.wait_for(
                     communicate(), timeout=self.config.timeout
                 )
+                completed = True
             except asyncio.TimeoutError:
                 returncode = None
                 stderr = b""
@@ -317,13 +322,16 @@ class LocalSandboxSession(SandboxSession):
             # Also runs on cancellation; never leave a timed-out tool running.
             if process is not None:
                 try:
-                    if process.returncode is None:
-                        # The event loop owns waitpid for this subprocess.
+                    if os.name == "posix" and not completed:
+                        # Children can outlive the process that opened the
+                        # pipes. Its private group survives the parent's exit.
+                        with suppress(ProcessLookupError):
+                            os.killpg(process.pid, signal.SIGKILL)
+                    elif process.returncode is None:
                         await asyncio.to_thread(
-                            self.process_manager.kill_process_tree,
-                            process.pid,
-                            reap_parent=False,
+                            self.process_manager.kill_process_tree, process.pid
                         )
+                    if process.returncode is None:
                         await process.wait()
                 finally:
                     if process.pid in self.process_pool:
