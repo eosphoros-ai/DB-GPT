@@ -1,7 +1,7 @@
 """DuckDB connector."""
 
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Optional, Type
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, Type
 
 from sqlalchemy import create_engine, text
 
@@ -13,6 +13,16 @@ from dbgpt.core.awel.flow import (
 from dbgpt.datasource.parameter import BaseDatasourceParameters
 from dbgpt.datasource.rdbms.base import RDBMSConnector
 from dbgpt.util.i18n_utils import _
+
+_ASCII_LOWER_TABLE = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "abcdefghijklmnopqrstuvwxyz",
+)
+
+
+def _fold_identifier(name: str) -> str:
+    """Fold ASCII letters to lowercase to match DuckDB identifier semantics."""
+    return name.translate(_ASCII_LOWER_TABLE)
 
 
 @auto_register_resource(
@@ -110,24 +120,91 @@ class DuckDbConnector(RDBMSConnector):
 
     def table_simple_info(self) -> Iterable[str]:
         """Get table simple info."""
-        _tables_sql = """
-                SELECT name FROM sqlite_master WHERE type='table'
-            """
+        _sql = """
+            SELECT
+                current_database(),
+                current_schema(),
+                current_schemas(false),
+                t.database_oid,
+                t.schema_oid,
+                t.table_oid,
+                t.database_name,
+                t.schema_name,
+                t.table_name,
+                t.temporary,
+                c.column_name
+            FROM duckdb_tables() AS t
+            JOIN duckdb_columns() AS c
+              ON t.database_oid = c.database_oid
+             AND t.schema_oid = c.schema_oid
+             AND t.table_oid = c.table_oid
+            WHERE NOT t.internal
+              AND NOT c.internal
+            ORDER BY
+                t.temporary ASC,
+                t.database_oid ASC,
+                t.schema_oid ASC,
+                t.table_oid ASC,
+                c.column_index ASC
+        """
         with self.session_scope() as session:
-            cursor = session.execute(text(_tables_sql))
-            tables_results = cursor.fetchall()
-            results = []
-            for row in tables_results:
-                table_name = row[0]
-                _sql = f"""
-                    PRAGMA  table_info({table_name})
-                """
-                cursor_colums = session.execute(text(_sql))
-                colum_results = cursor_colums.fetchall()
-                table_colums = []
-                for row_col in colum_results:
-                    field_info = list(row_col)
-                    table_colums.append(field_info[1])
+            rows = session.execute(text(_sql)).fetchall()
 
-                results.append(f"{table_name}({','.join(table_colums)});")
-            return results
+        if not rows:
+            return []
+
+        configured_schema = self._schema or None
+        cur_db = _fold_identifier(rows[0][0])
+        if configured_schema is not None:
+            raw_schemas = [configured_schema]
+        else:
+            raw_schemas = list(rows[0][2] or []) or [rows[0][1]]
+
+        schema_rank: Dict[str, int] = {}
+        for idx, schema in enumerate(raw_schemas):
+            schema_rank.setdefault(_fold_identifier(schema), idx + 1)
+
+        candidates: Dict[Tuple[int, int, int, int], Tuple[str, List[str]]] = {}
+        for row in rows:
+            (
+                db_oid,
+                schema_oid,
+                table_oid,
+                db_name,
+                schema_name,
+                table_name,
+                is_temp,
+                column_name,
+            ) = row[3:]
+            if is_temp:
+                if configured_schema is not None:
+                    continue
+                rank = 0
+            elif _fold_identifier(db_name) == cur_db:
+                rank = schema_rank.get(_fold_identifier(schema_name), -1)
+                if rank < 0:
+                    continue
+            else:
+                continue
+
+            key = (rank, db_oid, schema_oid, table_oid)
+            candidates.setdefault(key, (table_name, []))[1].append(column_name)
+
+        seen_names: Set[str] = set()
+        selected: List[Tuple[int, int, int, str, List[str]]] = []
+        for (rank, _db_oid, _schema_oid, table_oid), (table_name, columns) in sorted(
+            candidates.items()
+        ):
+            folded_name = _fold_identifier(table_name)
+            if folded_name in seen_names:
+                continue
+            seen_names.add(folded_name)
+            selected.append(
+                (1 if rank == 0 else 0, rank, table_oid, table_name, columns)
+            )
+
+        selected.sort(key=lambda item: (item[0], item[1], item[2]))
+        return [
+            f"{table_name}({','.join(columns)});"
+            for _is_temp, _rank, _oid, table_name, columns in selected
+        ]
