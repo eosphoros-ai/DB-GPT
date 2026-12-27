@@ -2,6 +2,8 @@
 
 import asyncio
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 
 import psutil
@@ -45,8 +47,7 @@ async def test_timeout_preserves_flushed_stdout(tmp_path):
 
 
 @pytest.mark.skipif(os.name != "posix", reason="requires a POSIX process group")
-@pytest.mark.asyncio
-async def test_timeout_stops_descendant_holding_inherited_pipes(tmp_path):
+def test_timeout_stops_descendant_holding_inherited_pipes(tmp_path):
     session = LocalSandboxSession(
         "inherited-pipes",
         SessionConfig(working_dir=str(tmp_path), timeout=4, validate_code=False),
@@ -65,15 +66,27 @@ async def test_timeout_stops_descendant_holding_inherited_pipes(tmp_path):
         "print('spawned', flush=True)\n"
     )
     pid_file = tmp_path / "child.pid"
-    assert await session.start()
-    try:
-        result = await asyncio.wait_for(session.execute(code), timeout=8)
-        assert result.status == ExecutionStatus.TIMEOUT
-        assert result.output.strip() == "spawned"
-        await asyncio.wait_for(_wait_for_exit(int(pid_file.read_text())), timeout=1)
-    finally:
-        await session.stop()
-        await _cleanup_child(pid_file)
+
+    async def run_with_busy_executor():
+        assert await session.start()
+        # Occupy the sole worker until the orphan has been stopped. Cleanup
+        # must be able to signal the group without queuing behind this job.
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+        release = threading.Event()
+        busy = loop.run_in_executor(None, release.wait)
+        try:
+            result = await asyncio.wait_for(session.execute(code), timeout=8)
+            assert result.status == ExecutionStatus.TIMEOUT
+            assert result.output.strip() == "spawned"
+            await asyncio.wait_for(_wait_for_exit(int(pid_file.read_text())), timeout=1)
+        finally:
+            release.set()
+            await busy
+            await session.stop()
+            await _cleanup_child(pid_file)
+
+    asyncio.run(run_with_busy_executor())
 
 
 @pytest.mark.skipif(os.name != "posix", reason="requires POSIX sessions")

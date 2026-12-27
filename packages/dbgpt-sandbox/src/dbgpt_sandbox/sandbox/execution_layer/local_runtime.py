@@ -43,17 +43,27 @@ def _bash_executable() -> str:
     return shutil.which("bash") or "bash"
 
 
-def _kill_posix_processes(pid: int, parent: Optional[psutil.Process]) -> None:
+def _kill_descendants(parent: psutil.Process) -> None:
     # Descendants that started another session are only discoverable while
     # their parent is alive. Leave reaping the parent to asyncio.
-    if parent is not None:
-        with suppress(psutil.Error):
-            for child in parent.children(recursive=True):
-                with suppress(psutil.Error):
-                    child.kill()
-    # The original group can still hold the pipes after the parent exits.
-    with suppress(ProcessLookupError):
-        os.killpg(pid, signal.SIGKILL)
+    with suppress(psutil.Error):
+        for child in parent.children(recursive=True):
+            with suppress(psutil.Error):
+                child.kill()
+
+
+async def _kill_posix_processes(pid: int, parent: Optional[psutil.Process]) -> None:
+    try:
+        if parent is not None:
+            with suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(
+                    asyncio.to_thread(_kill_descendants, parent), timeout=1
+                )
+    finally:
+        # The group may still hold pipes after the parent exits. Signal it
+        # even if the executor is busy or the descendant walk is cancelled.
+        with suppress(ProcessLookupError):
+            os.killpg(pid, signal.SIGKILL)
 
 
 class LocalSandboxSession(SandboxSession):
@@ -337,8 +347,7 @@ class LocalSandboxSession(SandboxSession):
             if process is not None:
                 try:
                     if os.name == "posix" and not completed:
-                        await asyncio.to_thread(
-                            _kill_posix_processes,
+                        await _kill_posix_processes(
                             process.pid,
                             proc_info if process.returncode is None else None,
                         )
