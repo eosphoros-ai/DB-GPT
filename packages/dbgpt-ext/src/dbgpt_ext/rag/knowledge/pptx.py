@@ -1,6 +1,6 @@
 """PPTX Knowledge."""
 
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Union
 
 from dbgpt.core import Document
 from dbgpt.rag.knowledge.base import (
@@ -9,6 +9,20 @@ from dbgpt.rag.knowledge.base import (
     Knowledge,
     KnowledgeType,
 )
+
+
+def _shape_texts(shapes: Iterable[Any]) -> Iterator[str]:
+    """Yield the text of each shape, reading into grouped shapes and tables."""
+    for shape in shapes:
+        if hasattr(shape, "shapes"):
+            yield from _shape_texts(shape.shapes)
+        elif getattr(shape, "has_table", False):
+            for row in shape.table.rows:
+                cells = [" ".join(cell.text.split()) for cell in row.cells]
+                if any(cells):
+                    yield " | ".join(cells)
+        elif getattr(shape, "text", None):
+            yield shape.text
 
 
 class PPTXKnowledge(Knowledge):
@@ -49,10 +63,7 @@ class PPTXKnowledge(Knowledge):
             pr = Presentation(self._path)
             docs = []
             for slide in pr.slides:
-                content = ""
-                for shape in slide.shapes:
-                    if hasattr(shape, "text") and shape.text:
-                        content += shape.text
+                content = "\n".join(_shape_texts(slide.shapes))
                 metadata = {"source": self._path}
                 if self._metadata:
                     metadata.update(self._metadata)  # type: ignore
