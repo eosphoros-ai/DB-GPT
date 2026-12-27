@@ -43,6 +43,19 @@ def _bash_executable() -> str:
     return shutil.which("bash") or "bash"
 
 
+def _kill_posix_processes(pid: int, parent: Optional[psutil.Process]) -> None:
+    # Descendants that started another session are only discoverable while
+    # their parent is alive. Leave reaping the parent to asyncio.
+    if parent is not None:
+        with suppress(psutil.Error):
+            for child in parent.children(recursive=True):
+                with suppress(psutil.Error):
+                    child.kill()
+    # The original group can still hold the pipes after the parent exits.
+    with suppress(ProcessLookupError):
+        os.killpg(pid, signal.SIGKILL)
+
+
 class LocalSandboxSession(SandboxSession):
     """本地沙箱会话实现"""
 
@@ -236,6 +249,7 @@ class LocalSandboxSession(SandboxSession):
     async def _run_with_limits(self, command: List[str]) -> Dict[str, Any]:
         """在资源限制下运行命令"""
         process = None
+        proc_info = None
         completed = False
         try:
             environment = dict(os.environ, **self.config.environment_vars)
@@ -323,16 +337,19 @@ class LocalSandboxSession(SandboxSession):
             if process is not None:
                 try:
                     if os.name == "posix" and not completed:
-                        # Children can outlive the process that opened the
-                        # pipes. Its private group survives the parent's exit.
-                        with suppress(ProcessLookupError):
-                            os.killpg(process.pid, signal.SIGKILL)
+                        await asyncio.to_thread(
+                            _kill_posix_processes,
+                            process.pid,
+                            proc_info if process.returncode is None else None,
+                        )
                     elif process.returncode is None:
                         await asyncio.to_thread(
                             self.process_manager.kill_process_tree, process.pid
                         )
                     if process.returncode is None:
-                        await process.wait()
+                        # An inherited pipe can delay wait() past process exit.
+                        with suppress(asyncio.TimeoutError):
+                            await asyncio.wait_for(process.wait(), timeout=1)
                 finally:
                     if process.pid in self.process_pool:
                         self.process_pool.remove(process.pid)
