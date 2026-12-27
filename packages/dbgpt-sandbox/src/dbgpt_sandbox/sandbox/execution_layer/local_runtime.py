@@ -145,6 +145,14 @@ class LocalSandboxSession(SandboxSession):
             result = await self._run_with_limits(command)
             execution_time = time.time() - start_time
 
+            if result["returncode"] is None:
+                return ExecutionResult(
+                    status=ExecutionStatus.TIMEOUT,
+                    output=result["stdout"],
+                    error=f"执行超时 ({self.config.timeout}秒)",
+                    execution_time=execution_time,
+                )
+
             return ExecutionResult(
                 status=ExecutionStatus.SUCCESS
                 if result["returncode"] == 0
@@ -156,11 +164,6 @@ class LocalSandboxSession(SandboxSession):
                 exit_code=result["returncode"],
             )
 
-        except asyncio.TimeoutError:
-            return ExecutionResult(
-                status=ExecutionStatus.TIMEOUT,
-                error=f"执行超时 ({self.config.timeout}秒)",
-            )
         except Exception as e:
             return ExecutionResult(
                 status=ExecutionStatus.ERROR, error=f"执行失败: {str(e)}"
@@ -279,17 +282,32 @@ class LocalSandboxSession(SandboxSession):
                 except psutil.NoSuchProcess:
                     pass
 
-            # 等待进程完成（带超时）
-            stdout, stderr = await asyncio.wait_for(
-                process.communicate(), timeout=self.config.timeout
-            )
+            # communicate() loses partial output when cancelled. Drain both
+            # pipes concurrently, with one deadline even if a child inherits
+            # the pipes and the original process has already exited.
+            stdout = bytearray()
+            stdout_pipe, stderr_pipe = process.stdout, process.stderr
+            assert stdout_pipe is not None and stderr_pipe is not None
 
-            # 清理进程记录
-            if process.pid in self.process_pool:
-                self.process_pool.remove(process.pid)
+            async def read_stdout() -> None:
+                while chunk := await stdout_pipe.read(65536):
+                    stdout.extend(chunk)
+
+            async def communicate():
+                return await asyncio.gather(
+                    read_stdout(), stderr_pipe.read(), process.wait()
+                )
+
+            try:
+                _, stderr, returncode = await asyncio.wait_for(
+                    communicate(), timeout=self.config.timeout
+                )
+            except asyncio.TimeoutError:
+                returncode = None
+                stderr = b""
 
             return {
-                "returncode": process.returncode,
+                "returncode": returncode,
                 "stdout": stdout.decode("utf-8", errors="replace"),
                 "stderr": stderr.decode("utf-8", errors="replace"),
                 "memory_usage": memory_usage,
@@ -298,13 +316,18 @@ class LocalSandboxSession(SandboxSession):
         finally:
             # Also runs on cancellation; never leave a timed-out tool running.
             if process is not None:
-                if process.returncode is None:
-                    await asyncio.to_thread(
-                        self.process_manager.kill_process_tree, process.pid
-                    )
-                    await process.wait()
-                if process.pid in self.process_pool:
-                    self.process_pool.remove(process.pid)
+                try:
+                    if process.returncode is None:
+                        # The event loop owns waitpid for this subprocess.
+                        await asyncio.to_thread(
+                            self.process_manager.kill_process_tree,
+                            process.pid,
+                            reap_parent=False,
+                        )
+                        await process.wait()
+                finally:
+                    if process.pid in self.process_pool:
+                        self.process_pool.remove(process.pid)
 
     async def get_status(self) -> Dict[str, Any]:
         """获取会话状态"""

@@ -119,7 +119,7 @@ class ProcessManager:
     """进程管理工具"""
 
     @staticmethod
-    def kill_process_tree(pid: int) -> bool:
+    def kill_process_tree(pid: int, *, reap_parent: bool = True) -> bool:
         """终止进程树"""
         try:
             parent = psutil.Process(pid)
@@ -138,6 +138,14 @@ class ProcessManager:
                     p.kill()
                 except psutil.NoSuchProcess:
                     pass
+
+            if not reap_parent:
+                # An asyncio child watcher must collect the exit status itself.
+                try:
+                    parent.kill()
+                except psutil.NoSuchProcess:
+                    pass
+                return True
 
             try:
                 parent.terminate()
