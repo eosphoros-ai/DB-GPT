@@ -168,20 +168,19 @@ class SessionMemoryCompact:
         if len(rounds) <= cfg.min_keep_recent_rounds:
             return messages
 
-        # Work backwards: keep at least min_keep_recent_rounds
-        keep_from = len(rounds) - cfg.min_keep_recent_rounds
-
-        # Also keep enough rounds so we retain min_keep_tokens
-        kept_tokens = 0
-        for r_idx in range(len(rounds) - 1, -1, -1):
-            round_tokens = sum(
-                tracker.count_messages([conv_msgs[i]], include_extra=False)
-                for i in rounds[r_idx]
+        # Count the fixed message-list overhead only once across all kept rounds.
+        overhead = tracker.count_messages([], include_extra=False)
+        kept_tokens = overhead
+        keep_from = len(rounds)
+        while keep_from > 0 and (
+            len(rounds) - keep_from < cfg.min_keep_recent_rounds
+            or kept_tokens < cfg.min_keep_tokens
+        ):
+            keep_from -= 1
+            round_msgs = [conv_msgs[i] for i in rounds[keep_from]]
+            kept_tokens += (
+                tracker.count_messages(round_msgs, include_extra=False) - overhead
             )
-            kept_tokens += round_tokens
-            if r_idx < keep_from and kept_tokens >= cfg.min_keep_tokens:
-                break
-            keep_from = min(keep_from, r_idx)
 
         if keep_from <= 0:
             return messages
