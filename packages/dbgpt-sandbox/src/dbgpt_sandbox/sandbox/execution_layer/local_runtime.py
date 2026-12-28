@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -24,6 +25,12 @@ from .base import (
     SessionConfig,
 )
 from .utils import PathUtils, ProcessManager, SecurityUtils
+
+# A busy default executor must not delay discovery until after the parent
+# exits. Workers start lazily on the first POSIX timeout or cancellation.
+_CLEANUP_EXECUTOR = ThreadPoolExecutor(
+    max_workers=2, thread_name_prefix="sandbox-cleanup"
+)
 
 
 def _bash_executable() -> str:
@@ -55,9 +62,11 @@ def _kill_descendants(parent: psutil.Process) -> None:
 async def _kill_posix_processes(pid: int, parent: Optional[psutil.Process]) -> None:
     try:
         if parent is not None:
+            loop = asyncio.get_running_loop()
             with suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(
-                    asyncio.to_thread(_kill_descendants, parent), timeout=1
+                    loop.run_in_executor(_CLEANUP_EXECUTOR, _kill_descendants, parent),
+                    timeout=1,
                 )
     finally:
         # The group may still hold pipes after the parent exits. Signal it
