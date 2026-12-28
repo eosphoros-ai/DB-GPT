@@ -1,5 +1,7 @@
 """Tests for four-layer compaction strategies."""
 
+import pytest
+
 from dbgpt.agent.core.agent import AgentMessage
 from dbgpt.agent.core.context.budget import ContextBudgetConfig, ContextBudgetTracker
 from dbgpt.agent.core.context.compact import (
@@ -142,6 +144,26 @@ class TestSessionMemoryCompact:
         assert len(result) < len(msgs)
         # Last round should be intact
         assert any("recent" in (m.content or "") for m in result)
+
+    @pytest.mark.parametrize("extra_needed", [0, 1])
+    def test_keeps_complete_rounds_to_meet_token_minimum(self, extra_needed):
+        tracker = _make_tracker(min_keep_recent_rounds=1)
+        tracker.extra_tokens = 10000
+        system = _sys("system")
+        oldest = [_ai("T1"), _human("A1"), _obs("O1")]
+        middle = [_ai("T2"), _human("A2"), _obs("O2")]
+        recent = [_ai("T3"), _human("A3"), _obs("O3")]
+        tracker.config.min_keep_tokens = (
+            tracker.count_messages(middle + recent, include_extra=False) + extra_needed
+        )
+
+        result = SessionMemoryCompact().compact(
+            [system] + oldest + middle + recent, task_progress="done", tracker=tracker
+        )
+
+        # One token beyond the last two rounds requires the entire oldest round.
+        expected = oldest + middle + recent if extra_needed else middle + recent
+        assert result == [system] + expected
 
     def test_preserves_minimum_rounds(self):
         tracker = _make_tracker(min_keep_recent_rounds=5)
