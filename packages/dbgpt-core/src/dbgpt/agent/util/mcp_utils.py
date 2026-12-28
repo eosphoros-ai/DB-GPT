@@ -14,6 +14,11 @@ from mcp.shared.message import (
     SessionMessage,  # noqa: F401  (referenced via runtime constructor + type annotations)
 )
 
+from .mcp_url_security import (
+    async_validate_mcp_server_url,
+    create_pinned_mcp_transport,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -41,6 +46,7 @@ async def sse_client(
     metadata). The previous protocol — passing raw ``JSONRPCMessage`` — broke
     when mcp's ``ClientSession`` started emitting ``SessionMessage`` only.
     """
+    url = await async_validate_mcp_server_url(url, timeout=timeout)
     # Read stream yields SessionMessage objects to the ClientSession, or an
     # Exception when the SSE side fails — ClientSession knows how to surface
     # exceptions encountered mid-stream.
@@ -58,7 +64,13 @@ async def sse_client(
     async with anyio.create_task_group() as tg:
         try:
             logger.info(f"Connecting to SSE endpoint: {remove_request_params(url)}")
-            async with httpx.AsyncClient(headers=headers, verify=verify) as client:
+            async with httpx.AsyncClient(
+                headers=headers,
+                verify=verify,
+                follow_redirects=False,
+                trust_env=False,
+                transport=create_pinned_mcp_transport(verify=verify),
+            ) as client:
                 async with aconnect_sse(
                     client,
                     "GET",
@@ -238,12 +250,11 @@ async def streamable_http_client(
     keeping the call sites in :class:`MCPToolPack` identical regardless of
     transport.
 
-    Note on ``verify``: the upstream ``streamablehttp_client`` builds its own
-    ``httpx.AsyncClient`` via a factory and does not surface a verify knob,
-    so the argument is accepted for symmetry with :func:`sse_client` but is
-    currently a no-op. Custom CA / verify=False for streamable HTTP must be
-    configured via env (``SSL_CERT_FILE`` / ``REQUESTS_CA_BUNDLE``) for now.
+    ``verify`` is forwarded to :func:`create_pinned_mcp_transport` so custom
+    CA bundles, ``ssl.SSLContext`` instances, and ``verify=False`` apply to
+    Streamable HTTP connections just like :func:`sse_client`.
     """
+    url = await async_validate_mcp_server_url(url, timeout=timeout)
     # Local import keeps the dependency lazy: if the installed mcp lib does
     # not ship the streamable_http module yet (mcp < 1.8.0), users only hit
     # this when they actually pick the streamable_http transport — not at
@@ -260,17 +271,31 @@ async def streamable_http_client(
             "'sse' transport for this connector."
         ) from exc
 
-    if verify is not True:
-        logger.debug(
-            "streamable_http_client: 'verify' is ignored by upstream "
-            "streamablehttp_client (factory builds its own httpx client)."
-        )
+    def _pinned_http_client_factory(
+        headers: dict[str, str] | None = None,
+        timeout: httpx.Timeout | None = None,
+        auth: httpx.Auth | None = None,
+    ) -> httpx.AsyncClient:
+        if timeout is None:
+            timeout = httpx.Timeout(timeout=30.0, read=sse_read_timeout)
+        kwargs: dict[str, Any] = {
+            "timeout": timeout,
+            "follow_redirects": False,
+            "trust_env": False,
+            "transport": create_pinned_mcp_transport(verify=verify),
+        }
+        if headers is not None:
+            kwargs["headers"] = headers
+        if auth is not None:
+            kwargs["auth"] = auth
+        return httpx.AsyncClient(**kwargs)
 
     async with streamablehttp_client(
         url,
         headers=headers,
         timeout=timeout,
         sse_read_timeout=sse_read_timeout,
+        httpx_client_factory=_pinned_http_client_factory,
     ) as (read_stream, write_stream, _get_session_id):
         yield read_stream, write_stream
 
@@ -289,8 +314,8 @@ async def mcp_transport_client(
         transport: ``"sse"`` (legacy HTTP+SSE) or ``"streamable_http"``
             (MCP 2026-03-26 Streamable HTTP, also accepts ``"streamableHttp"``).
         headers: Optional HTTP headers (auth tokens, etc.).
-        verify: TLS verify flag/context. Forwarded to :func:`sse_client`;
-            ignored for streamable_http (see note in :func:`streamable_http_client`).
+        verify: TLS verify flag/context. Forwarded to both :func:`sse_client`
+            and :func:`streamable_http_client`.
 
     Yields:
         Tuple ``(read_stream, write_stream)`` — the same shape both clients
