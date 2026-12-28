@@ -797,8 +797,10 @@ export default function DashboardWidgetCard({
           categoryField={encoding.x || result.columns[0]}
           valueField={encoding.y || result.columns[1]}
           format={chartFormat.format}
+          unit={chartFormat.unit}
           colors={chartColors}
           theme={theme}
+          height={contentSize.height}
           onSelect={annotationMode ? datum => selectAnnotationTarget(chartDatumTarget(datum)) : onSelectData}
         />
       );

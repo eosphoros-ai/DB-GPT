@@ -1,6 +1,6 @@
 import { findParentElementByClassName } from '@/utils/dom';
 import { EVENTS, ee } from '@/utils/event-emitter';
-import { GPTVis } from '@antv/gpt-vis';
+import { GPTVis } from '@/new-components/charts/gpt-vis';
 import { Tabs } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import markdownComponents, { markdownPlugins, preprocessLaTeX } from './config';

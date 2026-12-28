@@ -1,6 +1,6 @@
 import { ChatContext } from '@/app/chat-context';
 import { LoadingOutlined } from '@ant-design/icons';
-import { GPTVis } from '@antv/gpt-vis';
+import { GPTVis } from '@/new-components/charts/gpt-vis';
 import JsonView from '@uiw/react-json-view';
 import { githubDarkTheme } from '@uiw/react-json-view/githubDark';
 import { githubLightTheme } from '@uiw/react-json-view/githubLight';

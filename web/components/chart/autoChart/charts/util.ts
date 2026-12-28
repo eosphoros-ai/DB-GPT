@@ -1,4 +1,4 @@
-import type { Datum, FieldInfo } from '@antv/ava';
+import type { Datum, FieldInfo } from '@antv/ava-legacy';
 import { cloneDeep, uniq } from 'lodash';
 import { hasSubset, intersects } from '../advisor/utils';
 

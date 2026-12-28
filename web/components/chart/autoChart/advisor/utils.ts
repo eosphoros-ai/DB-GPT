@@ -1,4 +1,4 @@
-import type { Advice } from '@antv/ava';
+import type { Advice } from '@antv/ava-legacy';
 import { isNull } from 'lodash';
 
 export function defaultAdvicesFilter(props: { advices: Advice[] }) {
