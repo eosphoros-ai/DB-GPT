@@ -625,11 +625,12 @@ class GenerationService:
         )
         models = [m.model for m in await client.models()]
         # These services are instance-scoped in the existing API, not per-user.
-        datasource_items = Datasources.get_instance(self.system_app).get_list()
+        datasource_service = Datasources.get_instance(self.system_app)
+        datasource_revisions = datasource_service.get_connection_revisions()
         knowledge_items = Knowledge.get_instance(self.system_app).get_list(
             SpaceServeRequest()
         )
-        datasources = [d.db_name for d in datasource_items if d.db_name]
+        datasources = [name for name in datasource_revisions if name]
         knowledge = [k.name for k in knowledge_items]
         with db.session() as session:
             provider_revisions = [
@@ -649,7 +650,7 @@ class GenerationService:
             "knowledge": knowledge,
             "resource_revisions": {
                 "datasources": [
-                    [d.db_name, fingerprint(d.params)] for d in datasource_items
+                    [name, revision] for name, revision in datasource_revisions.items()
                 ],
                 "knowledge": [
                     [k.name, str(getattr(k, "gmt_modified", ""))]

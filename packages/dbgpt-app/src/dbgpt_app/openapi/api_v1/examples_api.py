@@ -254,14 +254,15 @@ async def use_example_file(
             base_dir = CFG.SYSTEM_APP.work_dir
 
         upload_dir = _resolve_upload_dir(base_dir, user_id)
-        os.makedirs(upload_dir, exist_ok=True)
 
         try:
             target_name = _validate_example_filename(example["name"])
         except ValueError as exc:
             return Result.failed(msg=str(exc))
 
-        target_path = _resolve_upload_path(upload_dir, target_name)
+        # Keep bundled files inside the owner's root, separate from single uploads.
+        target_path = _resolve_upload_path(upload_dir, f"examples/{target_name}")
+        target_path.parent.mkdir(exist_ok=True)
         shutil.copy2(source_path, target_path)
 
         # ``file_path`` is consumed by the React attachment adapter, whose

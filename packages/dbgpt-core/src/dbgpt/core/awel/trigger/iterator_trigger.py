@@ -227,10 +227,11 @@ class IteratorTrigger(Trigger[List[Tuple[Any, Any]]]):
                         cached_items.append(out)
                     yield out
             finally:
-                # Cache the collection of results after processing is complete
-                if cache_key is not None and cached_items:
-                    await self._store_in_cache(cache_key, cached_items)
                 await dag._after_dag_end(end_node.current_event_loop_task_id)
+
+            # An error or early close must not turn a partial stream into a cache hit.
+            if cache_key is not None and cached_items:
+                await self._store_in_cache(cache_key, cached_items)
 
         async def run_node_with_control(call_data: Any) -> Tuple[Any, Any]:
             async with semaphore:

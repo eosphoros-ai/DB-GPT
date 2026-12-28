@@ -33,9 +33,6 @@ const LONG_TIME_API: string[] = [
   '/chart/editor/submit',
   '/document/upload',
   '/document/sync',
-  '/agent/install',
-  '/agent/uninstall',
-  '/personal/agent/upload',
 ];
 
 ins.interceptors.request.use(request => {

@@ -1,4 +1,4 @@
-import { GET, POST } from './index';
+import { DELETE, GET, PATCH, POST } from './index';
 
 export interface SemanticSpace {
   id: number;
@@ -41,6 +41,7 @@ export interface SemanticEntry {
   entry_name?: string;
   entry_comment?: string;
   synonyms?: string;
+  entry_definition?: string;
   status: string;
   version: number;
   confidence?: number;
@@ -55,6 +56,8 @@ export interface SemanticMetric {
   metric_type: string;
   formula?: string;
   dimensions?: string;
+  metric_definition?: string;
+  base_metrics?: string;
   status: string;
   version: number;
   provenance: string;
@@ -70,6 +73,9 @@ export interface SemanticExample {
   source: string;
   use_count: number;
   status: string;
+  explanation?: string;
+  linked_metrics?: string;
+  linked_tables?: string;
 }
 
 export interface SemanticRelation {
@@ -81,6 +87,10 @@ export interface SemanticRelation {
   relation_type: string;
   join_condition?: string;
   confidence?: number;
+  status: string;
+  provenance: string;
+  left_column_name?: string;
+  right_column_name?: string;
 }
 
 export interface SemanticRule {
@@ -90,7 +100,24 @@ export interface SemanticRule {
   rule_definition?: string;
   priority: number;
   status: string;
+  rule_condition?: string;
+  rule_action?: string;
+  provenance?: string;
 }
+
+export type SemanticAssetKind = 'entries' | 'metrics' | 'examples' | 'relations' | 'rules';
+export type SemanticAsset = SemanticEntry | SemanticMetric | SemanticExample | SemanticRelation | SemanticRule;
+
+export const saveSemanticAsset = (dsId: number, kind: SemanticAssetKind, data: Record<string, unknown>, id?: number) =>
+  id == null
+    ? POST<Record<string, unknown>, { id: number; status: string }>(`/api/v1/semantic/spaces/${dsId}/${kind}`, data)
+    : PATCH<Record<string, unknown>, { id: number; status: string }>(
+        `/api/v1/semantic/spaces/${dsId}/${kind}/${id}`,
+        data,
+      );
+
+export const deleteSemanticAsset = (dsId: number, kind: SemanticAssetKind, id: number) =>
+  DELETE<null, { id: number; status: string }>(`/api/v1/semantic/spaces/${dsId}/${kind}/${id}`);
 
 export interface SemanticCoverage {
   ds_id: number;

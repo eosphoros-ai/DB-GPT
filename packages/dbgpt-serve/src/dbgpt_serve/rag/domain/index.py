@@ -97,12 +97,17 @@ class DomainGeneralIndex(DomainKnowledgeIndex):
         keywords: bool = True,
         max_chunks_once_load: int = 10,
         max_threads: int = 1,
+        written_vector_ids: Optional[List[str]] = None,
         **kwargs,
     ) -> List[Chunk]:
         if vector_store:
             vector_ids = await vector_store.aload_document_with_limit(
                 chunks, max_chunks_once_load, max_threads
             )
+            # A partial write can return backend-generated IDs that cannot be
+            # mapped to chunks. Retain the exact receipt for callers that retry.
+            if written_vector_ids is not None:
+                written_vector_ids.extend(vector_ids or [])
             # DB-GPT's Chunk has no vector_id field; store in metadata instead
             identities = chunk_vector_id_map(chunks, vector_ids)
             for chunk in chunks:
