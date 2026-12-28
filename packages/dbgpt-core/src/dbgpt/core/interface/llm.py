@@ -554,10 +554,14 @@ class ModelRequest:
 
         Returns:
             Optional[ModelMessage]: The single user message.
+
+        Raises:
+            ValueError: If the request does not contain exactly one message
+                with the human role.
         """
         messages = self.get_messages()
-        if len(messages) != 1 and messages[0].role != ModelMessageRoleType.HUMAN:
-            raise ValueError("The messages is not a single user message")
+        if len(messages) != 1 or messages[0].role != ModelMessageRoleType.HUMAN:
+            raise ValueError("Expected exactly one user message")
         return messages[0]
 
     @staticmethod
