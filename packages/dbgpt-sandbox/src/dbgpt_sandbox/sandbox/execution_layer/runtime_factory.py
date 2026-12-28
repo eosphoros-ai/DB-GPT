@@ -4,6 +4,7 @@ import logging
 
 from ..config import SANDBOX_RUNTIME
 from .docker_runtime import DockerRuntime
+from .floo_runtime import FlooRuntime
 from .local_runtime import LocalRuntime
 from .nerdctl_runtime import NerdctlRuntime
 from .podman_runtime import PodmanRuntime
@@ -25,11 +26,14 @@ class RuntimeFactory:
         preference = (runtime_preference or SANDBOX_RUNTIME or "local").strip().lower()
         if not preference or preference == "local":
             return LocalRuntime()
-        if preference not in {"docker", "podman", "nerdctl"}:
+        if preference not in {"docker", "podman", "nerdctl", "floo"}:
             raise ValueError(f"Unknown sandbox runtime: {preference}")
 
         runtime = None
         try:
+            if preference == "floo":
+                # 构造时即校验 SDK 与 FLOO_API_KEY，并验证凭证可用。
+                return FlooRuntime()
             if preference == "docker":
                 runtime = DockerRuntime()
                 if not runtime.docker_client.ping():

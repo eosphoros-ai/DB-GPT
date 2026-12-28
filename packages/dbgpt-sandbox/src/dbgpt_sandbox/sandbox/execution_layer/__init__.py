@@ -1,11 +1,12 @@
 """
 DB-GPT Sandbox Agent - 核心沙箱模块
 
-提供统一的代码执行沙箱接口，支持 Docker、本地运行时与 Podman。
+提供统一的代码执行沙箱接口，支持 Docker、本地运行时、Podman 与 Floo 云沙箱。
 """
 
 from .base import ExecutionResult, SandboxRuntime, SandboxSession
 from .docker_runtime import DockerRuntime
+from .floo_runtime import FlooRuntime
 from .local_runtime import LocalRuntime
 from .nerdctl_runtime import NerdctlRuntime
 from .podman_runtime import PodmanRuntime
@@ -19,6 +20,7 @@ __all__ = [
     "SandboxSession",
     "ExecutionResult",
     "DockerRuntime",
+    "FlooRuntime",
     "LocalRuntime",
     "PodmanRuntime",
     "NerdctlRuntime",
