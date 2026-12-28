@@ -1,7 +1,14 @@
 import unittest
 from unittest.mock import Mock
 
-from ...summary.rdbms_db_summary import RdbmsSummary
+from dbgpt.core import Chunk
+
+from ...retriever.db_schema import DBSchemaRetriever
+from ...summary.rdbms_db_summary import (
+    _DEFAULT_SUMMARY_TEMPLATE,
+    RdbmsSummary,
+    _parse_table_summary_with_metadata,
+)
 
 
 class MockRDBMSConnector(object):
@@ -61,6 +68,49 @@ class TestRdbmsSummary(unittest.TestCase):
             "table2(column1), and index keys: index1(`column1`) , and table comment: "
             "table2 comment" in summaries
         )
+
+
+class TypedColumnsConnector(MockRDBMSConnector):
+    def get_columns(self, table_name):
+        return [{"name": "id", "type": "INTEGER"}, {"name": "name", "type": "TEXT"}]
+
+
+class UncommentedTableConnector(TypedColumnsConnector):
+    def get_table_comment(self, table_name):
+        # What SQLAlchemy's MySQL and PostgreSQL dialects return for a table
+        # that has no comment.
+        return {"text": None}
+
+
+def test_table_without_comment_has_no_none_comment():
+    table_str, metadata = _parse_table_summary_with_metadata(
+        UncommentedTableConnector(),
+        _DEFAULT_SUMMARY_TEMPLATE,
+        "--table-field-separator--",
+        "table2",
+    )
+    assert "None" not in table_str
+
+    retriever = DBSchemaRetriever(table_vector_store_connector=None)
+    chunk = retriever._deserialize_table_chunk(
+        Chunk(content=table_str, metadata=metadata)
+    )
+    assert chunk.content.startswith("CREATE TABLE `table2`")
+    assert "COMMENT" not in chunk.content
+
+
+def test_table_comment_is_kept_in_create_statement():
+    table_str, metadata = _parse_table_summary_with_metadata(
+        TypedColumnsConnector(),
+        _DEFAULT_SUMMARY_TEMPLATE,
+        "--table-field-separator--",
+        "table2",
+    )
+    retriever = DBSchemaRetriever(table_vector_store_connector=None)
+    chunk = retriever._deserialize_table_chunk(
+        Chunk(content=table_str, metadata=metadata)
+    )
+    assert 'COMMENT "table2 comment"' in chunk.content
 
 
 if __name__ == "__main__":
