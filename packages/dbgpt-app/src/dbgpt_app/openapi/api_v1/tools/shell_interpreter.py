@@ -41,20 +41,23 @@ def make_shell_interpreter(react_state: Dict[str, Any]):
 
         output_text = ""
         try:
+            environment = build_execution_env(
+                work_dir=sandbox_work_dir,
+                file_path=react_state.get("file_path"),
+                files_json_path=react_state.get("files_json_path"),
+            )
+            input_paths = []
+            if os.path.isdir(SKILLS_DIR) and ("skills/" in code or SKILLS_DIR in code):
+                skills = os.path.abspath(SKILLS_DIR)
+                environment["SKILLS_DIR"] = skills
+                input_paths.append(skills)
             result = await run_code(
                 code,
                 language="bash",
                 work_dir=sandbox_work_dir,
-                env=build_execution_env(
-                    work_dir=sandbox_work_dir,
-                    file_path=react_state.get("file_path"),
-                    files_json_path=react_state.get("files_json_path"),
-                ),
+                env=environment,
                 timeout=30,
-                input_paths=[SKILLS_DIR]
-                if os.path.isdir(SKILLS_DIR)
-                and ("skills/" in code or SKILLS_DIR in code)
-                else [],
+                input_paths=input_paths,
             )
 
             if result.status == ExecutionStatus.SUCCESS:

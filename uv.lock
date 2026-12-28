@@ -5406,6 +5406,19 @@ wheels = [
 ]
 
 [[package]]
+name = "cubesandbox"
+version = "0.8.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpx" },
+    { name = "requests" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/3a/0a/571c88406b1471303f04989a780fe564d400589edba49b245d216cab3dcd/cubesandbox-0.8.0.tar.gz", hash = "sha256:1bcec73025e7ec9049a1802fc7cc9ebc61b647d5c68a627aa5d0268ac8447901", size = 88215, upload-time = "2026-11-12T15:19:34.409Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/71/ec/7658c4335afe6e6c5f0978f0ef10b71eb227666890b81e2b10f50e533740/cubesandbox-0.8.0-py3-none-any.whl", hash = "sha256:09347450164e537b8a9acc07f3b2152791ef300a66e45d74b10c161d7020cc02", size = 55273, upload-time = "2026-11-12T15:19:33.286Z" },
+]
+
+[[package]]
 name = "cycler"
 version = "0.12.1"
 source = { registry = "https://pypi.org/simple" }
@@ -6165,6 +6178,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+cubesandbox = [
+    { name = "cubesandbox" },
+]
 dev = [
     { name = "black" },
     { name = "flake8" },
@@ -6176,6 +6192,7 @@ dev = [
 requires-dist = [
     { name = "black", marker = "extra == 'dev'", specifier = ">=22.0" },
     { name = "colorama", specifier = ">=0.4.4" },
+    { name = "cubesandbox", marker = "extra == 'cubesandbox'", specifier = ">=0.8.0,<0.9" },
     { name = "docker", specifier = ">=6.0.0" },
     { name = "fastapi", specifier = ">=0.68.0" },
     { name = "flake8", marker = "extra == 'dev'", specifier = ">=4.0" },
@@ -6188,7 +6205,7 @@ requires-dist = [
     { name = "typing-extensions", specifier = ">=4.0.0" },
     { name = "uvicorn", specifier = ">=0.15.0" },
 ]
-provides-extras = ["dev"]
+provides-extras = ["cubesandbox", "dev"]
 
 [package.metadata.requires-dev]
 dev = []

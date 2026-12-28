@@ -25,7 +25,7 @@ class RuntimeFactory:
         preference = (runtime_preference or SANDBOX_RUNTIME or "local").strip().lower()
         if not preference or preference == "local":
             return LocalRuntime()
-        if preference not in {"docker", "podman", "nerdctl"}:
+        if preference not in {"docker", "podman", "nerdctl", "k8s", "cubesandbox"}:
             raise ValueError(f"Unknown sandbox runtime: {preference}")
 
         runtime = None
@@ -39,6 +39,14 @@ class RuntimeFactory:
                 return PodmanRuntime()
             if preference == "nerdctl" and EnvironmentDetector.is_nerdctl_available():
                 return NerdctlRuntime()
+            if preference == "k8s":
+                from .kubernetes_runtime import KubernetesRuntime
+
+                return KubernetesRuntime()
+            if preference == "cubesandbox":
+                from .cubesandbox_runtime import CubeSandboxRuntime
+
+                return CubeSandboxRuntime()
             raise RuntimeError(f"{preference} is not installed")
         except Exception as exc:
             if runtime is not None:
