@@ -180,10 +180,13 @@ class LocalSandboxSession(SandboxSession):
             execution_time = time.time() - start_time
 
             if result["returncode"] is None:
+                error = f"执行超时 ({self.config.timeout}秒)"
+                if result["stderr"]:
+                    error += "\n" + result["stderr"]
                 return ExecutionResult(
                     status=ExecutionStatus.TIMEOUT,
                     output=result["stdout"],
-                    error=f"执行超时 ({self.config.timeout}秒)",
+                    error=error,
                     execution_time=execution_time,
                 )
 
@@ -323,26 +326,28 @@ class LocalSandboxSession(SandboxSession):
             # pipes concurrently, with one deadline even if a child inherits
             # the pipes and the original process has already exited.
             stdout = bytearray()
+            stderr = bytearray()
             stdout_pipe, stderr_pipe = process.stdout, process.stderr
             assert stdout_pipe is not None and stderr_pipe is not None
 
-            async def read_stdout() -> None:
-                while chunk := await stdout_pipe.read(65536):
-                    stdout.extend(chunk)
+            async def drain(pipe: asyncio.StreamReader, buffer: bytearray) -> None:
+                while chunk := await pipe.read(65536):
+                    buffer.extend(chunk)
 
             async def communicate():
                 return await asyncio.gather(
-                    read_stdout(), stderr_pipe.read(), process.wait()
+                    drain(stdout_pipe, stdout),
+                    drain(stderr_pipe, stderr),
+                    process.wait(),
                 )
 
             try:
-                _, stderr, returncode = await asyncio.wait_for(
+                _, _, returncode = await asyncio.wait_for(
                     communicate(), timeout=self.config.timeout
                 )
                 completed = True
             except asyncio.TimeoutError:
                 returncode = None
-                stderr = b""
 
             return {
                 "returncode": returncode,

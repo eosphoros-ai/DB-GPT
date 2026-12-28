@@ -31,17 +31,23 @@ async def _cleanup_child(pid_file):
 
 
 @pytest.mark.asyncio
-async def test_timeout_preserves_flushed_stdout(tmp_path):
+async def test_timeout_preserves_flushed_stdout_and_stderr(tmp_path):
     session = LocalSandboxSession(
         "partial-output",
         SessionConfig(working_dir=str(tmp_path), timeout=3, validate_code=False),
     )
-    code = "import time\nprint('progress', flush=True)\ntime.sleep(10)"
+    code = (
+        "import sys, time\n"
+        "print('progress', flush=True)\n"
+        "print('retrying', file=sys.stderr, flush=True)\n"
+        "time.sleep(10)"
+    )
     assert await session.start()
     try:
         result = await asyncio.wait_for(session.execute(code), timeout=7)
         assert result.status == ExecutionStatus.TIMEOUT
         assert result.output.splitlines() == ["progress"]
+        assert result.error.splitlines() == ["执行超时 (3秒)", "retrying"]
     finally:
         await session.stop()
 
