@@ -43,7 +43,7 @@ class RetrieverEvaluatorOperator(JoinOperator[List[EvaluationResult]]):
         prediction_strs = [chunk.content for chunk in prediction]
         tasks = []
         for metric in self.evaluation_metrics:
-            tasks.append(metric.compute(prediction_strs, contexts))
+            tasks.append(metric.compute(prediction_strs, contexts, query=query))
         task_results = await asyncio.gather(*tasks)
         results = []
         for result, metric in zip(task_results, self.evaluation_metrics):
