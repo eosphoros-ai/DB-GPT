@@ -205,3 +205,175 @@ def test_create_example_endpoint(client):
 
 def test_unknown_space_404(client):
     assert client.get(f"{P}/spaces/999999").status_code == 404
+
+
+def test_manual_relation_without_foreign_keys_is_scoped_and_survives_sync(client):
+    from dbgpt_serve.semantic.join_discovery import JoinDiscoverer
+
+    ds_id = _seed()
+    tables = client.get(f"{P}/spaces/{ds_id}/tables").json()["data"]
+    left, right = tables
+    left_col = client.get(
+        f"{P}/tables/{left['id']}/columns", params={"ds_id": ds_id}
+    ).json()["data"][0]
+    right_col = client.get(
+        f"{P}/tables/{right['id']}/columns", params={"ds_id": ds_id}
+    ).json()["data"][0]
+    url = f"{P}/spaces/{ds_id}/relations"
+    payload = {
+        "left_table_id": left["id"],
+        "left_column_id": left_col["id"],
+        "right_table_id": right["id"],
+        "right_column_id": right_col["id"],
+        "join_condition": "orders.id = users.id",
+    }
+    created = client.post(url, json=payload)
+    assert created.status_code == 200
+    relation_id = created.json()["data"]["id"]
+    other = SemanticSyncService().ensure_space("maintenance_other", "other", "sqlite")
+    assert (
+        client.patch(
+            f"{P}/spaces/{other.id}/relations/{relation_id}",
+            json={"join_condition": "wrong"},
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            url, json={**payload, "left_column_id": right_col["id"]}
+        ).status_code
+        == 400
+    )
+    assert (
+        client.patch(
+            f"{url}/{relation_id}",
+            json={"join_condition": "orders.id = users.id AND users.id > 0"},
+        ).status_code
+        == 200
+    )
+    SemanticSyncService().sync("api_conn", FakeConnector(TABLES_V1))
+    JoinDiscoverer().discover(ds_id)
+    row = next(r for r in client.get(url).json()["data"] if r["id"] == relation_id)
+    assert row["provenance"] == "manual"
+    assert row["left_column_name"] == left_col["column_name"]
+    assert row["join_condition"].endswith("users.id > 0")
+    assert client.delete(f"{url}/{relation_id}").status_code == 200
+    JoinDiscoverer().discover(ds_id)
+    assert not any(r["id"] == relation_id for r in client.get(url).json()["data"])
+
+
+def test_metric_edit_delete_withdraws_index_but_retains_exact_citations(
+    client, monkeypatch
+):
+    import dbgpt_serve.semantic.api as api
+    from dbgpt_serve.semantic.publisher import LoggingSink, SemanticPublisher
+    from dbgpt_serve.semantic.service import SemanticService
+
+    sink = LoggingSink()
+    service = SemanticService(publisher=SemanticPublisher(sink))
+    monkeypatch.setattr(api, "_service", service)
+    ds_id = _seed()
+    url = f"{P}/spaces/{ds_id}/metrics"
+    created = client.post(
+        url, json={"metric_name": "maintained_revenue", "formula": "SUM(amount)"}
+    )
+    metric_id = created.json()["data"]["id"]
+    assert client.post(f"{P}/metrics/{metric_id}/publish", json={}).status_code == 200
+    assert sink.spaces["semantic::api_conn"]
+    assert (
+        client.patch(
+            f"{url}/{metric_id}", json={"formula": "SUM(amount) / 100"}
+        ).status_code
+        == 200
+    )
+    assert sink.spaces["semantic::api_conn"] == []
+    version_url = f"{url}/{metric_id}/versions"
+    assert (
+        client.get(f"{version_url}/1").json()["data"]["metric"]["formula"]
+        == "SUM(amount)"
+    )
+    assert (
+        client.post(f"{P}/metrics/{metric_id}/publish", json={}).json()["data"][
+            "version"
+        ]
+        == 2
+    )
+    assert (
+        client.get(f"{version_url}/2").json()["data"]["metric"]["formula"]
+        == "SUM(amount) / 100"
+    )
+    assert client.delete(f"{url}/{metric_id}").status_code == 200
+    assert not any(m["id"] == metric_id for m in client.get(url).json()["data"])
+    assert sink.spaces["semantic::api_conn"] == []
+    assert client.get(f"{version_url}/1").status_code == 200
+    assert client.post(f"{P}/metrics/{metric_id}/publish", json={}).status_code == 404
+
+
+def test_entry_example_rule_maintenance_and_validation(client):
+    ds_id = _seed()
+    table = client.get(f"{P}/spaces/{ds_id}/tables").json()["data"][0]
+    for kind, payload, updates in [
+        (
+            "entries",
+            {
+                "entry_type": "table",
+                "target_id": table["id"],
+                "entry_name": "人工订单释义",
+                "synonyms": ["销售订单"],
+            },
+            {"entry_comment": "统计已付款订单"},
+        ),
+        (
+            "examples",
+            {
+                "question": "订单数",
+                "sql_text": "SELECT COUNT(*) FROM orders",
+                "status": "draft",
+            },
+            {"sql_text": "SELECT 1", "explanation": "手动校准"},
+        ),
+        (
+            "rules",
+            {
+                "rule_name": "有效订单过滤",
+                "rule_type": "soft_delete",
+                "rule_definition": "is_deleted=0",
+                "priority": 50,
+            },
+            {
+                "rule_condition": "查询订单时",
+                "rule_action": "过滤软删除行",
+                "status": "inactive",
+            },
+        ),
+    ]:
+        url = f"{P}/spaces/{ds_id}/{kind}"
+        response = client.post(url, json=payload)
+        assert response.status_code == 200, response.text
+        asset_id = response.json()["data"]["id"]
+        assert client.patch(f"{url}/{asset_id}", json=updates).status_code == 200
+        row = next(r for r in client.get(url).json()["data"] if r["id"] == asset_id)
+        assert all(row[key] == value for key, value in updates.items())
+        assert client.delete(f"{url}/{asset_id}").status_code == 200
+        assert not any(r["id"] == asset_id for r in client.get(url).json()["data"])
+        assert client.patch(f"{url}/{asset_id}", json=updates).status_code == 404
+    assert client.post(f"{P}/spaces/{ds_id}/rules", json={}).status_code == 400
+    assert (
+        client.post(
+            f"{P}/spaces/999999/examples",
+            json={"question": "q", "sql_text": "SELECT 1"},
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            f"{P}/spaces/{ds_id}/entries",
+            json={
+                "entry_type": "table",
+                "target_id": table["id"],
+                "entry_name": "invalid",
+                "synonyms": [123],
+            },
+        ).status_code
+        == 400
+    )

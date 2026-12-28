@@ -203,6 +203,11 @@ class SemanticPublisher:
         self._log_dao = log_dao or SemPublishLogDao()
         self._lock = threading.Lock()
 
+    def remove(self, space_name: str, chunk_ids: List[str]) -> None:
+        """Withdraw edited/deleted assets from the derived index."""
+        with self._lock:
+            self._sink.delete(space_name, chunk_ids)
+
     def publish_entry(
         self,
         ds_id: int,
