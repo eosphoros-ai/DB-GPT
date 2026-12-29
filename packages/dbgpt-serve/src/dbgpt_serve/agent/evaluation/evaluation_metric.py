@@ -94,12 +94,17 @@ class IntentMetric(EvaluationMetric[str, str], ABC):
         if prediction:
             try:
                 parsed = json.loads(prediction)
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):
                 # Some agents return a plain label instead of a JSON object.
                 parsed = prediction
-            intent = parsed.get("intent") if isinstance(parsed, dict) else parsed
-            if not isinstance(intent, str):
+            if isinstance(parsed, dict):
+                value = parsed.get("intent")
+                intent = value if isinstance(value, str) else None
+            elif isinstance(parsed, str):
+                intent = parsed
+            elif isinstance(parsed, list):
                 intent = None
+            # Keep scalar-looking labels such as "123" in their original form.
 
         passing = bool(intent and intent.strip())
         answers = [contexts] if isinstance(contexts, str) else contexts
