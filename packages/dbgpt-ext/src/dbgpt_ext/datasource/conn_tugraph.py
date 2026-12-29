@@ -80,9 +80,10 @@ class TuGraphConnector(BaseConnector):
                 graph_list = session.run("CALL dbms.graph.listGraphs()").data()
                 exists = any(item["graph_name"] == graph_name for item in graph_list)
                 if not exists:
+                    # Session close can suppress errors from unconsumed results.
                     session.run(
                         f"CALL dbms.graph.createGraph('{graph_name}', '', 2048)"
-                    )
+                    ).consume()
         except Exception as e:
             raise Exception(f"Failed to create graph '{graph_name}': {str(e)}") from e
 
