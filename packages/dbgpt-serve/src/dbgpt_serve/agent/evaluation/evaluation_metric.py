@@ -1,7 +1,7 @@
 import json
 import logging
 from abc import ABC
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 from dbgpt.core.interface.evaluation import (
     BaseEvaluationResult,
@@ -85,39 +85,27 @@ class IntentMetric(EvaluationMetric[str, str], ABC):
     def sync_compute(
         self,
         prediction: Optional[str] = None,
-        contexts: Optional[str] = None,
+        contexts: Optional[Sequence[str]] = None,
         query: Optional[str] = None,
         **kwargs: Any,
     ) -> BaseEvaluationResult:
-        """Compute Intent metric.
-        Args:
-            prediction(Optional[str]): The retrieved chunks from the retriever.
-            contexts(Optional[str]): The contexts from dataset.
-            query:(Optional[str]) The query text.
-        Returns:
-            BaseEvaluationResult: The evaluation result.
-        """
-        score = 0
-        prediction_result = None
-        try:
-            prediction_result = prediction
-            if not prediction:
-                passing = False
-            else:
-                prediction_dict = json.loads(prediction)
-                intent = prediction_dict.get("intent", None)
-                prediction_result = intent
-                if intent in contexts:
-                    score = 1
-                passing = True
-        except Exception as e:
-            print(f"warning {str(e)}")
-            if prediction == contexts:
-                score = 1
+        """Score an intent label against a single answer or a list of answers."""
+        intent = prediction
+        if prediction:
+            try:
+                parsed = json.loads(prediction)
+            except json.JSONDecodeError:
+                # Some agents return a plain label instead of a JSON object.
+                parsed = prediction
+            intent = parsed.get("intent") if isinstance(parsed, dict) else parsed
+            if not isinstance(intent, str):
+                intent = None
 
+        passing = bool(intent and intent.strip())
+        answers = [contexts] if isinstance(contexts, str) else contexts
         return BaseEvaluationResult(
-            score=score,
-            prediction=prediction_result,
+            score=float(passing and intent in (answers or [])),
+            prediction=intent,
             passing=passing,
         )
 
