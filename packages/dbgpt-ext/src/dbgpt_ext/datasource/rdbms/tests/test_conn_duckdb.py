@@ -75,11 +75,22 @@ def test_query_ex_timeout_interrupts_long_query(db):
     assert db.query_ex("SELECT 42", timeout=5) == (["42"], [(42,)])
 
 
-def test_query_ex_timeout_that_expires_before_the_query_starts(db):
+def test_query_ex_timeout_that_expires_before_the_query_starts(db, monkeypatch):
     # DuckDB clears an interrupt that arrives while the connection is idle, so the
     # query itself can complete. It must still be reported as timed out.
+    class ImmediateTimer:
+        def __init__(self, interval, function):
+            self.function = function
+
+        def start(self):
+            self.function()
+
+        def cancel(self):
+            pass
+
+    monkeypatch.setattr("dbgpt.datasource.rdbms.base.Timer", ImmediateTimer)
     with pytest.raises(TimeoutError):
-        db.query_ex("SELECT 42", timeout=0)
+        db.query_ex("SELECT 42", timeout=5)
 
 
 def test_query_ex_late_timer_callback_does_not_interrupt_the_next_query(
