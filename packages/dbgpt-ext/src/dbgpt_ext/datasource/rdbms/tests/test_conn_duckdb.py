@@ -3,6 +3,7 @@ Run unit test with command: pytest dbgpt/datasource/rdbms/tests/test_conn_duckdb
 """
 
 import tempfile
+import time
 
 import pytest
 from sqlalchemy import text
@@ -58,3 +59,73 @@ def test_run_write_does_not_send_mysql_use(db, write_sql, expected_rows):
     db.run(write_sql)
 
     assert db.run("SELECT id, name FROM users ORDER BY id")[1:] == expected_rows
+
+
+def test_query_ex_timeout_interrupts_long_query(db):
+    # About 1e10 hash computations: minutes of work if it is not interrupted.
+    slow_sql = (
+        "SELECT sum(hash(a.range * b.range)) FROM range(100000) a, range(100000) b"
+    )
+    start = time.monotonic()
+    with pytest.raises(TimeoutError):
+        db.query_ex(slow_sql, timeout=0.5)
+    assert time.monotonic() - start < 10
+
+    # The connector is still usable after the interrupted query.
+    assert db.query_ex("SELECT 42", timeout=5) == (["42"], [(42,)])
+
+
+def test_query_ex_timeout_that_expires_before_the_query_starts(db, monkeypatch):
+    # DuckDB clears an interrupt that arrives while the connection is idle, so the
+    # query itself can complete. It must still be reported as timed out.
+    class ImmediateTimer:
+        def __init__(self, interval, function):
+            self.function = function
+
+        def start(self):
+            self.function()
+
+        def cancel(self):
+            pass
+
+    monkeypatch.setattr("dbgpt.datasource.rdbms.base.Timer", ImmediateTimer)
+    with pytest.raises(TimeoutError):
+        db.query_ex("SELECT 42", timeout=5)
+
+
+def test_query_ex_late_timer_callback_does_not_interrupt_the_next_query(
+    db, monkeypatch
+):
+    # Timer.cancel() does not stop a callback that has already started, so keep the
+    # first query's callback and run it while the next query is executing.
+    callbacks = []
+
+    class ManualTimer:
+        def __init__(self, interval, function):
+            callbacks.append(function)
+
+        def start(self):
+            pass
+
+        def cancel(self):
+            pass
+
+    monkeypatch.setattr("dbgpt.datasource.rdbms.base.Timer", ManualTimer)
+    assert db.query_ex("SELECT 42", timeout=5) == (["42"], [(42,)])
+    first_callback = callbacks[0]
+    calls = []
+
+    def run_first_callback(value: int) -> int:
+        if not calls:
+            calls.append(value)
+            first_callback()
+        return value
+
+    with db.session_scope() as session:
+        connection = session.connection().connection.driver_connection
+        connection.create_function("run_first_callback", run_first_callback)
+
+    # Large enough that DuckDB still has work left when the callback runs.
+    sql = "SELECT count(run_first_callback(range::INTEGER)) AS n FROM range(100000)"
+    assert db.query_ex(sql, timeout=5) == (["n"], [(100000,)])
+    assert calls
