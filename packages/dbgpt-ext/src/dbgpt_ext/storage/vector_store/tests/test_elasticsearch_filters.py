@@ -14,7 +14,23 @@ from dbgpt_ext.storage.full_text.elasticsearch import ElasticDocumentStore
 from dbgpt_ext.storage.vector_store.elastic_store import (
     ElasticStore,
     build_metadata_filter,
+    read_metadata_mapping,
 )
+
+# The mapping dynamic mapping gives the metadata of the tests below
+_MAPPING = {
+    "t": {"type": "text", "fields": {"keyword": {"type": "keyword"}}},
+    "day": {"type": "date"},
+    "n": {"type": "long"},
+}
+
+
+def _client_with_mapping(index_name, mapping=_MAPPING):
+    client = MagicMock()
+    client.indices.get_mapping.return_value = {
+        index_name: {"mappings": {"properties": {"metadata": {"properties": mapping}}}}
+    }
+    return client
 
 
 def _filters(*filters, condition=FilterCondition.AND):
@@ -81,6 +97,43 @@ def test_in_and_nin_match_on_the_field_of_the_values(values, field):
     ) == {"bool": {"must": [{"bool": {"must_not": [{"terms": {field: values}}]}}]}}
 
 
+def test_the_mapping_decides_the_field_of_a_string():
+    # A date-like string is mapped as a date, which has no keyword subfield
+    mapping = {
+        **_MAPPING,
+        "code": {"type": "keyword"},
+        "title": {"type": "text", "fields": {"raw": {"type": "keyword"}}},
+    }
+    clause = build_metadata_filter(
+        _filters(
+            MetadataFilter(key="t", value="Orders"),
+            MetadataFilter(key="day", value="2026-12-01"),
+            MetadataFilter(key="code", value="A-1"),
+            MetadataFilter(key="title", value="Users Table"),
+            MetadataFilter(key="unknown", value="x"),
+        ),
+        mapping,
+    )
+    assert clause == {
+        "bool": {
+            "must": [
+                {"term": {"metadata.t.keyword": "Orders"}},
+                {"term": {"metadata.day": "2026-12-01"}},
+                {"term": {"metadata.code": "A-1"}},
+                {"term": {"metadata.title.raw": "Users Table"}},
+                {"term": {"metadata.unknown.keyword": "x"}},
+            ]
+        }
+    }
+
+
+def test_read_metadata_mapping():
+    assert read_metadata_mapping(_client_with_mapping("idx"), "idx") == _MAPPING
+    failing = MagicMock()
+    failing.indices.get_mapping.side_effect = RuntimeError("no permission")
+    assert read_metadata_mapping(failing, "idx") is None
+
+
 def test_or_condition_needs_one_clause():
     clause = build_metadata_filter(
         _filters(
@@ -113,7 +166,7 @@ def test_an_operator_it_cannot_express_raises_instead_of_being_ignored():
 def test_vector_store_search_applies_the_filters():
     store = ElasticStore.__new__(ElasticStore)
     store.index_name = "tables"
-    store.es_client_python = MagicMock()
+    store.es_client_python = _client_with_mapping("tables")
     store.es_client_python.search.return_value = {"hits": {"hits": []}}
 
     store._search(
@@ -135,14 +188,16 @@ def test_vector_store_search_applies_the_filters():
 
 def test_full_text_store_filters_without_changing_the_match():
     store = ElasticDocumentStore.__new__(ElasticDocumentStore)
+    store._index_name = "docs"
+    store._es_client = _client_with_mapping("docs")
     query = store._build_query(
-        "orders", _filters(MetadataFilter(key="t", operator=FilterOperator.GT, value=1))
+        "orders", _filters(MetadataFilter(key="n", operator=FilterOperator.GT, value=1))
     )
     assert query == {
         "query": {
             "bool": {
                 "must": [{"match": {"content": "orders"}}],
-                "filter": [{"bool": {"must": [{"range": {"metadata.t": {"gt": 1}}}]}}],
+                "filter": [{"bool": {"must": [{"range": {"metadata.n": {"gt": 1}}}]}}],
             }
         }
     }

@@ -72,12 +72,18 @@ class _HashEmbeddings(Embeddings):
 
 
 # Like the table and field chunks DBSchemaRetriever filters on: names with
-# capitals, underscores and spaces, and an int flag
+# capitals, underscores and spaces, and an int flag; plus a date-like string,
+# which dynamic mapping maps as a date
 TABLES = ["Orders", "order_items", "Users Table", "users"]
 CHUNKS = [
     Chunk(
         content=f"field chunk {i} of {table}",
-        metadata={"table_name": table, "n": i, "idx": f"{table}-{i}"},
+        metadata={
+            "table_name": table,
+            "n": i,
+            "day": f"2026-12-0{i + 1}",
+            "idx": f"{table}-{i}",
+        },
     )
     for table in TABLES
     for i in range(3)
@@ -125,7 +131,33 @@ CASES = {
         ],
         lambda m: m["table_name"] == "Orders" and m["n"] <= 1,
     ),
+    "eq-date": (
+        [MetadataFilter(key="day", value="2026-12-02")],
+        lambda m: m["day"] == "2026-12-02",
+    ),
+    "ne-date": (
+        [MetadataFilter(key="day", operator=FilterOperator.NE, value="2026-12-02")],
+        lambda m: m["day"] != "2026-12-02",
+    ),
 }
+
+# Variables the stores read before their config; they must not redirect the tests
+_APPLICATION_VARIABLES = (
+    "ELASTICSEARCH_URL",
+    "ELASTICSEARCH_PORT",
+    "ELASTICSEARCH_USER",
+    "ELASTICSEARCH_USERNAME",
+    "ELASTICSEARCH_PASSWORD",
+)
+
+
+@pytest.fixture(scope="module")
+def isolated_environment():
+    saved = {name: os.environ.pop(name, None) for name in _APPLICATION_VARIABLES}
+    yield
+    for name, value in saved.items():
+        if value is not None:
+            os.environ[name] = value
 
 
 def _config():
@@ -133,7 +165,7 @@ def _config():
 
 
 @pytest.fixture(scope="module")
-def vector_store():
+def vector_store(isolated_environment):
     store = ElasticStore(
         _config(),
         name=f"filters_{uuid.uuid4().hex[:8]}",
@@ -146,7 +178,7 @@ def vector_store():
 
 
 @pytest.fixture(scope="module")
-def full_text_store():
+def full_text_store(isolated_environment):
     store = ElasticDocumentStore(_config(), name=f"filters_{uuid.uuid4().hex[:8]}")
     store.load_document(CHUNKS)
     deadline = time.time() + 10
@@ -170,6 +202,31 @@ def _expected(predicate):
 
 def test_vector_store_reads_the_port_from_its_config(vector_store):
     assert vector_store.port == ES_PORT
+
+
+def test_vector_store_keeps_the_chunk_ids(isolated_environment):
+    # delete_by_ids() is called with the ids load_document() returns
+    store = ElasticStore(
+        _config(),
+        name=f"ids_{uuid.uuid4().hex[:8]}",
+        embedding_fn=_HashEmbeddings(),
+    )
+    try:
+        chunks = [Chunk(content=f"chunk {i}", metadata={"i": i}) for i in range(3)]
+        ids = store.load_document(chunks)
+        client = store.es_client_python
+        client.indices.refresh(index=store.index_name)
+        hits = client.search(index=store.index_name, query={"match_all": {}})
+        assert sorted(h["_id"] for h in hits["hits"]["hits"]) == sorted(
+            c.chunk_id for c in chunks
+        )
+        assert sorted(ids) == sorted(c.chunk_id for c in chunks)
+
+        store.delete_by_ids(",".join(ids))
+        client.indices.refresh(index=store.index_name)
+        assert client.count(index=store.index_name)["count"] == 0
+    finally:
+        store.delete_vector_name(store.index_name)
 
 
 @pytest.mark.parametrize("case", CASES, ids=CASES)

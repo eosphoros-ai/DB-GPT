@@ -14,6 +14,7 @@ from dbgpt.util.executor_utils import blocking_func_to_async
 from dbgpt_ext.storage.vector_store.elastic_store import (
     ElasticsearchStoreConfig,
     build_metadata_filter,
+    read_metadata_mapping,
 )
 
 
@@ -281,7 +282,11 @@ class ElasticDocumentStore(FullTextStoreBase):
 
     def _build_query(self, text: str, filters: Optional[MetadataFilters]):
         query: Dict[str, Any] = {"must": [{"match": {"content": text}}]}
-        filter_clause = build_metadata_filter(filters)
+        filter_clause = None
+        if filters and filters.filters:
+            filter_clause = build_metadata_filter(
+                filters, read_metadata_mapping(self._es_client, self._index_name)
+            )
         if filter_clause:
             # Filter context: the filter selects documents without changing scores
             query["filter"] = [filter_clause]

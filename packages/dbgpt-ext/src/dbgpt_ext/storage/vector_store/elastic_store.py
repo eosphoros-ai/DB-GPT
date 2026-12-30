@@ -34,30 +34,41 @@ _RANGE_OPERATORS = {
 }
 
 
-def _metadata_field(key: str, value: Any) -> str:
-    """The field that matches ``value`` exactly.
+def _metadata_field(key: str, value: Any, mapping: Optional[Dict[str, Any]]) -> str:
+    """The field that matches ``value`` exactly, given the index's mapping.
 
-    Metadata is dynamically mapped: a string becomes a ``text`` field, which is
-    analyzed (``Orders`` is indexed as ``orders``), with an exact ``keyword``
-    subfield; numbers and booleans are mapped as themselves.
+    Metadata is dynamically mapped. A string usually becomes a ``text`` field,
+    which is analyzed (``Orders`` is indexed as ``orders``), with an exact
+    ``keyword`` subfield; a date-like string becomes a ``date`` field, and
+    numbers and booleans are mapped as themselves. A key the mapping doesn't
+    have yet is held by no document, so the value's type decides.
     """
-    if isinstance(value, str):
-        return f"metadata.{key}.keyword"
+    spec = mapping.get(key) if mapping else None
+    if spec is None:
+        return (
+            f"metadata.{key}.keyword" if isinstance(value, str) else f"metadata.{key}"
+        )
+    if spec.get("type") == "text":
+        for name, subfield in (spec.get("fields") or {}).items():
+            if subfield.get("type") == "keyword":
+                return f"metadata.{key}.{name}"
     return f"metadata.{key}"
 
 
-def _metadata_condition(f: MetadataFilter) -> Dict[str, Any]:
+def _metadata_condition(
+    f: MetadataFilter, mapping: Optional[Dict[str, Any]]
+) -> Dict[str, Any]:
     """One metadata filter as an Elasticsearch query clause."""
     if f.operator in (FilterOperator.IN, FilterOperator.NIN):
         # MetadataFilter only takes lists of one type, so the first value
         # decides the field; an empty list matches no document
         values = f.value if isinstance(f.value, list) else [f.value]
-        field_name = _metadata_field(f.key, values[0] if values else None)
+        field_name = _metadata_field(f.key, values[0] if values else None, mapping)
         clause = {"terms": {field_name: values}}
         if f.operator == FilterOperator.NIN:
             return {"bool": {"must_not": [clause]}}
         return clause
-    field_name = _metadata_field(f.key, f.value)
+    field_name = _metadata_field(f.key, f.value, mapping)
     if f.operator == FilterOperator.EQ:
         return {"term": {field_name: f.value}}
     if f.operator == FilterOperator.NE:
@@ -67,19 +78,33 @@ def _metadata_condition(f: MetadataFilter) -> Dict[str, Any]:
     raise ValueError(f"Elasticsearch does not support the filter operator {f.operator}")
 
 
+def read_metadata_mapping(es_client: Any, index_name: str) -> Optional[Dict[str, Any]]:
+    """The mapping of the index's ``metadata.*`` fields, or None if unavailable."""
+    try:
+        mappings = es_client.indices.get_mapping(index=index_name)
+        properties = mappings[index_name]["mappings"].get("properties", {})
+        return properties.get("metadata", {}).get("properties", {})
+    except Exception as e:
+        logger.warning(f"Could not read the mapping of {index_name}: {e}")
+        return None
+
+
 def build_metadata_filter(
     filters: Optional[MetadataFilters],
+    metadata_mapping: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Translate ``MetadataFilters`` into an Elasticsearch bool clause.
 
-    Strings match exactly, through the ``keyword`` subfield of ``metadata.*``.
+    Each value is matched exactly on the field ``metadata_mapping`` (the
+    mapping of ``metadata.*``, see ``read_metadata_mapping``) says holds it:
+    the ``keyword`` subfield of a text field, otherwise the field itself.
     Returns None when there is nothing to filter on. An operator that can't be
     expressed raises instead of being skipped, as skipping it would return
     documents the filter excludes.
     """
     if not filters or not filters.filters:
         return None
-    clauses = [_metadata_condition(f) for f in filters.filters]
+    clauses = [_metadata_condition(f, metadata_mapping) for f in filters.filters]
     if filters.condition == FilterCondition.OR:
         return {"bool": {"should": clauses, "minimum_should_match": 1}}
     return {"bool": {"must": clauses}}
@@ -373,13 +398,10 @@ class ElasticStore(VectorStoreBase):
                 if self.username and self.password
                 else {}
             )
-            self.db = ElasticsearchStore.from_texts(
-                texts=texts,
-                embedding=self.embedding,  # type: ignore
-                metadatas=metadatas,
-                ids=ids,
-                es_url=f"http://{self.uri}:{self.port}",
+            self.db = ElasticsearchStore(
                 index_name=self.index_name,
+                embedding=self.embedding,  # type: ignore
+                es_url=f"http://{self.uri}:{self.port}",
                 # Defaults to COSINE. Can be one of COSINE, EUCLIDEAN_DISTANCE
                 # , or DOT_PRODUCT.
                 distance_strategy="COSINE",
@@ -389,6 +411,10 @@ class ElasticStore(VectorStoreBase):
                 vector_query_field="dense_vector",
                 **auth,
             )  # type: ignore
+            # add_texts() stores the documents under the chunk ids, which
+            # delete_by_ids() is called with; from_texts() drops ids and lets
+            # Elasticsearch generate them
+            self.db.add_texts(texts, metadatas=metadatas, ids=ids)
             logger.info("Elasticsearch save success.......")
             return ids
         except ConnectionError as ce:
@@ -467,7 +493,11 @@ class ElasticStore(VectorStoreBase):
             query_list = jieba.analyse.textrank(query, topK=20, withWeight=False)
             query = " ".join(query_list)
         body: Dict[str, Any] = {"query": {"match": {"context": query}}}
-        metadata_filter = build_metadata_filter(filters)
+        metadata_filter = None
+        if filters and filters.filters:
+            metadata_filter = build_metadata_filter(
+                filters, read_metadata_mapping(self.es_client_python, self.index_name)
+            )
         if metadata_filter:
             body = {
                 "query": {

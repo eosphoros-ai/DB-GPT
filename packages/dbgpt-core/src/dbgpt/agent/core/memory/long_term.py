@@ -242,7 +242,9 @@ class LongTermMemory(Memory, Generic[T]):
             self.aggregate_importance += importance
 
         memory_idx = len(self.memory_retriever.memory_stream)
-        metadata = self._metadata
+        # A copy: fetch_memories() filters on self._metadata, which must not keep
+        # the importance and access time of the last memory written
+        metadata = self._metadata.copy()
         metadata[_METADAT_IMPORTANCE] = importance
         metadata[_METADATA_LAST_ACCESSED_AT] = last_accessed_time.timestamp()
         if self.session_id:
