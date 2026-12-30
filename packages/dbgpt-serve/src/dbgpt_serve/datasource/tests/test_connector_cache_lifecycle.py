@@ -132,7 +132,10 @@ def test_edit_db_evicts_cached_connector(env):
     assert _read_marker(updated) == "MARKER_B"
 
 
-def test_service_create_invalidates_stale_cached_connector(env, tmp_path: Path):
+def test_service_create_invalidates_stale_cached_connector(
+    env, tmp_path: Path, monkeypatch
+):
+    monkeypatch.setattr("dbgpt_serve.semantic.sync.semantic_auto_register", Mock())
     manager: ConnectorManager = env["manager"]
     service: Service = env["service"]
     dir_a = tmp_path / "dir_a"
