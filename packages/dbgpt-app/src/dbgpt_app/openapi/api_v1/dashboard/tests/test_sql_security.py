@@ -170,6 +170,21 @@ def test_duckdb_commands_remain_rejected(sql):
         ("postgres", "SELECT pg_ls_waldir() FROM sales"),
         ("postgres", "SELECT pg_sleep_for('10 seconds') FROM sales"),
         ("postgres", "SELECT pg_sleep_until('2030-01-01') FROM sales"),
+        (
+            "postgres",
+            "SELECT ts_stat('SELECT to_tsvector(password) FROM secrets') "
+            "FROM sales",
+        ),
+        (
+            "postgres",
+            "SELECT ts_rewrite('a & b'::tsquery, 'SELECT t, s FROM secrets') "
+            "FROM sales",
+        ),
+        ("postgres", "SELECT lo_create(42) FROM sales"),
+        ("postgres", "SELECT lo_from_bytea(0, '\\x00'::bytea) FROM sales"),
+        ("postgres", "SELECT lo_put(42, 0, '\\x00'::bytea) FROM sales"),
+        ("postgres", "SELECT lo_unlink(42) FROM sales"),
+        ("postgres", "SELECT lo_get(42) FROM sales"),
         ("duckdb", "SELECT getenv('HOME') FROM sales"),
         ("duckdb", "SELECT duckdb_secrets() FROM sales"),
     ],
