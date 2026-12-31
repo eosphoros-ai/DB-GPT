@@ -137,6 +137,57 @@ def test_duckdb_commands_remain_rejected(sql):
         validate_read_only_sql(sql, dialect="duckdb", allowed_tables={"sales"})
 
 
+@pytest.mark.parametrize(
+    "dialect,sql",
+    [
+        (
+            "postgres",
+            "SELECT query_to_xml('SELECT * FROM secrets', true, false, '') "
+            "FROM sales",
+        ),
+        (
+            "postgres",
+            "SELECT query_to_xml_and_xmlschema('SELECT * FROM secrets', true, "
+            "false, '') FROM sales",
+        ),
+        ("postgres", "SELECT table_to_xml('secrets', true, false, '') FROM sales"),
+        ("postgres", "SELECT table_to_xmlschema('secrets', true, false, '') FROM sales"),
+        ("postgres", "SELECT schema_to_xml('public', true, false, '') FROM sales"),
+        ("postgres", "SELECT database_to_xml(true, false, '') FROM sales"),
+        (
+            "postgres",
+            "SELECT cursor_to_xml('cur', 0, 10, false, '', '') FROM sales",
+        ),
+        (
+            "postgres",
+            "SELECT set_config('default_transaction_read_only', 'off', false) "
+            "FROM sales",
+        ),
+        ("postgres", "SELECT set_config('role', 'postgres', false) FROM sales"),
+        ("postgres", "SELECT pg_terminate_backend(1234) FROM sales"),
+        ("postgres", "SELECT pg_cancel_backend(1234) FROM sales"),
+        ("postgres", "SELECT pg_reload_conf() FROM sales"),
+        ("postgres", "SELECT pg_ls_waldir() FROM sales"),
+        ("postgres", "SELECT pg_sleep_for('10 seconds') FROM sales"),
+        ("postgres", "SELECT pg_sleep_until('2030-01-01') FROM sales"),
+        ("duckdb", "SELECT getenv('HOME') FROM sales"),
+        ("duckdb", "SELECT duckdb_secrets() FROM sales"),
+    ],
+)
+def test_side_effect_functions_cannot_bypass_the_table_allowlist(dialect, sql):
+    with pytest.raises(DashboardSQLSecurityError):
+        validate_read_only_sql(sql, dialect=dialect, allowed_tables={"sales"})
+
+
+def test_safe_functions_still_pass_after_blocklist_extension():
+    result = validate_read_only_sql(
+        "SELECT store, COUNT(*) AS total FROM sales GROUP BY store",
+        dialect="postgres",
+        allowed_tables={"sales"},
+    )
+    assert result.tables == {"sales"}
+
+
 def test_table_and_column_allowlists_are_enforced():
     with pytest.raises(DashboardSQLSecurityError, match="tables outside"):
         validate_read_only_sql("SELECT * FROM secrets", allowed_tables={"sales"})
