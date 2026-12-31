@@ -1,5 +1,6 @@
 import { apiInterceptors, getUsableModels, queryAdminList } from '@/client/api';
 import { useConversationAttention, type ConversationAttention } from '@/hooks/use-conversation-attention';
+import { modelOption, resolveModelValue, type ModelOption } from '@/lib/model-runtime';
 import { ChatHistoryResponse, DialogueListResponse, IChatDialogueSchema } from '@/types/chat';
 import { UserInfoResponse } from '@/types/userinfo';
 import { getUserId } from '@/utils';
@@ -7,7 +8,8 @@ import { STORAGE_THEME_KEY } from '@/utils/constants/index';
 import { MODELS_CHANGED_EVENT } from '@/utils/events';
 import { useRequest } from 'ahooks';
 import { useSearchParams } from 'next/navigation';
-import { createContext, useCallback, useEffect, useState } from 'react';
+import { createContext, useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 type ThemeMode = 'dark' | 'light';
 
@@ -19,6 +21,7 @@ interface IChatContext {
   chatId: string;
   model: string;
   modelList: string[];
+  modelOptions: ModelOption[];
   modelListLoading: boolean;
   dbParam?: string;
   agent: string;
@@ -69,6 +72,7 @@ const ChatContext = createContext<IChatContext>({
   chatId: '',
   model: '',
   modelList: [],
+  modelOptions: [],
   modelListLoading: true,
   dbParam: undefined,
   dialogueList: [],
@@ -109,7 +113,7 @@ const ChatContextProvider = ({ children }: { children: React.ReactElement }) => 
   const scene = searchParams?.get('scene') ?? '';
   const db_param = searchParams?.get('db_param') ?? '';
   const [isContract, setIsContract] = useState(false);
-  const [model, setModel] = useState<string>('');
+  const [requestedModel, setModel] = useState('');
   const [isMenuExpand, setIsMenuExpand] = useState<boolean>(scene !== 'chat_dashboard');
   const [dbParam, setDbParam] = useState<string>(db_param);
   const [agent, setAgent] = useState<string>('');
@@ -125,7 +129,12 @@ const ChatContextProvider = ({ children }: { children: React.ReactElement }) => 
   });
 
   // 获取model
-  const { data: modelList = [], loading: modelListLoading, refresh: refreshModelList } = useRequest(
+  const { t } = useTranslation();
+  const {
+    data: deployments,
+    loading: modelListLoading,
+    refresh: refreshModelList,
+  } = useRequest(
     async () => {
       const [, res] = await apiInterceptors(getUsableModels());
       return res ?? [];
@@ -134,6 +143,12 @@ const ChatContextProvider = ({ children }: { children: React.ReactElement }) => 
     // requests; retry so an early page load still picks up the usable models.
     { retryCount: 5, retryInterval: 3000 },
   );
+  const modelOptions = useMemo(() => (deployments ?? []).map(item => modelOption(item, t)), [deployments, t]);
+  const modelList = useMemo(
+    () => (deployments ?? []).map(item => (typeof item === 'string' ? item : item.id)),
+    [deployments],
+  );
+  const model = resolveModelValue(requestedModel, modelOptions);
 
   // Refresh the usable model list when models are connected/disconnected or
   // enabled/disabled elsewhere (e.g. the model config page).
@@ -186,11 +201,15 @@ const ChatContextProvider = ({ children }: { children: React.ReactElement }) => 
 
   useEffect(() => {
     if (!modelList.length) return;
-    // Keep the current selection if it is still usable; otherwise fall back to
-    // the first available model.
-    setModel(prev => (prev && modelList.includes(prev) ? prev : modelList[0]));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modelList]);
+    // With provider-aware lists, an ambiguous or missing deployment needs a
+    // new selection. Keep the previous fallback for older name-only servers.
+    const legacyList = deployments?.every(item => typeof item === 'string');
+    if (!model || (legacyList && !modelList.includes(model))) {
+      setModel(modelList[0]);
+    } else if (model !== requestedModel) {
+      setModel(model);
+    }
+  }, [model, requestedModel, modelList, deployments]);
 
   const [runningConvIds, setRunningConvIds] = useState<string[]>([]);
   const setConvRunning = useCallback((id: string, running: boolean) => {
@@ -210,6 +229,7 @@ const ChatContextProvider = ({ children }: { children: React.ReactElement }) => 
     chatId,
     model,
     modelList,
+    modelOptions,
     modelListLoading,
     dbParam: dbParam || db_param,
     agent,

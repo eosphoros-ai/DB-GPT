@@ -163,6 +163,115 @@ test('every retained data template has a distinct compact cover', async ({ page 
   expect(totalBytes).toBeLessThan(1024 * 1024);
 });
 
+const sharedModel = 'DeepSeek-V4.1-Flash-1214';
+
+async function mockSameNameModels(page: Page) {
+  const model = sharedModel;
+  await page.route('**/api/v1/model/types?details=true', route =>
+    route.fulfill({
+      json: success([
+        { id: `proxy/xm4/${model}`, provider: 'proxy/xm4', provider_name: 'XM4', model },
+        { id: `custom/one/${model}`, provider: 'custom/one', provider_name: '内部网关', model },
+      ]),
+    }),
+  );
+}
+
+test('the model selector routes identical names through the chosen provider', async ({ page }) => {
+  await fixture(page);
+  await mockSameNameModels(page);
+  const model = sharedModel;
+  await page.goto('/?creation_mode=dashboard&template=retail-overview');
+  await expectTemplateDraft(page);
+  const selector = page.locator('.model-selector-premium:visible').first();
+  await expect(selector).toContainText(`XM4 网关/${model}`);
+  await selector.click();
+  await page.locator('.ant-select-item-option:visible').getByText(`内部网关/${model}`, { exact: true }).click();
+  await expect(selector).toContainText(`内部网关/${model}`);
+  await chooseData(page);
+  const sent = page.waitForRequest('**/api/v1/chat/react-agent');
+  await page.locator('textarea').first().press('Enter');
+  expect((await sent).postDataJSON().model_name).toBe(`custom/one/${model}`);
+});
+
+test('a gateway hostname and full model version fit the desktop selector', async ({ page }) => {
+  await fixture(page);
+  await page.setViewportSize({ width: 1680, height: 940 });
+  const hosts = ['gateway-one.example.com', 'gateway-two.example.com'];
+  const deployments = hosts.map((provider_name, index) => ({
+    id: `proxy/openai~gw${index}/${sharedModel}`,
+    model: sharedModel,
+    provider: 'proxy/openai',
+    provider_name,
+  }));
+  await page.route('**/api/v1/model/types?details=true', route => route.fulfill({ json: success(deployments) }));
+  await page.goto('/');
+  const selector = page.locator('.model-selector-premium:visible').first();
+  const label = selector.getByText(`${hosts[0]}/${sharedModel}`, { exact: true });
+  await expect(label).toBeVisible();
+  await expect.poll(() => label.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await selector.click();
+  await page
+    .locator('.ant-select-item-option:visible')
+    .getByText(`${hosts[1]}/${sharedModel}`, { exact: true })
+    .click();
+  await expect(selector).toContainText(`${hosts[1]}/${sharedModel}`);
+});
+
+test('history restores the model provider and prompts for missing or ambiguous deployments', async ({ page }) => {
+  const { chatRequests } = await fixture(page);
+  await mockSameNameModels(page);
+  let modelName = `custom/one/${sharedModel}`;
+  await page.route('**/messages/history?*', route =>
+    route.fulfill({
+      json: success([
+        { role: 'human', context: 'previous question', order: 1, model_name: modelName },
+        { role: 'view', context: 'previous answer', order: 1, model_name: modelName },
+      ]),
+    }),
+  );
+  await page.goto('/?id=restore-previous-provider');
+  const selector = page.locator('.model-selector-premium:visible').first();
+  await expect(selector).toContainText(`内部网关/${sharedModel}`);
+  modelName = `custom/offline/${sharedModel}`;
+  await page.reload();
+  await expect(page.getByText('previous question', { exact: true }).first()).toBeVisible();
+  await expect(selector).toContainText('请选择一个模型');
+  modelName = sharedModel;
+  await page.reload();
+  await expect(page.getByText('previous question', { exact: true }).first()).toBeVisible();
+  await expect(selector).toContainText('请选择一个模型');
+  const input = page.locator('textarea:visible').first();
+  await input.fill('continue');
+  await input.press('Enter');
+  await expect(page.locator('.ant-message')).toContainText('请选择一个模型');
+  expect(chatRequests).toHaveLength(0);
+  await expect(input).toHaveValue('continue');
+});
+
+test('model cards show the full provider and model version without hovering', async ({ page }) => {
+  await fixture(page);
+  await mockSameNameModels(page);
+  await page.route('**/api/v2/serve/model/models', route =>
+    route.fulfill({
+      json: success([
+        {
+          model_name: `custom/one/${sharedModel}`,
+          model: sharedModel,
+          provider: 'custom/one',
+          provider_name: '内部网关',
+          worker_type: 'llm',
+          healthy: true,
+        },
+      ]),
+    }),
+  );
+  await page.goto('/construct/models/');
+  const label = page.getByText(`内部网关/${sharedModel}`, { exact: true });
+  await expect(label).toBeVisible();
+  expect(await label.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+});
+
 test('builder replaces a model removed from the current server', async ({ page }) => {
   await fixture(page);
   await page.addInitScript(() => localStorage.setItem('dbgpt-selected-model', 'removed-model'));
@@ -183,7 +292,7 @@ for (const refreshing of [false, true]) {
       releaseModels = resolve;
     });
     let modelRequests = 0;
-    await page.route('**/api/v1/model/types', async route => {
+    await page.route('**/api/v1/model/types*', async route => {
       modelRequests++;
       if (refreshing && modelRequests === 1) {
         await route.fulfill({ json: success(['old-model']) });
@@ -221,7 +330,7 @@ for (const refreshing of [false, true]) {
 for (const unavailable of ['empty', 'failed']) {
   test(`builder retains its draft when model discovery is ${unavailable}`, async ({ page }) => {
     const { chatRequests } = await fixture(page);
-    await page.route('**/api/v1/model/types', route =>
+    await page.route('**/api/v1/model/types*', route =>
       route.fulfill({
         json: unavailable === 'empty' ? success([]) : { success: false, err_msg: 'Model discovery unavailable.' },
       }),

@@ -14,7 +14,7 @@ vi.mock('@/app/chat-context', async () => {
   const { createContext } = await import('react');
   return { ChatContext: createContext({ modelList: [] }) };
 });
-vi.mock('@/components/chat/header/model-selector', () => ({ renderModelIcon: () => null }));
+vi.mock('@/components/chat/header/model-selector', () => ({ useModelSelectOptions: () => [] }));
 
 describe('dashboard task management', () => {
   it('opens the dashboard from a partial execution even without a published output URL', async () => {

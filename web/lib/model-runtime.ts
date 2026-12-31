@@ -1,4 +1,41 @@
+import type { I18nKeys } from '@/app/i18n';
+import type { UsableModel } from '@/types/model';
+import type { TFunction } from 'i18next';
+
 export const SELECTED_MODEL_STORAGE_KEY = 'dbgpt-selected-model';
+
+export type ModelOption = { value: string; label: string; model: string };
+
+export function providerLabel(provider: string, fallback: string, t: TFunction): string {
+  if (!provider.startsWith('proxy/')) return fallback;
+  const key = `provider_label_${provider.slice('proxy/'.length)}` as I18nKeys;
+  return t(key, { defaultValue: fallback });
+}
+
+export function modelOption(entry: UsableModel | string, t: TFunction): ModelOption {
+  // Older servers only return names. A slash can be part of the model itself.
+  if (typeof entry === 'string') return { value: entry, label: entry, model: entry };
+  const { id, model, provider, provider_name } = entry;
+  const prefix =
+    provider === 'proxy/openai' || entry.provider_name_is_custom
+      ? provider_name
+      : provider && providerLabel(provider, provider_name || provider, t);
+  return { value: id, label: prefix ? `${prefix}/${model}` : model, model };
+}
+
+export function fallbackModelName(value: string): string {
+  return value.replace(/^(?:proxy\/[^/]+|custom\/[^/]+)\//, '');
+}
+
+export function resolveModelValue(value: string, options: ModelOption[]): string {
+  if (!value || options.some(option => option.value === value)) return value;
+  const matches = options.filter(option => {
+    if (option.model === value) return true;
+    const provider = option.value.match(/^(proxy\/[^/~]+)~[^/]+\//)?.[1];
+    return provider && value === `${provider}/${option.model}`;
+  });
+  return matches.length === 1 ? matches[0].value : value;
+}
 
 export const resolvePreferredModel = (currentModel: string, persistedModel: string | null, availableModels: string[]) =>
   currentModel || persistedModel || availableModels[0] || '';

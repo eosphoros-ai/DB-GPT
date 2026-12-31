@@ -47,7 +47,8 @@ from dbgpt.core.schema.api import (
 )
 from dbgpt.model.base import ModelInstance
 from dbgpt.model.cluster.manager_base import WorkerManager, WorkerManagerFactory
-from dbgpt.model.cluster.registry import ModelRegistry
+from dbgpt.model.cluster.registry import ModelRegistry, match_llm_instances
+from dbgpt.model.model_id import split_model_id
 from dbgpt.model.parameter import ModelAPIServerParameters, WorkerType
 from dbgpt.util.chat_util import transform_to_sse
 from dbgpt.util.fastapi import build_cors_config, create_app
@@ -278,6 +279,13 @@ class APIServer(BaseComponent):
         )
         if not model_instances:
             all_instances = await registry.get_all_model_instances(healthy_only=True)
+            if worker_type == WorkerType.LLM:
+                try:
+                    matches = match_llm_instances(model_name, all_instances)
+                except ValueError as exc:
+                    raise APIServerException(ErrorCode.INVALID_MODEL, str(exc)) from exc
+                if matches:
+                    return matches
             models = [
                 ins.model_name.split(suffix)[0]
                 for ins in all_instances
@@ -301,24 +309,18 @@ class APIServer(BaseComponent):
         """
         registry = self.get_model_registry()
         model_instances = await registry.get_all_model_instances(healthy_only=True)
-        model_name_set = set()
+        owners = {}
         for inst in model_instances:
             name, worker_type = WorkerType.parse_worker_key(inst.model_name)
-            if (
-                worker_type == WorkerType.LLM
-                or worker_type == WorkerType.TEXT2VEC
-                or worker_type == WorkerType.RERANKER
-            ):
-                model_name_set.add(name)
-        models = list(model_name_set)
-        models.sort()
+            if worker_type == WorkerType.LLM:
+                owners[name] = split_model_id(name)[0] or "DB-GPT"
+            elif worker_type in (WorkerType.TEXT2VEC, WorkerType.RERANKER):
+                owners.setdefault(name, "DB-GPT")
         # TODO: return real model permission details
         model_cards = []
-        for m in models:
+        for m, owner in sorted(owners.items()):
             model_cards.append(
-                ModelCard(
-                    id=m, root=m, owned_by="DB-GPT", permission=[ModelPermission()]
-                )
+                ModelCard(id=m, root=m, owned_by=owner, permission=[ModelPermission()])
             )
         return ModelList(data=model_cards)
 

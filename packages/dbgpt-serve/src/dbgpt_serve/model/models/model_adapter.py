@@ -14,6 +14,47 @@ from dbgpt.model.cluster.storage import (
 from .models import ModelProviderConfigEntity, ServeEntity
 
 
+def restore_custom_provider_ids(session: Session) -> None:
+    """Recover pre-upgrade gateways stored under their shared OpenAI adapter."""
+    gateways = session.query(ModelProviderConfigEntity).filter(
+        ModelProviderConfigEntity.provider.like("custom/%")
+        | (ModelProviderConfigEntity.provider == "proxy/openai")
+    )
+    providers = {}
+    for gateway in gateways:
+        if not gateway.api_base or not gateway.api_key:
+            continue
+        for name in json.loads(gateway.enabled_models or "[]"):
+            key = (name, gateway.api_base, gateway.api_key)
+            providers.setdefault(key, set()).add(gateway.provider)
+    if not providers:
+        return
+    deployments = session.query(ServeEntity).filter_by(worker_type="llm")
+    for row in deployments.filter_by(provider="proxy/openai", enabled=1):
+        params = json.loads(row.params)
+        # Only provider-managed rows had exactly these startup parameters.
+        if (
+            row.user_name
+            or row.sys_code
+            or row.worker_name
+            or set(params) != {"name", "provider", "api_base", "api_key"}
+            or params["name"] != row.model
+            or params["provider"] != row.provider
+        ):
+            continue
+        key = (row.model, params.get("api_base"), params.get("api_key"))
+        matches = providers.get(key, set())
+        if len(matches) != 1:
+            continue
+        provider = next(iter(matches))
+        if not provider.startswith("custom/"):
+            continue
+        if deployments.filter_by(provider=provider, model=row.model).first():
+            continue
+        row.provider = provider
+        row.params = json.dumps({**params, "provider": provider}, ensure_ascii=False)
+
+
 class ModelStorageAdapter(StorageItemAdapter[ModelStorageItem, ServeEntity]):
     """File metadata adapter.
 
@@ -71,6 +112,8 @@ class ModelStorageAdapter(StorageItemAdapter[ModelStorageItem, ServeEntity]):
             .filter(storage_format.model == resource_id.model)
             .filter(storage_format.worker_type == resource_id.worker_type)
         )
+        if resource_id.provider:
+            query = query.filter(storage_format.provider == resource_id.provider)
         if resource_id.user_name:
             query = query.filter(storage_format.user_name == resource_id.user_name)
         if resource_id.sys_code:

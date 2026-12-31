@@ -12,6 +12,7 @@ import {
 } from '@/client/api';
 import { renderModelIcon } from '@/components/chat/header/model-selector';
 import { ProviderSpriteIcon } from '@/components/icons/provider-icons';
+import { providerLabel } from '@/lib/model-runtime';
 import ConstructLayout from '@/new-components/layout/Construct';
 import { ModelProvider, ProviderConfig } from '@/types/model';
 import { notifyModelsChanged } from '@/utils/events';
@@ -226,11 +227,7 @@ function ModelsConfig() {
         if (bi !== undefined) return 1;
         return (a.name || '').localeCompare(b.name || '');
       })
-      .map(p => {
-        const key = providerI18nKey(p.provider);
-        const label = key ? (t(`provider_label_${key}` as any) as string) : '';
-        return { ...p, name: label || p.name };
-      });
+      .map(p => ({ ...p, name: providerLabel(p.provider, p.name, t) }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [providers, t]);
 

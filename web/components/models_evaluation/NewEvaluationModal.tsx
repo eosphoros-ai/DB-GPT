@@ -1,10 +1,11 @@
 import { QuestionCircleOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { Form, Input, InputNumber, Modal, Radio, Select, Slider, Tooltip, message } from 'antd';
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { apiInterceptors, getUsableModels } from '@/client/api';
+import { ChatContext } from '@/app/chat-context';
+import { apiInterceptors } from '@/client/api';
 import { createBenchmarkTask } from '@/client/api/models_evaluation';
 import { createBenchmarkTaskRequest } from '@/types/models_evaluation';
 
@@ -20,29 +21,9 @@ export const NewEvaluationModal = (props: Props) => {
   const { open, onCancel, onOk } = props;
   const [form] = Form.useForm();
   const { t } = useTranslation();
-  const [modelOptions, setModelOptions] = useState<{ label: string; value: string }[]>([]);
+  const { modelOptions, modelListLoading: modelLoading } = useContext(ChatContext);
   const [evaluationType, setEvaluationType] = useState<'LLM' | 'AGENT'>('LLM');
   const [parseStrategy, setParseStrategy] = useState<'DIRECT' | 'JSON_PATH'>('JSON_PATH');
-
-  // 获取模型列表
-  const { loading: modelLoading } = useRequest(
-    async () => {
-      const [_, data] = await apiInterceptors(getUsableModels());
-      return data || [];
-    },
-    {
-      onSuccess: (data: string[]) => {
-        const options = data.map((item: string) => ({
-          label: item,
-          value: item,
-        }));
-        setModelOptions(options);
-      },
-      onError: (error: any) => {
-        message.error(t('get_model_list_failed') + ': ' + error.message);
-      },
-    },
-  );
 
   // 创建评测任务
   const { loading: submitLoading, run: submitEvaluation } = useRequest(

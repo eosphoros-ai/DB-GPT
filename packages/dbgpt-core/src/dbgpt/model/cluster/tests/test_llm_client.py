@@ -63,6 +63,35 @@ async def test_agent_selects_from_registered_names(
 
 
 @pytest.mark.asyncio
+async def test_agent_priority_resolves_old_names_without_switching_providers(manager):
+    client = DefaultLLMClient(manager)
+    first = SimpleNamespace(worker_key="proxy/xm4/shared@llm", stopped=False)
+    second = SimpleNamespace(worker_key="custom/other/shared@llm", stopped=False)
+    instances = manager.get_all_model_instances.return_value
+    instances.append(first)
+
+    async def select(name):
+        config = LLMConfig(
+            llm_client=client,
+            llm_strategy=LLMStrategyType.Priority,
+            strategy_context=json.dumps([name]),
+        )
+        return await ToolCallingReActAgent().bind(config)._a_select_llm_model()
+
+    assert await select("shared") == "proxy/xm4/shared"
+    assert (
+        await LLMStrategyPriority(client, '["shared"]').next_llm() == "proxy/xm4/shared"
+    )
+    instances.append(second)
+    with pytest.raises(ValueError, match="Ambiguous"):
+        await select("shared")
+    assert await select("custom/other/shared") == "custom/other/shared"
+    instances.remove(second)
+    with pytest.raises(ValueError, match="custom/other/shared"):
+        await select("custom/other/shared")
+
+
+@pytest.mark.asyncio
 async def test_generation_reads_only_the_target_workers_metadata(manager):
     client = DefaultLLMClient(manager)
     request = ModelRequest.build_request(

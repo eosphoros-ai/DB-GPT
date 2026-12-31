@@ -1,4 +1,5 @@
-import { apiInterceptors, getKnowledgeSpaceStats, getSpaceList, getUsableModels, newDialogue } from '@/client/api';
+import { ChatContext } from '@/app/chat-context';
+import { apiInterceptors, getKnowledgeSpaceStats, getSpaceList, newDialogue } from '@/client/api';
 import useReActAgent from '@/hooks/use-react-agent';
 import OpenCodeSessionTurn, { MessagePart } from '@/new-components/chat/content/OpenCodeSessionTurn';
 import { AgentCitation, AgentFinalAnswer } from '@/utils/react-agent-final';
@@ -15,7 +16,7 @@ import {
 } from '@ant-design/icons';
 import { Button, Empty, Input, Select, Spin, Tooltip, message } from 'antd';
 import Image from 'next/image';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 interface StreamingTurn {
@@ -123,8 +124,9 @@ const EmbeddedChat: React.FC<EmbeddedChatProps> = ({ spaceName }) => {
   const [convUid, setConvUid] = useState<string | null>(null);
   const [initLoading, setInitLoading] = useState(true);
 
-  const [modelList, setModelList] = useState<string[]>([]);
-  const [modelValue, setModelValue] = useState<string>('');
+  const { modelList, modelOptions } = useContext(ChatContext);
+  const [selectedModel, setModelValue] = useState('');
+  const modelValue = modelList.includes(selectedModel) ? selectedModel : modelList[0] || '';
 
   const [knowledgeSpaces, setKnowledgeSpaces] = useState<{ name: string; desc: string; id?: any }[]>([]);
   const [knowledgeValue, setKnowledgeValue] = useState<string>(spaceName);
@@ -212,11 +214,6 @@ const EmbeddedChat: React.FC<EmbeddedChatProps> = ({ spaceName }) => {
     (async () => {
       const [, dialogueData] = await apiInterceptors(newDialogue({ chat_mode: 'chat_react_agent' }));
       if (dialogueData?.conv_uid) setConvUid(dialogueData.conv_uid);
-      const [, models] = await apiInterceptors(getUsableModels());
-      if (models?.length) {
-        setModelList(models);
-        setModelValue(models[0]);
-      }
       const [, spaces] = await apiInterceptors(getSpaceList());
       if (spaces) setKnowledgeSpaces(spaces);
       setInitLoading(false);
@@ -387,7 +384,7 @@ const EmbeddedChat: React.FC<EmbeddedChatProps> = ({ spaceName }) => {
                     size='small'
                     onChange={val => setModelValue(val)}
                     popupMatchSelectWidth={300}
-                    options={modelList.map(m => ({ label: m, value: m }))}
+                    options={modelOptions}
                   />
                   <Select
                     value={knowledgeValue}

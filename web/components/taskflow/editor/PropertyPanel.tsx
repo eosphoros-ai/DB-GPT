@@ -2,7 +2,7 @@ import { ChatContext } from '@/app/chat-context';
 import { apiInterceptors, uploadFile } from '@/client/api';
 import { getTaskflowAgentOptions } from '@/client/api/flow';
 import { getDbList, getSpaceList } from '@/client/api/request';
-import { renderModelIcon } from '@/components/chat/header/model-selector';
+import { useModelSelectOptions } from '@/components/chat/header/model-selector';
 import type { IChatDbSchema } from '@/types/db';
 import type { IUploadFileResponse } from '@/types/flow';
 import type { ISpace } from '@/types/knowledge';
@@ -32,7 +32,7 @@ const PropertyPanel: React.FC<{
 }> = ({ node, spec, onChange }) => {
   const { t, i18n } = useTranslation();
   const isZh = i18n.language?.startsWith('zh');
-  const { modelList, refreshModelList } = useContext(ChatContext);
+  const { refreshModelList } = useContext(ChatContext);
   const [uploading, setUploading] = useState(false);
 
   const { data: dbData } = useRequest(async () => apiInterceptors(getDbList()));
@@ -51,23 +51,7 @@ const PropertyPanel: React.FC<{
     }));
   }, [dbData]);
 
-  const modelOptions = useMemo(() => {
-    const list = (modelList ?? []) as any[];
-    return list.map(item => {
-      const value = typeof item === 'string' ? item : (item?.value ?? item?.label);
-      const name = String(value);
-      return {
-        value: name,
-        title: name,
-        label: (
-          <div className='flex items-center min-w-0'>
-            <span className='flex flex-none'>{renderModelIcon(name)}</span>
-            <span className='ml-2 truncate'>{name}</span>
-          </div>
-        ),
-      };
-    });
-  }, [modelList]);
+  const modelOptions = useModelSelectOptions();
 
   const spaceOptions = useMemo(() => {
     const [, res] = (spaceData as any) ?? [];

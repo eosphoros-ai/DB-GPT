@@ -2980,6 +2980,10 @@ const Playground: NextPage = () => {
       message.info(dt('正在加载可用模型…'));
       return;
     }
+    if (model && modelList.length && !modelList.includes(model)) {
+      message.warning(t('choose_model'));
+      return;
+    }
     const effectiveModel = modelList.includes(model) ? model : modelList[0];
     if (!effectiveModel) {
       message.error(dt('暂无可用模型，请检查模型服务后重试。'));
@@ -3136,6 +3140,7 @@ const Playground: NextPage = () => {
     const humanMsg: ChatMessage = {
       id: humanId,
       role: 'human',
+      model_name: effectiveModel,
       context: inputQuery,
       order: currentOrder,
       attachedFiles: filesAttachedThisSend ? snapshotsForSend(filesAttachedThisSend) : undefined,
@@ -3161,6 +3166,7 @@ const Playground: NextPage = () => {
     const viewMsg: ChatMessage = {
       id: responseId,
       role: 'view',
+      model_name: effectiveModel,
       context: '',
       order: currentOrder,
       thinking: true,
@@ -4373,6 +4379,8 @@ const Playground: NextPage = () => {
     historyMessages: Array<{ role: string; context: string; order?: number; model_name?: string }>,
     liveTail: ChatMessage[] = [],
   ) => {
+    const lastModel = [...historyMessages, ...liveTail].reverse().find(msg => msg.model_name)?.model_name;
+    if (lastModel) setModel(lastModel);
     cancelSummaryPresentation();
     setExecutionMap({});
     setActiveMessageId(null);

@@ -36,6 +36,7 @@ class ModelInstance:
     last_heartbeat: Optional[datetime] = None
     # Remove from the registry
     remove_from_registry: Optional[bool] = False
+    provider_info: Optional[Dict[str, str]] = None
 
     def to_dict(self) -> Dict:
         """Convert to dict"""

@@ -1,9 +1,9 @@
+import { ChatContext } from '@/app/chat-context';
 import { I18nKeys } from '@/app/i18n';
 import {
   addSpace,
   apiInterceptors,
   getChunkStrategies,
-  getModelList,
   getSpaceList,
   syncBatchDocument,
   syncGitRepo,
@@ -11,7 +11,6 @@ import {
 } from '@/client/api';
 import { BindingWizard } from '@/components/knowledge/source/binding-wizard';
 import { IChunkStrategyResponse, IStorage, StepChangeParams } from '@/types/knowledge';
-import { IModelData } from '@/types/model';
 import { FileTextOutlined, LinkOutlined, ReadOutlined } from '@ant-design/icons';
 import {
   Button,
@@ -29,7 +28,7 @@ import {
   message,
 } from 'antd';
 import { useRouter } from 'next/router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 /** Creation-wizard source type → connector type for the binding wizard */
@@ -213,7 +212,7 @@ export default function SpaceForm(props: IProps) {
   const [dataSourceType, setDataSourceType] = useState<DataSourceType>('DOCUMENT');
   const [strategies, setStrategies] = useState<Array<IChunkStrategyResponse>>([]);
   const [files, setFiles] = useState<any[]>([]);
-  const [models, setModels] = useState<Array<{ label: string; value: string }>>([]);
+  const { modelOptions: models } = useContext(ChatContext);
   const [bindStage, setBindStage] = useState(false);
   const router = useRouter();
   const createdNameRef = useRef<string>('');
@@ -240,24 +239,6 @@ export default function SpaceForm(props: IProps) {
       if (data) {
         setStrategies(data);
       }
-    })();
-  }, []);
-
-  // Available LLM models for the wiki synthesis model select
-  useEffect(() => {
-    (async () => {
-      const [err, data] = await apiInterceptors(getModelList());
-      if (err || !data) return;
-      const seen = new Set<string>();
-      const options: Array<{ label: string; value: string }> = [];
-      for (const m of data as IModelData[]) {
-        const name = m.model_name;
-        if (name && !seen.has(name)) {
-          seen.add(name);
-          options.push({ label: name, value: name });
-        }
-      }
-      setModels(options);
     })();
   }, []);
 

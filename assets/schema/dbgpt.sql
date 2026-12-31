@@ -464,6 +464,7 @@ CREATE TABLE IF NOT EXISTS `dbgpt_cluster_registry_instance` (
   `healthy` tinyint(1) DEFAULT 0 COMMENT 'Whether the model is healthy',
   `enabled` tinyint(1) DEFAULT 1 COMMENT 'Whether the model is enabled',
   `prompt_template` varchar(128) DEFAULT NULL COMMENT 'Prompt template for the model instance',
+  `provider_info` json DEFAULT NULL COMMENT 'Provider display name and host',
   `last_heartbeat` datetime DEFAULT NULL COMMENT 'Last heartbeat time of the model instance',
   `user_name` varchar(128) DEFAULT NULL COMMENT 'User name',
   `sys_code` varchar(128) DEFAULT NULL COMMENT 'System code',

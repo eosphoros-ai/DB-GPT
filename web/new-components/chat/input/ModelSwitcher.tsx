@@ -1,14 +1,12 @@
-import { ChatContext } from '@/app/chat-context';
+import { useModelSelectOptions } from '@/components/chat/header/model-selector';
 import { ChatContentContext } from '@/pages/chat';
 import { SettingOutlined } from '@ant-design/icons';
 import { Select, Tooltip } from 'antd';
 import React, { memo, useContext, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import ModelIcon from '../content/ModelIcon';
-
 const ModelSwitcher: React.FC = () => {
-  const { modelList } = useContext(ChatContext);
+  const options = useModelSelectOptions();
   const { appInfo, modelValue, setModelValue } = useContext(ChatContentContext);
 
   const { t } = useTranslation();
@@ -32,21 +30,13 @@ const ModelSwitcher: React.FC = () => {
     <Select
       value={modelValue}
       placeholder={t('choose_model')}
-      className='h-8 rounded-3xl'
+      className='h-8 max-w-[min(360px,48vw)] rounded-3xl'
       onChange={val => {
         setModelValue(val);
       }}
-      popupMatchSelectWidth={300}
-    >
-      {modelList.map(item => (
-        <Select.Option key={item}>
-          <div className='flex items-center'>
-            <ModelIcon model={item} />
-            <span className='ml-2'>{item}</span>
-          </div>
-        </Select.Option>
-      ))}
-    </Select>
+      popupMatchSelectWidth={false}
+      options={options}
+    />
   );
 };
 

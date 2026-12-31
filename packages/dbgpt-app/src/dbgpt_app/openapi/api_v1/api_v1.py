@@ -32,6 +32,7 @@ from dbgpt.core.schema.api import (
 )
 from dbgpt.model.base import FlatSupportedModel
 from dbgpt.model.cluster import BaseModelController, WorkerManager, WorkerManagerFactory
+from dbgpt.model.model_id import split_model_id
 from dbgpt.util.executor_utils import (
     DefaultExecutorFactory,
     ExecutorFactory,
@@ -56,6 +57,7 @@ from dbgpt_serve.datasource.manages.db_conn_info import (
 )
 from dbgpt_serve.datasource.service.db_summary_client import DBSummaryClient
 from dbgpt_serve.flow.service.service import Service as FlowService
+from dbgpt_serve.model.api.endpoints import describe_llms
 from dbgpt_serve.utils.auth import UserRequest, get_user_from_headers
 
 router = APIRouter()
@@ -704,19 +706,25 @@ async def terminate_topic(
 
 
 @router.get("/v1/model/types")
-async def model_types(controller: BaseModelController = Depends(get_model_controller)):
-    logger.info("/controller/model/types")
+async def model_types(
+    controller: BaseModelController = Depends(get_model_controller),
+    details: bool = False,
+):
+    """List healthy LLM routing IDs, optionally including provider display names."""
     try:
-        types = set()
+        model_ids = set()
         models = await controller.get_all_instances(healthy_only=True)
         for model in models:
             worker_name, worker_type = model.model_name.split("@")
-            if worker_type == "llm" and worker_name not in [
+            if worker_type == "llm" and split_model_id(worker_name)[1] not in [
                 "codegpt_proxyllm",
                 "text2sql_proxyllm",
             ]:
-                types.add(worker_name)
-        return Result.succ(list(types))
+                model_ids.add(worker_name)
+        ids = sorted(model_ids)
+        if details:
+            return Result.succ(list(describe_llms(ids, models).values()))
+        return Result.succ(ids)
 
     except Exception as e:
         return Result.failed(code="E000X", msg=f"controller model types error {e}")

@@ -1,3 +1,4 @@
+import { ModelLabel } from '@/components/chat/header/model-selector';
 import { useConnectors } from '@/hooks/use-connector-api';
 import { useScheduledTask } from '@/hooks/use-scheduled-task';
 import { AttachmentMessageGroup, scheduledTaskFiles } from '@/modules/session-files';
@@ -201,7 +202,9 @@ const SaveAsScheduledTaskDrawer: React.FC<SaveAsScheduledTaskDrawerProps> = ({
           <div className='space-y-1 text-sm text-gray-600 dark:text-gray-300'>
             <div>
               {t('scheduled.save.envModel')}
-              <Text code>{snapshot?.model_name ?? t('scheduled.detail.modelDefault')}</Text>
+              <Text code>
+                {snapshot?.model_name ? <ModelLabel model={snapshot.model_name} /> : t('scheduled.detail.modelDefault')}
+              </Text>
             </div>
             <div>
               {t('scheduled.save.envQuestion')}

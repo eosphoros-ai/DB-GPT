@@ -32,7 +32,7 @@ function dashboardSource(source: IChatDbSchema): DataSource {
 export default function DashboardCreatePage() {
   const dashboardLocale = useDashboardTranslation();
   const router = useRouter();
-  const { model, modelList } = useContext(ChatContext);
+  const { model, modelList, modelOptions } = useContext(ChatContext);
   const { chat, pendingQuestion, replyQuestion, rejectQuestion } = useChat({});
   const [sources, setSources] = useState<DataSource[]>([]);
   const [sourceName, setSourceName] = useState('');
@@ -211,7 +211,7 @@ export default function DashboardCreatePage() {
               value={effectiveModel || undefined}
               placeholder={dt('请选择模型')}
               disabled={busy}
-              options={modelList.map(value => ({ value, label: value }))}
+              options={modelOptions}
               onChange={setSelectedModel}
             />
           </label>

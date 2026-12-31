@@ -8,7 +8,8 @@ import sys
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict
+from dataclasses import asdict, replace
+from functools import partial
 from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional, Union
 
 from fastapi import APIRouter
@@ -41,8 +42,15 @@ from dbgpt.model.cluster.manager_base import (
     WorkerRunData,
 )
 from dbgpt.model.cluster.registry import ModelRegistry
-from dbgpt.model.cluster.storage import ModelStorage, ModelStorageItem
+from dbgpt.model.cluster.storage import ModelStorage, ModelStorageIdentifier
 from dbgpt.model.cluster.worker_base import ModelWorker
+from dbgpt.model.model_id import (
+    configured_provider_key,
+    provider_display_info,
+    qualify_model_id,
+    resolve_llm_worker_key,
+    split_model_id,
+)
 from dbgpt.model.parameter import (
     ModelsDeployParameters,
     ModelWorkerParameters,
@@ -81,8 +89,20 @@ async def _async_heartbeat_sender(
             await send_heartbeat_func(worker_run_data)
         except Exception as e:
             logger.warning(f"Send heartbeat func error: {str(e)}")
-        finally:
-            await asyncio.sleep(heartbeat_interval)
+        try:
+            await asyncio.wait_for(
+                worker_run_data.stop_event.wait(), heartbeat_interval
+            )
+        except asyncio.TimeoutError:
+            continue
+
+
+async def _stop_heartbeat(data: WorkerRunData) -> None:
+    """Drain any in-flight heartbeat before deregistration can mark a worker offline."""
+    data.stop_event.set()
+    if data._heartbeat_future is not None:
+        await data._heartbeat_future
+        data._heartbeat_future = None
 
 
 class LocalWorkerManager(WorkerManager):
@@ -111,6 +131,8 @@ class LocalWorkerManager(WorkerManager):
                 to None. It is used to store model metadata.
         """
         self.workers: Dict[str, List[WorkerRunData]] = dict()
+        # Keep TOML deployments restartable without writing credentials into storage.
+        self._configured_llms: Dict[str, LLMDeployModelParameters] = {}
         self.executor = ThreadPoolExecutor(max_workers=os.cpu_count() * 5)
         self.register_func = register_func
         self.deregister_func = deregister_func
@@ -146,6 +168,7 @@ class LocalWorkerManager(WorkerManager):
         return await loop.run_in_executor(self.executor, func, *args)
 
     async def start(self):
+        self.run_data.stop_event.clear()
         if len(self.workers) > 0:
             out = await self._start_all_worker(apply_req=None)
             if not out.success:
@@ -153,7 +176,7 @@ class LocalWorkerManager(WorkerManager):
         if self.register_func:
             await self.register_func(self.run_data)
         if self.send_heartbeat_func:
-            asyncio.create_task(
+            self.run_data._heartbeat_future = asyncio.create_task(
                 _async_heartbeat_sender(self.run_data, 20, self.send_heartbeat_func)
             )
         if self.model_storage:
@@ -185,7 +208,7 @@ class LocalWorkerManager(WorkerManager):
     async def stop(self, ignore_exception: bool = False):
         if not self.run_data.stop_event.is_set():
             logger.info("Stop all workers")
-            self.run_data.stop_event.clear()
+            await _stop_heartbeat(self.run_data)
             stop_tasks = []
             stop_tasks.append(
                 self._stop_all_worker(apply_req=None, ignore_exception=ignore_exception)
@@ -221,6 +244,7 @@ class LocalWorkerManager(WorkerManager):
         worker_params: ModelWorkerParameters,
         deploy_model_params: BaseDeployModelParameters,
         command_args: List[str] = None,
+        provider: Optional[str] = None,
     ) -> bool:
         if not command_args:
             command_args = sys.argv[1:]
@@ -231,6 +255,10 @@ class LocalWorkerManager(WorkerManager):
         if not worker_type:
             worker_type = worker.worker_type().value
 
+        if worker_type == WorkerType.LLM:
+            model_name = qualify_model_id(
+                provider or configured_provider_key(deploy_model_params), model_name
+            )
         worker_key = self._worker_key(worker_type, model_name)
 
         concurrency = (
@@ -255,6 +283,10 @@ class LocalWorkerManager(WorkerManager):
         if not instances:
             instances = [worker_run_data]
             self.workers[worker_key] = instances
+            if not provider and isinstance(
+                deploy_model_params, LLMDeployModelParameters
+            ):
+                self._configured_llms[model_name] = deploy_model_params
             logger.info(f"Init empty instances list for {worker_key}")
             return True
         else:
@@ -282,15 +314,25 @@ class LocalWorkerManager(WorkerManager):
 
         model_name = startup_req.model
         worker_type = startup_req.worker_type
-        params = startup_req.params
+        params = startup_req.deploy_params
 
         cfg = ConfigurationManager(params)
-        if worker_type == WorkerType.TEXT2VEC:
+        configured = worker_type == WorkerType.LLM and not params
+        if configured:
+            if model_name not in self._configured_llms:
+                raise ValueError(f"Unknown configured model: {model_name}")
+            deploy_params = self._configured_llms[model_name]
+        elif worker_type == WorkerType.TEXT2VEC:
             deploy_params = cfg.parse_config(EmbeddingDeployModelParameters)
         elif worker_type == WorkerType.RERANKER:
             deploy_params = cfg.parse_config(RerankerDeployModelParameters)
         else:
             deploy_params = cfg.parse_config(LLMDeployModelParameters)
+            model_name = qualify_model_id(
+                startup_req.params.get("provider")
+                or configured_provider_key(deploy_params),
+                deploy_params.name,
+            )
 
         logger.debug(
             f"start model, model name {model_name}, worker type {worker_type},  params:"
@@ -306,7 +348,10 @@ class LocalWorkerManager(WorkerManager):
             worker_type=worker_type, worker_class=worker_params.worker_class
         )
         success = await self.run_blocking_func(
-            self.add_worker, worker, worker_params, deploy_params
+            partial(self.add_worker, provider=startup_req.params.get("provider")),
+            worker,
+            worker_params,
+            deploy_params,
         )
         if not success:
             msg = f"Add worker {model_name}@{worker_type}, worker instances is exist"
@@ -335,7 +380,7 @@ class LocalWorkerManager(WorkerManager):
             raise Exception(out.message)
         else:
             logger.info(f"Model {model_name} startup successfully")
-            if self.model_storage:
+            if self.model_storage and not configured:
                 try:
                     logger.info("There has model storage, save model storage")
                     # UPDATE host and port
@@ -350,12 +395,23 @@ class LocalWorkerManager(WorkerManager):
 
     async def model_shutdown(self, shutdown_req: WorkerStartupRequest):
         logger.info(f"Begin shutdown model, shutdown_req: {shutdown_req}")
+        model_id = shutdown_req.model
+        if shutdown_req.worker_type == WorkerType.LLM:
+            if shutdown_req.params.get(
+                "provider"
+            ) and model_id == shutdown_req.params.get("name"):
+                model_id = qualify_model_id(shutdown_req.params["provider"], model_id)
+            instances = await self.get_model_instances(
+                WorkerType.LLM, model_id, healthy_only=False
+            )
+            if instances:
+                model_id, _ = WorkerType.parse_worker_key(instances[0].worker_key)
         apply_req = WorkerApplyRequest(
-            model=shutdown_req.model,
+            model=model_id,
             apply_type=WorkerApplyType.STOP,
             worker_type=shutdown_req.worker_type,
         )
-        remove_from_registry = self.model_storage and shutdown_req.delete_after
+        remove_from_registry = shutdown_req.delete_after
         out = await self._stop_all_worker(
             apply_req, remove_from_registry=remove_from_registry
         )
@@ -363,13 +419,20 @@ class LocalWorkerManager(WorkerManager):
             raise Exception(out.message)
         else:
             logger.info(f"Model {shutdown_req.model} shutdown successfully")
-            if remove_from_registry:
+            if self.model_storage and remove_from_registry:
                 try:
                     logger.info("There has model storage, delete model storage")
-                    st = ModelStorageItem.from_startup_req(shutdown_req)
-                    await self.run_blocking_func(
-                        self.model_storage.delete, st.identifier
+                    provider, model = None, model_id
+                    if shutdown_req.worker_type == WorkerType.LLM:
+                        provider, model = split_model_id(model_id)
+                    identifier = ModelStorageIdentifier(
+                        model=model,
+                        provider=provider,
+                        worker_type=shutdown_req.worker_type.value,
+                        sys_code=shutdown_req.sys_code,
+                        user_name=shutdown_req.user_name,
                     )
+                    await self.run_blocking_func(self.model_storage.delete, identifier)
                     logger.info("Delete model storage successfully")
                 except Exception as e:
                     logger.warning(f"Delete model storage error: {str(e)}")
@@ -399,6 +462,10 @@ class LocalWorkerManager(WorkerManager):
         self, worker_type: str, model_name: str, healthy_only: bool = True
     ) -> List[WorkerRunData]:
         worker_key = self._worker_key(worker_type, model_name)
+        if worker_type == WorkerType.LLM and worker_key not in self.workers:
+            worker_key = resolve_llm_worker_key(model_name, self.workers)
+            if not worker_key:
+                return []
         return self.workers.get(worker_key, [])
 
     def _simple_select(
@@ -440,6 +507,17 @@ class LocalWorkerManager(WorkerManager):
             raise Exception("Model name count not be empty")
         return self.sync_select_one_instance(worker_type, model, healthy_only=True)
 
+    @staticmethod
+    def _generation_params(worker: WorkerRunData, params: Dict) -> Dict:
+        # Forward the deployment ID across a remote hop. Only the final local
+        # worker knows the original name (and any configured backend alias).
+        name = (
+            worker.model_params.name
+            if worker.model_params is not None
+            else WorkerType.parse_worker_key(worker.worker_key)[0]
+        )
+        return {**params, "model": name}
+
     async def generate_stream(
         self, params: Dict, async_wrapper=None, **kwargs
     ) -> AsyncIterator[ModelOutput]:
@@ -456,6 +534,7 @@ class LocalWorkerManager(WorkerManager):
                     error_code=1,
                 )
                 return
+            params = self._generation_params(worker_run_data, params)
             async with worker_run_data.semaphore:
                 if worker_run_data.worker.support_async():
                     async for outout in worker_run_data.worker.async_generate_stream(
@@ -485,6 +564,7 @@ class LocalWorkerManager(WorkerManager):
                     text=f"**LLMServer Generate Error, Please CheckErrorInfo.**: {e}",
                     error_code=1,
                 )
+            params = self._generation_params(worker_run_data, params)
             async with worker_run_data.semaphore:
                 if worker_run_data.worker.support_async():
                     return await worker_run_data.worker.async_generate(params)
@@ -548,11 +628,15 @@ class LocalWorkerManager(WorkerManager):
                 raise e
             async with worker_run_data.semaphore:
                 if worker_run_data.worker.support_async():
-                    return await worker_run_data.worker.async_get_model_metadata(params)
+                    metadata = await worker_run_data.worker.async_get_model_metadata(
+                        params
+                    )
                 else:
-                    return await self.run_blocking_func(
+                    metadata = await self.run_blocking_func(
                         worker_run_data.worker.get_model_metadata, params
                     )
+                model_id, _ = WorkerType.parse_worker_key(worker_run_data.worker_key)
+                return replace(metadata, model=model_id)
 
     async def worker_apply(self, apply_req: WorkerApplyRequest) -> WorkerApplyOutput:
         if apply_req.apply_type == WorkerApplyType.START:
@@ -639,7 +723,7 @@ class LocalWorkerManager(WorkerManager):
                             worker_run_data.worker_params.send_heartbeat
                             and self.send_heartbeat_func
                         ):
-                            asyncio.create_task(
+                            worker_run_data._heartbeat_future = asyncio.create_task(
                                 _async_heartbeat_sender(
                                     worker_run_data,
                                     worker_run_data.worker_params.heartbeat_interval,
@@ -683,18 +767,12 @@ class LocalWorkerManager(WorkerManager):
         start_time = time.time()
 
         async def _stop_worker(worker_run_data: WorkerRunData):
-            model_name = worker_run_data.model_params.name
             _start_time = time.time()
             info = worker_run_data._to_print_key()
             out = WorkerApplyOutput("")
             try:
                 await self.run_blocking_func(worker_run_data.worker.stop)
-                # Set stop event
-                worker_run_data.stop_event.set()
-                if worker_run_data._heartbeat_future:
-                    # Wait thread finish
-                    worker_run_data._heartbeat_future.result()
-                    worker_run_data._heartbeat_future = None
+                await _stop_heartbeat(worker_run_data)
                 if (
                     worker_run_data.worker_params.register
                     and self.register_func
@@ -715,8 +793,8 @@ class LocalWorkerManager(WorkerManager):
                         _deregister_func = safe_deregister_func
                     worker_run_data.remove_from_registry = remove_from_registry
                     await _deregister_func(worker_run_data)
-                # Remove metadata
-                self._remove_worker(worker_run_data.worker_params, model_name)
+                # The worker type may have been inferred at registration.
+                self.workers.pop(worker_run_data.worker_key, None)
                 out.message = f"{info} stop successfully"
             except Exception as e:
                 out.success = False
@@ -1072,11 +1150,18 @@ def _create_local_model_manager(
 
         client = ModelRegistryClient(worker_params.controller_addr)
 
-        async def register_func(worker_run_data: WorkerRunData):
-            instance = ModelInstance(
-                model_name=worker_run_data.worker_key, host=register_host, port=port
+        def model_instance(data: WorkerRunData) -> ModelInstance:
+            return ModelInstance(
+                model_name=data.worker_key,
+                host=register_host,
+                port=port,
+                provider_info=provider_display_info(data.model_params)
+                if isinstance(data.model_params, LLMDeployModelParameters)
+                else None,
             )
-            return await client.register_instance(instance)
+
+        async def register_func(worker_run_data: WorkerRunData):
+            return await client.register_instance(model_instance(worker_run_data))
 
         async def deregister_func(worker_run_data: WorkerRunData):
             instance = ModelInstance(
@@ -1088,10 +1173,7 @@ def _create_local_model_manager(
             return await client.deregister_instance(instance)
 
         async def send_heartbeat_func(worker_run_data: WorkerRunData):
-            instance = ModelInstance(
-                model_name=worker_run_data.worker_key, host=register_host, port=port
-            )
-            return await client.send_heartbeat(instance)
+            return await client.send_heartbeat(model_instance(worker_run_data))
 
         return LocalWorkerManager(
             register_func=register_func,

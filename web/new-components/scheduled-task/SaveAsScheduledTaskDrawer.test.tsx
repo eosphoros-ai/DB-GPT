@@ -6,7 +6,15 @@ const mocks = vi.hoisted(() => ({ createTask: vi.fn(), push: vi.fn() }));
 vi.mock('next/router', () => ({ useRouter: () => ({ push: mocks.push }) }));
 vi.mock('@/hooks/use-connector-api', () => ({ useConnectors: () => ({ connectors: [] }) }));
 vi.mock('@/hooks/use-scheduled-task', () => ({ useScheduledTask: () => ({ createTask: mocks.createTask }) }));
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('react-i18next', async importOriginal => ({
+  ...(await importOriginal<typeof import('react-i18next')>()),
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+vi.mock('@/app/chat-context', async () => {
+  const { createContext } = await import('react');
+  const modelOptions = [{ value: 'custom/one/shared', label: '内部网关/shared', model: 'shared' }];
+  return { ChatContext: createContext({ modelOptions }) };
+});
 
 describe('save current dashboard as an official scheduled task', () => {
   const dashboard = { dashboard_id: 'board-1', title: 'Sales', filters: { year: 2026 } };
@@ -62,11 +70,12 @@ describe('save current dashboard as an official scheduled task', () => {
     expect(mocks.createTask).not.toHaveBeenCalled();
     expect(screen.queryByText('定时任务已创建')).toBeNull();
   });
-  it('keeps chat snapshot creation working', async () => {
+  it('shows the provider label and saves the deployment ID for chat replay', async () => {
     const onClose = vi.fn();
-    const snapshot = { user_input: 'Daily sales', model_name: 'model-1', ext_info: { skill_id: 'sql' } };
+    const snapshot = { user_input: 'Daily sales', model_name: 'custom/one/shared', ext_info: { skill_id: 'sql' } };
     mocks.createTask.mockResolvedValue({ task_id: 'chat-1' });
     render(<SaveAsScheduledTaskDrawer open onClose={onClose} snapshot={snapshot} />, { wrapper: App });
+    expect(screen.getByText('内部网关/shared')).toBeTruthy();
     fireEvent.click(screen.getByText('scheduled.save.submit'));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(mocks.createTask).toHaveBeenCalledWith(

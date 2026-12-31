@@ -15,6 +15,7 @@ const BlurredCard: React.FC<{
   RightBottom?: React.ReactNode;
   rightTopHover?: boolean;
   name: string;
+  wrapName?: boolean;
   description: string | React.ReactNode;
   logo?: string;
   onClick?: () => void;
@@ -30,6 +31,7 @@ const BlurredCard: React.FC<{
   rightTopHover = true,
   logo,
   name,
+  wrapName = false,
   description,
   className,
   scene,
@@ -50,7 +52,7 @@ const BlurredCard: React.FC<{
         className='backdrop-filter backdrop-blur-lg cursor-pointer  bg-white bg-opacity-70 border-2 border-white rounded-lg shadow p-4 relative w-full h-full dark:border-[#6f7f95] dark:bg-[#6f7f95] dark:bg-opacity-60'
       >
         <div className='flex items-end relative bottom-8 justify-between w-full'>
-          <div className='flex items-end gap-4 w-11/12  flex-1'>
+          <div className={cls('flex items-end gap-4 w-11/12 flex-1', wrapName && 'min-w-0')}>
             <div className='bg-white rounded-lg shadow-sm w-14 h-14 flex items-center p-3'>
               {scene ? (
                 <AppDefaultIcon scene={scene} width={14} height={14} />
@@ -66,9 +68,10 @@ const BlurredCard: React.FC<{
                 )
               )}
             </div>
-            <div className='flex-1'>
-              {/** 先简单判断下 */}
-              {name.length > 6 ? (
+            <div className={cls('flex-1', wrapName && 'min-w-0')}>
+              {wrapName ? (
+                <span className='block text-balance break-words text-sm font-semibold leading-5'>{name}</span>
+              ) : name.length > 6 ? (
                 <Tooltip title={name}>
                   <span
                     className='line-clamp-1 text-ellipsis font-semibold text-base'
