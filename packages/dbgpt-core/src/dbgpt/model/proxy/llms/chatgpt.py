@@ -310,6 +310,10 @@ class OpenAILLMClient(ProxyLLMClient):
             payload["tools"] = request.tools
         if request.tool_choice is not None:
             payload["tool_choice"] = request.tool_choice
+        if stream:
+            # Ask OpenAI-compatible APIs for the trailing usage-only chunk so
+            # streaming responses can report token usage.
+            payload.setdefault("stream_options", {"include_usage": True})
         return payload
 
     async def generate(
