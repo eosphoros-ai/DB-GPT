@@ -1,7 +1,6 @@
 from datetime import datetime
 
 from sqlalchemy import (
-    JSON,
     Boolean,
     Column,
     DateTime,
@@ -9,10 +8,7 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
-    inspect,
-    text,
 )
-from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from dbgpt.core.interface.storage import ResourceIdentifier, StorageItemAdapter
@@ -59,7 +55,6 @@ class ModelInstanceEntity(Model):
         nullable=True,
         comment="Prompt template for the model instance",
     )
-    provider_info = Column(JSON, nullable=True)
     last_heartbeat = Column(
         DateTime,
         nullable=True,
@@ -69,19 +64,6 @@ class ModelInstanceEntity(Model):
     sys_code = Column(String(128), nullable=True, comment="System code")
     gmt_created = Column(DateTime, default=datetime.now, comment="Record creation time")
     gmt_modified = Column(DateTime, default=datetime.now, comment="Record update time")
-
-
-def ensure_provider_info_column(engine: Engine) -> None:
-    """Upgrade existing standalone registries that do not use app migrations."""
-    table = ModelInstanceEntity.__tablename__
-    with engine.begin() as connection:
-        inspector = inspect(connection)
-        if inspector.has_table(table) and not any(
-            column["name"] == "provider_info" for column in inspector.get_columns(table)
-        ):
-            connection.execute(
-                text(f"ALTER TABLE {table} ADD COLUMN provider_info JSON")
-            )
 
 
 class ModelInstanceItemAdapter(
@@ -97,7 +79,6 @@ class ModelInstanceItemAdapter(
             healthy=item.healthy,
             enabled=item.enabled,
             prompt_template=item.prompt_template,
-            provider_info=item.provider_info,
             last_heartbeat=item.last_heartbeat,
             # user_name=item.user_name,
             # sys_code=item.sys_code,
@@ -115,7 +96,6 @@ class ModelInstanceItemAdapter(
             healthy=model.healthy,
             enabled=model.enabled,
             prompt_template=model.prompt_template,
-            provider_info=model.provider_info,
             last_heartbeat=model.last_heartbeat,
         )
 

@@ -84,7 +84,6 @@ class ModelInstanceStorageItem(StorageItem):
     enabled: Optional[bool] = True
     prompt_template: Optional[str] = None
     last_heartbeat: Optional[datetime] = None
-    provider_info: Optional[Dict[str, str]] = None
     _identifier: ModelInstanceIdentifier = field(init=False)
 
     def __post_init__(self):
@@ -119,7 +118,6 @@ class ModelInstanceStorageItem(StorageItem):
             "healthy": self.healthy,
             "enabled": self.enabled,
             "prompt_template": self.prompt_template,
-            "provider_info": self.provider_info,
             "last_heartbeat": last_heartbeat,
         }
 
@@ -133,7 +131,6 @@ class ModelInstanceStorageItem(StorageItem):
         self.healthy = item.healthy
         self.enabled = item.enabled
         self.prompt_template = item.prompt_template
-        self.provider_info = item.provider_info
         self.last_heartbeat = item.last_heartbeat
 
     @classmethod
@@ -147,7 +144,6 @@ class ModelInstanceStorageItem(StorageItem):
             healthy=instance.healthy,
             enabled=instance.enabled,
             prompt_template=instance.prompt_template,
-            provider_info=instance.provider_info,
             last_heartbeat=instance.last_heartbeat,
         )
 
@@ -162,7 +158,6 @@ class ModelInstanceStorageItem(StorageItem):
             healthy=item.healthy,
             enabled=item.enabled,
             prompt_template=item.prompt_template,
-            provider_info=item.provider_info,
             last_heartbeat=item.last_heartbeat,
         )
 
@@ -178,6 +173,10 @@ class StorageModelRegistry(ModelRegistry):
     ):
         super().__init__(system_app)
         self._storage = storage
+        # Display metadata belongs to a live worker, not the shared SQL schema.
+        # Queries and the heartbeat checker run on different threads.
+        self._provider_info: Dict[str, Dict[str, str]] = {}
+        self._provider_lock = threading.Lock()
         self._executor = executor or ThreadPoolExecutor(max_workers=2)
         self.heartbeat_interval_secs = heartbeat_interval_secs
         self.heartbeat_timeout_secs = heartbeat_timeout_secs
@@ -198,11 +197,7 @@ class StorageModelRegistry(ModelRegistry):
         from dbgpt.storage.metadata.db_storage import SQLAlchemyStorage
         from dbgpt.util.serialization.json_serialization import JsonSerializer
 
-        from .db_storage import (
-            ModelInstanceEntity,
-            ModelInstanceItemAdapter,
-            ensure_provider_info_column,
-        )
+        from .db_storage import ModelInstanceEntity, ModelInstanceItemAdapter
 
         if engine_args is None:
             engine_args = {
@@ -216,7 +211,6 @@ class StorageModelRegistry(ModelRegistry):
         db: DatabaseManager = initialize_db(
             db_url, db_name, engine_args, try_to_create_db=try_to_create_db
         )
-        ensure_provider_info_column(db.engine)
         storage_adapter = ModelInstanceItemAdapter()
         serializer = JsonSerializer()
         storage = SQLAlchemyStorage(
@@ -240,6 +234,16 @@ class StorageModelRegistry(ModelRegistry):
         exist_ins = [ins for ins in instances if ins.host == host and ins.port == port]
         return instances, exist_ins
 
+    def _set_provider_info(
+        self, item: ModelInstanceStorageItem, info: Optional[Dict[str, str]]
+    ) -> None:
+        key = item.identifier.str_identifier
+        with self._provider_lock:
+            if info:
+                self._provider_info[key] = info.copy()
+            else:
+                self._provider_info.pop(key, None)
+
     def _heartbeat_checker(self):
         while True:
             all_instances: List[ModelInstanceStorageItem] = self._storage.query(
@@ -253,6 +257,7 @@ class StorageModelRegistry(ModelRegistry):
                 ):
                     instance.healthy = False
                     self._storage.update(instance)
+                    self._set_provider_info(instance, None)
             time.sleep(self.heartbeat_interval_secs)
 
     async def register_instance(self, instance: ModelInstance) -> bool:
@@ -270,15 +275,15 @@ class StorageModelRegistry(ModelRegistry):
             ins.weight = instance.weight
             ins.healthy = True
             ins.prompt_template = instance.prompt_template
-            ins.provider_info = instance.provider_info
             ins.last_heartbeat = datetime.now()
             await blocking_func_to_async(self._executor, self._storage.update, ins)
         else:
             # No exist instance, save the new instance
-            new_inst = ModelInstanceStorageItem.from_model_instance(instance)
-            new_inst.healthy = True
-            new_inst.last_heartbeat = datetime.now()
-            await blocking_func_to_async(self._executor, self._storage.save, new_inst)
+            ins = ModelInstanceStorageItem.from_model_instance(instance)
+            ins.healthy = True
+            ins.last_heartbeat = datetime.now()
+            await blocking_func_to_async(self._executor, self._storage.save, ins)
+        self._set_provider_info(ins, instance.provider_info)
         return True
 
     async def deregister_instance(self, instance: ModelInstance) -> bool:
@@ -309,6 +314,7 @@ class StorageModelRegistry(ModelRegistry):
             else:
                 logger.info(f"Set instance {model_name}@{host}:{port} as unhealthy.")
                 await blocking_func_to_async(self._executor, self._storage.update, ins)
+            self._set_provider_info(ins, None)
         return True
 
     async def get_all_instances(
@@ -342,7 +348,16 @@ class StorageModelRegistry(ModelRegistry):
         )
         if healthy_only:
             instances = [ins for ins in instances if ins.healthy is True]
-        return [ModelInstanceStorageItem.to_model_instance(ins) for ins in instances]
+        result = []
+        for item in instances:
+            instance = ModelInstanceStorageItem.to_model_instance(item)
+            if instance.healthy:
+                with self._provider_lock:
+                    info = self._provider_info.get(item.identifier.str_identifier)
+                if info:
+                    instance.provider_info = info.copy()
+            result.append(instance)
+        return result
 
     async def get_all_model_instances(
         self, healthy_only: bool = False
@@ -384,4 +399,6 @@ class StorageModelRegistry(ModelRegistry):
             ins.last_heartbeat = datetime.now()
             ins.healthy = True
             await blocking_func_to_async(self._executor, self._storage.update, ins)
+            if instance.provider_info is not None:
+                self._set_provider_info(ins, instance.provider_info)
             return True

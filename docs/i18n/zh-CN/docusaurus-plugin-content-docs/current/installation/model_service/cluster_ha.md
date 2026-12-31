@@ -48,7 +48,6 @@ CREATE TABLE IF NOT EXISTS `dbgpt_cluster_registry_instance` (
   `healthy` tinyint(1) DEFAULT 0 COMMENT 'Whether the model is healthy',
   `enabled` tinyint(1) DEFAULT 1 COMMENT 'Whether the model is enabled',
   `prompt_template` varchar(128) DEFAULT NULL COMMENT 'Prompt template for the model instance',
-  `provider_info` json DEFAULT NULL COMMENT 'Provider display name and host',
   `last_heartbeat` datetime DEFAULT NULL COMMENT 'Last heartbeat time of the model instance',
   `user_name` varchar(128) DEFAULT NULL COMMENT 'User name',
   `sys_code` varchar(128) DEFAULT NULL COMMENT 'System code',
@@ -59,6 +58,8 @@ CREATE TABLE IF NOT EXISTS `dbgpt_cluster_registry_instance` (
 ) ENGINE=InnoDB AUTO_INCREMENT=1 DEFAULT CHARSET=utf8mb4 COMMENT='Cluster model instance table, for registering and managing model instances';
 
 ```
+
+Worker 注册和心跳会携带供应商展示名称和网关主机名。每个 Controller 在内存中保存这些信息。旧表中已有的 `provider_info` 列可以保留。Controller 收到注册或心跳前，同名网关可能临时显示为编号，模型路由不受影响。
 
 ### Start Model Controller With Storage Model Registry
 

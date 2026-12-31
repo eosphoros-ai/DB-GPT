@@ -1,19 +1,16 @@
 import asyncio
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 import pytest
-from sqlalchemy import create_engine, text
-from sqlalchemy.orm import Session
+from sqlalchemy import event, inspect, text
 
 from dbgpt.core.interface.storage import InMemoryStorage
+from dbgpt.storage.metadata.db_manager import DatabaseManager
 from dbgpt.util.serialization.json_serialization import JsonSerializer
 
-from ...registry_impl.db_storage import (
-    ModelInstanceEntity,
-    ModelInstanceItemAdapter,
-    ensure_provider_info_column,
-)
+from ...registry_impl.db_storage import ModelInstanceEntity
 from ...registry_impl.storage import (
     ModelInstance,
     ModelInstanceStorageItem,
@@ -91,38 +88,73 @@ def model_instance_storage_item(model_instance):
     return ModelInstanceStorageItem.from_model_instance(model_instance)
 
 
-def test_provider_metadata_in_existing_sql_registry(tmp_path, model_instance):
-    engine = create_engine(f"sqlite:///{tmp_path}/registry.db")
-    ModelInstanceEntity.__table__.create(engine)
-    with engine.begin() as conn:
-        conn.execute(
-            text(
-                "ALTER TABLE dbgpt_cluster_registry_instance DROP COLUMN provider_info"
+@pytest.mark.asyncio
+@pytest.mark.parametrize("legacy_column", [False, True])
+async def test_sql_provider_info_is_runtime_only(
+    tmp_path, monkeypatch, model_instance, model_instance_2, legacy_column
+):
+    db = DatabaseManager()
+    url = f"sqlite:///{tmp_path}/registry.db"
+    db.init_db(url)
+    table = ModelInstanceEntity.__table__
+    table.create(db.engine)
+    assert "provider_info" not in table.columns
+    if legacy_column:
+        with db.engine.begin() as conn:
+            conn.execute(
+                text(f"ALTER TABLE {table.name} ADD COLUMN provider_info JSON")
             )
+
+    @event.listens_for(db.engine, "checkout")
+    def deny_ddl(conn, *_):
+        conn.set_authorizer(
+            lambda action, *_: sqlite3.SQLITE_DENY
+            if action == sqlite3.SQLITE_ALTER_TABLE
+            else sqlite3.SQLITE_OK
         )
-        conn.execute(
-            text(
-                "INSERT INTO dbgpt_cluster_registry_instance (model_name, host, port) "
-                "VALUES ('legacy', 'localhost', 8001)"
-            )
-        )
-    ensure_provider_info_column(engine)
-    ensure_provider_info_column(engine)
-    adapter = ModelInstanceItemAdapter()
+
+    monkeypatch.setattr(
+        "dbgpt.storage.metadata.db_manager.initialize_db", lambda *a, **kw: db
+    )
+    # Polling threads must not outlive the temporary registry.
+    monkeypatch.setattr(StorageModelRegistry, "_heartbeat_checker", lambda self: None)
+    registry = StorageModelRegistry.from_url(url, "registry")
     model_instance.provider_info = {"name": "Gateway A", "host": "one.example"}
-    with Session(engine) as session:
-        item = ModelInstanceStorageItem.from_model_instance(model_instance)
-        session.add(adapter.to_storage_format(item))
-        session.commit()
-        legacy, new = session.query(ModelInstanceEntity).order_by(
-            ModelInstanceEntity.id
-        )
-        assert adapter.from_storage_format(legacy).provider_info is None
-        restored = ModelInstanceStorageItem.to_model_instance(
-            adapter.from_storage_format(new)
-        )
-        assert restored.provider_info == model_instance.provider_info
-    engine.dispose()
+    model_instance_2.provider_info = {"name": "Gateway B", "host": "two.example"}
+    for worker in (model_instance, model_instance_2):
+        await registry.register_instance(worker)
+
+    def labels():
+        return {w.port: w.provider_info for w in registry.sync_get_all_instances(None)}
+
+    assert labels() == {
+        8080: model_instance.provider_info,
+        8081: model_instance_2.provider_info,
+    }
+    # A fresh controller can read the same rows before the first heartbeat.
+    registry = StorageModelRegistry.from_url(url, "registry")
+    assert labels() == {8080: None, 8081: None}
+    model_instance.provider_info = {"name": "Renamed", "host": "one.example"}
+    await registry.send_heartbeat(model_instance)
+    assert labels() == {8080: model_instance.provider_info, 8081: None}
+    model_instance.provider_info = None
+    await registry.register_instance(model_instance)
+    assert labels()[8080] is None
+    model_instance.provider_info = {"name": "New name"}
+    await registry.send_heartbeat(model_instance)
+    await registry.deregister_instance(model_instance)
+    assert labels()[8080] is None
+    model_instance.provider_info = None
+    await registry.send_heartbeat(model_instance)
+    assert labels()[8080] is None
+    columns = {c["name"] for c in inspect(db.engine).get_columns(table.name)}
+    assert ("provider_info" in columns) is legacy_column
+    if legacy_column:
+        with db.engine.connect() as conn:
+            assert not conn.scalar(
+                text(f"SELECT count(provider_info) FROM {table.name}")
+            )
+    db.engine.dispose()
 
 
 @pytest.mark.asyncio
@@ -248,14 +280,22 @@ async def test_heartbeat_checker(
         updated_instance = instances[0]
         assert updated_instance.healthy == expected_healthy
 
+    model_instance.provider_info = {"name": "Test"}
     await registry.register_instance(model_instance)
     # First heartbeat should be successful
     await check_heartbeat(model_instance.model_name, True)
     # Wait heartbeat timeout
     await asyncio.sleep(heartbeat_timeout_secs + 0.5)
     await check_heartbeat(model_instance.model_name, False)
+    assert (await registry.get_all_instances(model_instance.model_name))[
+        0
+    ].provider_info is None
 
-    # Send heartbeat again
+    # Restoring health without metadata must not revive the expired name.
+    model_instance.provider_info = None
     await registry.send_heartbeat(model_instance)
     # Should be healthy again
     await check_heartbeat(model_instance.model_name, True)
+    assert (await registry.get_all_instances(model_instance.model_name))[
+        0
+    ].provider_info is None
