@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Dict, Optional
 
 from dbgpt.core.awel.flow import (
     TAGS_ORDER_HIGH,
@@ -34,4 +34,15 @@ class ServeConfig(BaseServeConfig):
     default_model: Optional[str] = field(
         default=None,
         metadata={"help": _("Default model for the conversation")},
+    )
+
+    api_key_owners: Optional[Dict[str, str]] = field(
+        default=None,
+        metadata={
+            "help": _(
+                "Map SHA-256 hex digests of individually assigned high-entropy API "
+                "keys to conversation owners. Only active api_keys are accepted. "
+                "Never map shared service keys."
+            )
+        },
     )
