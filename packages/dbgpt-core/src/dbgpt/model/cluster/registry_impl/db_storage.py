@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from dbgpt.core.interface.storage import ResourceIdentifier, StorageItemAdapter
 from dbgpt.storage.metadata import Model
+from dbgpt.storage.metadata.db_storage import SQLAlchemyStorage
 
 from .storage import ModelInstanceStorageItem
 
@@ -64,6 +65,19 @@ class ModelInstanceEntity(Model):
     sys_code = Column(String(128), nullable=True, comment="System code")
     gmt_created = Column(DateTime, default=datetime.now, comment="Record creation time")
     gmt_modified = Column(DateTime, default=datetime.now, comment="Record update time")
+
+
+class ModelInstanceSQLStorage(SQLAlchemyStorage[ModelInstanceStorageItem]):
+    def expire_if_unchanged(self, item: ModelInstanceStorageItem) -> bool:
+        """Mark the worker offline only if no controller has refreshed its row."""
+        with self.session() as session:
+            query = session.query(ModelInstanceEntity).filter_by(
+                **item.identifier.to_dict(),
+                healthy=True,
+                check_healthy=True,
+                last_heartbeat=item.last_heartbeat,
+            )
+            return query.update({"healthy": False}, synchronize_session=False) > 0
 
 
 class ModelInstanceItemAdapter(

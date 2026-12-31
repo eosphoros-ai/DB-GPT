@@ -1,7 +1,7 @@
 import asyncio
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 from sqlalchemy import event, inspect, text
@@ -132,6 +132,18 @@ async def test_sql_provider_info_is_runtime_only(
         8080: model_instance.provider_info,
         8081: model_instance_2.provider_info,
     }
+    # A late expiry pass must not overwrite a heartbeat received since its scan.
+    stale = ModelInstanceStorageItem.from_model_instance(model_instance)
+    stale.last_heartbeat = datetime.now() - timedelta(minutes=10)
+    registry._storage.update(stale)
+    await registry.send_heartbeat(model_instance)
+    registry._expire_instance(stale)
+    assert labels()[8080] == model_instance.provider_info
+    registry._storage.update(stale)
+    registry._expire_instance(stale)
+    assert labels()[8080] is None
+    await registry.send_heartbeat(model_instance)
+
     # A fresh controller can read the same rows before the first heartbeat.
     registry = StorageModelRegistry.from_url(url, "registry")
     assert labels() == {8080: None, 8081: None}

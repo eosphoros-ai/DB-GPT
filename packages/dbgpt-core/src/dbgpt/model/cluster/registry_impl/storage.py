@@ -194,10 +194,13 @@ class StorageModelRegistry(ModelRegistry):
         **kwargs,
     ) -> "StorageModelRegistry":
         from dbgpt.storage.metadata.db_manager import DatabaseManager, initialize_db
-        from dbgpt.storage.metadata.db_storage import SQLAlchemyStorage
         from dbgpt.util.serialization.json_serialization import JsonSerializer
 
-        from .db_storage import ModelInstanceEntity, ModelInstanceItemAdapter
+        from .db_storage import (
+            ModelInstanceEntity,
+            ModelInstanceItemAdapter,
+            ModelInstanceSQLStorage,
+        )
 
         if engine_args is None:
             engine_args = {
@@ -213,7 +216,7 @@ class StorageModelRegistry(ModelRegistry):
         )
         storage_adapter = ModelInstanceItemAdapter()
         serializer = JsonSerializer()
-        storage = SQLAlchemyStorage(
+        storage = ModelInstanceSQLStorage(
             db,
             ModelInstanceEntity,
             storage_adapter,
@@ -244,6 +247,27 @@ class StorageModelRegistry(ModelRegistry):
             else:
                 self._provider_info.pop(key, None)
 
+    def _expire_instance(self, item: ModelInstanceStorageItem) -> None:
+        """Expire a scanned row without overwriting a newer heartbeat."""
+        from .db_storage import ModelInstanceSQLStorage
+
+        key = item.identifier.str_identifier
+        with self._provider_lock:
+            previous = self._provider_info.get(key)
+        if isinstance(self._storage, ModelInstanceSQLStorage):
+            if not self._storage.expire_if_unchanged(item):
+                return
+        else:
+            current = self._storage.load(item.identifier, ModelInstanceStorageItem)
+            if not current or current.last_heartbeat != item.last_heartbeat:
+                return
+            current.healthy = False
+            self._storage.update(current)
+        # A new registration can replace the cached dict during the database call.
+        with self._provider_lock:
+            if self._provider_info.get(key) is previous:
+                self._provider_info.pop(key, None)
+
     def _heartbeat_checker(self):
         while True:
             all_instances: List[ModelInstanceStorageItem] = self._storage.query(
@@ -251,13 +275,13 @@ class StorageModelRegistry(ModelRegistry):
             )
             for instance in all_instances:
                 if (
-                    instance.check_healthy
+                    instance.healthy
+                    and instance.check_healthy
+                    and instance.last_heartbeat is not None
                     and datetime.now() - instance.last_heartbeat
                     > timedelta(seconds=self.heartbeat_timeout_secs)
                 ):
-                    instance.healthy = False
-                    self._storage.update(instance)
-                    self._set_provider_info(instance, None)
+                    self._expire_instance(instance)
             time.sleep(self.heartbeat_interval_secs)
 
     async def register_instance(self, instance: ModelInstance) -> bool:
