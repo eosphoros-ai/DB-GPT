@@ -206,6 +206,19 @@ class LongTermMemory(Memory, Generic[T]):
         self._default_importance = _default_importance
         self._metadata: Dict[str, Any] = metadata or {"memory_type": "long_term"}
 
+    def _effective_session_id(self) -> Optional[str]:
+        """Return the session id used for both writes and reads.
+
+        The active session id wins over a ``session_id`` in the configured
+        metadata, so the write metadata and the read filters always agree.
+        """
+        if self.session_id:
+            return self.session_id
+        session_id = self._metadata.get(_METADATA_SESSION_ID)
+        if isinstance(session_id, str) and session_id:
+            return session_id
+        return None
+
     @immutable
     def structure_clone(
         self: "LongTermMemory[T]", now: Optional[datetime] = None
@@ -242,11 +255,13 @@ class LongTermMemory(Memory, Generic[T]):
             self.aggregate_importance += importance
 
         memory_idx = len(self.memory_retriever.memory_stream)
-        metadata = self._metadata
+        # Copy the shared metadata, fetch_memories() builds its filters from it
+        metadata = dict(self._metadata)
         metadata[_METADAT_IMPORTANCE] = importance
         metadata[_METADATA_LAST_ACCESSED_AT] = last_accessed_time.timestamp()
-        if self.session_id:
-            metadata[_METADATA_SESSION_ID] = self.session_id
+        session_id = self._effective_session_id()
+        if session_id:
+            metadata[_METADATA_SESSION_ID] = session_id
 
         document = Chunk(
             content="[{}] ".format(memory_idx) + str(memory_fragment.raw_observation),
@@ -294,16 +309,21 @@ class LongTermMemory(Memory, Generic[T]):
         """Fetch memories related to the observation."""
         # TODO: Mock now?
         retrieved_memories = []
-        filters = []
+        filter_list = []
         for key, value in self._metadata.items():
+            if key == _METADATA_SESSION_ID:
+                continue
             # Just handle str, int, float
             if isinstance(value, (str, int, float)):
-                filters.append(MetadataFilter(key=key, value=value))
-        if self.session_id:
-            filters.append(
-                MetadataFilter(key=_METADATA_SESSION_ID, value=self.session_id)
+                filter_list.append(MetadataFilter(key=key, value=value))
+        session_id = self._effective_session_id()
+        if session_id:
+            filter_list.append(
+                MetadataFilter(key=_METADATA_SESSION_ID, value=session_id)
             )
-        filters = MetadataFilters(filters=filters)
+        # Some vector stores (e.g. Chroma) reject an empty filter, so pass None
+        # when there is nothing to filter on.
+        filters = MetadataFilters(filters=filter_list) if filter_list else None
         retrieved_list = await blocking_func_to_async(
             self.executor,
             self.memory_retriever.retrieve,
