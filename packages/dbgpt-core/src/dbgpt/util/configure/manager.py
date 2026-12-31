@@ -470,7 +470,9 @@ class ConfigurationManager:
         """
         # Handle None values
         if value is None:
-            if get_origin(field_type) is Union and type(None) in get_args(field_type):
+            if field_type is Any or (
+                get_origin(field_type) is Union and type(None) in get_args(field_type)
+            ):
                 return None
             raise ValueError("Non-optional field received None value")
 

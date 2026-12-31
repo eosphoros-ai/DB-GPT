@@ -52,17 +52,18 @@ def test_stream_options_explicit_value_preserved():
     assert payload["stream_options"] == {"include_usage": False}
 
 
-def test_openai_kwargs_passthrough_from_config():
+@pytest.mark.parametrize("value", [False, None])
+def test_openai_kwargs_passthrough_from_config(value):
     params = ConfigurationManager(
         {
             "name": "gpt-4o-mini",
             "provider": "proxy/openai",
             "api_key": "sk-test",
             "api_base": "https://example.invalid/v1",
-            "openai_kwargs": {"stream_options": False},
+            "openai_kwargs": {"stream_options": value},
         }
     ).parse_config(OpenAICompatibleDeployModelParameters)
-    assert params.openai_kwargs == {"stream_options": False}
+    assert params.openai_kwargs == {"stream_options": value}
 
     client = OpenAILLMClient.new_client(params)
     payload = client._build_request(_request(), stream=True)

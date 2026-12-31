@@ -110,6 +110,9 @@ class Xm4LLMClient(OpenAILLMClient):
             raise ValueError(
                 f"Unsupported XM4 reasoning variant {effort!r} for {model}"
             )
+        openai_kwargs = dict(model_params.openai_kwargs or {})
+        if effort:
+            openai_kwargs["reasoning_effort"] = effort
         return cls(
             api_key=model_params.api_key,
             api_base=model_params.api_base,
@@ -118,7 +121,7 @@ class Xm4LLMClient(OpenAILLMClient):
             proxy=model_params.http_proxy,
             context_length=model_params.context_length
             or (spec.context_length if spec else 8192),
-            openai_kwargs={"reasoning_effort": effort} if effort else None,
+            openai_kwargs=openai_kwargs or None,
         )
 
     def _build_request(
