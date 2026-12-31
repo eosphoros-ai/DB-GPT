@@ -105,13 +105,14 @@ async def test_sql_provider_info_is_runtime_only(
                 text(f"ALTER TABLE {table.name} ADD COLUMN provider_info JSON")
             )
 
+    def authorize(action, *_):
+        if action == sqlite3.SQLITE_ALTER_TABLE:
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
     @event.listens_for(db.engine, "checkout")
-    def deny_ddl(conn, *_):
-        conn.set_authorizer(
-            lambda action, *_: sqlite3.SQLITE_DENY
-            if action == sqlite3.SQLITE_ALTER_TABLE
-            else sqlite3.SQLITE_OK
-        )
+    def deny_alter_table(conn, *_):
+        conn.set_authorizer(authorize)
 
     monkeypatch.setattr(
         "dbgpt.storage.metadata.db_manager.initialize_db", lambda *a, **kw: db
