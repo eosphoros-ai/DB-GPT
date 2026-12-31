@@ -3,7 +3,7 @@
  */
 
 import { ChatContext } from '@/app/chat-context';
-import { resolveModelValue } from '@/lib/model-runtime';
+import { fallbackModelName, resolveModelValue } from '@/lib/model-runtime';
 import { MODEL_ICON_MAP } from '@/utils/constants';
 import { Select } from 'antd';
 import Image from 'next/image';
@@ -36,7 +36,7 @@ export function renderModelIcon(model?: string, props?: { width: number; height:
 export function ModelLabel({ model }: { model: string }) {
   const { modelOptions } = useContext(ChatContext);
   const id = resolveModelValue(model, modelOptions);
-  return <>{modelOptions.find(option => option.value === id)?.label ?? model}</>;
+  return <>{modelOptions.find(option => option.value === id)?.label ?? fallbackModelName(model)}</>;
 }
 
 export function useModelSelectOptions() {
@@ -68,7 +68,7 @@ function ModelSelector({ onChange }: Props) {
     <Select
       value={options.some(option => option.value === model) ? model : undefined}
       placeholder={t('choose_model')}
-      className='min-w-[120px] max-w-[min(360px,48vw)]'
+      className='min-w-[120px] max-w-[min(440px,48vw)]'
       options={options}
       popupMatchSelectWidth={false}
       onChange={onChange}

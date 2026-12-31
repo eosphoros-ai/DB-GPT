@@ -23,12 +23,16 @@ export function modelOption(entry: UsableModel | string, t: TFunction): ModelOpt
   return { value: id, label: prefix ? `${prefix}/${model}` : model, model };
 }
 
+export function fallbackModelName(value: string): string {
+  return value.replace(/^(?:proxy\/[^/]+|custom\/[^/]+)\//, '');
+}
+
 export function resolveModelValue(value: string, options: ModelOption[]): string {
   if (!value || options.some(option => option.value === value)) return value;
   const matches = options.filter(option => {
     if (option.model === value) return true;
-    const [provider, suffix] = option.value.split('~', 2);
-    return suffix && value === `${provider}/${option.model}`;
+    const provider = option.value.match(/^(proxy\/[^/~]+)~[^/]+\//)?.[1];
+    return provider && value === `${provider}/${option.model}`;
   });
   return matches.length === 1 ? matches[0].value : value;
 }

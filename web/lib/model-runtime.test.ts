@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   describeModelConnectionFailure,
   describeModelRequestFailure,
+  fallbackModelName,
   isModelConnectionFailure,
   modelOption,
   resolveModelValue,
@@ -10,6 +11,12 @@ import {
 } from './model-runtime';
 
 describe('model runtime selection', () => {
+  it('hides provider IDs while a saved deployment is unavailable', () => {
+    expect(fallbackModelName('proxy/openai~abc/org/shared')).toBe('org/shared');
+    expect(fallbackModelName('custom/abcd/org/shared')).toBe('org/shared');
+    expect(fallbackModelName('org/legacy~name')).toBe('org/legacy~name');
+  });
+
   it('only restores unambiguous gateway selections and keeps IDs out of labels', () => {
     const t = i18n.getFixedT('zh');
     const model = 'org/DeepSeek-V4.1-Flash-1214';

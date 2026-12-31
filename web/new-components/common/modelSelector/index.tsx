@@ -21,7 +21,7 @@ const ModelSelector: React.FC = () => {
   return (
     <div className={styles['cus-selector']}>
       <Select
-        value={model}
+        value={options.some(option => option.value === model) ? model : undefined}
         placeholder={t('choose_model')}
         className='w-48 h-8 rounded-3xl'
         suffixIcon={<CaretDownOutlined className='text-sm text-[#000000]' />}

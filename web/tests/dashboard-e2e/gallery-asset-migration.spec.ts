@@ -194,6 +194,30 @@ test('the model selector routes identical names through the chosen provider', as
   expect((await sent).postDataJSON().model_name).toBe(`custom/one/${model}`);
 });
 
+test('a gateway hostname and full model version fit the desktop selector', async ({ page }) => {
+  await fixture(page);
+  await page.setViewportSize({ width: 1680, height: 940 });
+  const hosts = ['gateway-one.example.com', 'gateway-two.example.com'];
+  const deployments = hosts.map((provider_name, index) => ({
+    id: `proxy/openai~gw${index}/${sharedModel}`,
+    model: sharedModel,
+    provider: 'proxy/openai',
+    provider_name,
+  }));
+  await page.route('**/api/v1/model/types?details=true', route => route.fulfill({ json: success(deployments) }));
+  await page.goto('/');
+  const selector = page.locator('.model-selector-premium:visible').first();
+  const label = selector.getByText(`${hosts[0]}/${sharedModel}`, { exact: true });
+  await expect(label).toBeVisible();
+  await expect.poll(() => label.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await selector.click();
+  await page
+    .locator('.ant-select-item-option:visible')
+    .getByText(`${hosts[1]}/${sharedModel}`, { exact: true })
+    .click();
+  await expect(selector).toContainText(`${hosts[1]}/${sharedModel}`);
+});
+
 test('history restores the model provider and prompts for missing or ambiguous deployments', async ({ page }) => {
   const { chatRequests } = await fixture(page);
   await mockSameNameModels(page);

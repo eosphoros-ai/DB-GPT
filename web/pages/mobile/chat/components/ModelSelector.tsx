@@ -1,4 +1,5 @@
 import { ChatContext } from '@/app/chat-context';
+import { fallbackModelName } from '@/lib/model-runtime';
 import ModelIcon from '@/new-components/chat/content/ModelIcon';
 import { SwapOutlined } from '@ant-design/icons';
 import type { MenuProps } from 'antd';
@@ -10,6 +11,7 @@ const ModelSelector: React.FC = () => {
   const { modelOptions } = useContext(ChatContext);
   const { model, setModel } = useContext(MobileChatContext);
   const selected = modelOptions.find(item => item.value === model);
+  const displayName = selected?.label ?? fallbackModelName(model || '');
 
   const items: MenuProps['items'] = useMemo(() => {
     if (modelOptions.length > 0) {
@@ -41,7 +43,7 @@ const ModelSelector: React.FC = () => {
       placement='top'
       trigger={['click']}
     >
-      <Popover content={selected?.label ?? model}>
+      <Popover content={displayName}>
         <div className='flex items-center gap-1 border rounded-xl bg-white dark:bg-black p-2 flex-shrink-0'>
           <ModelIcon width={16} height={16} model={selected?.model ?? model} />
           <span
@@ -50,7 +52,7 @@ const ModelSelector: React.FC = () => {
               maxWidth: 96,
             }}
           >
-            {selected?.label ?? model}
+            {displayName}
           </span>
           <SwapOutlined rotate={90} />
         </div>
