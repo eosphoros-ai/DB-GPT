@@ -21,6 +21,7 @@ class LLMCacheKeyData:
     top_p: Optional[float] = 1.0
     # See dbgpt.model.base.ModelType
     model_type: Optional[str] = "huggingface"
+    stream: bool = False
 
 
 CacheOutputType = Union[ModelOutput, List[ModelOutput]]
