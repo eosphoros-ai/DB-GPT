@@ -167,6 +167,7 @@ class DeepseekLLMClient(OpenAILLMClient):
             model_alias=model_params.real_provider_model_name,
             context_length=model_params.context_length,
             thinking_enabled=model_params.thinking_enabled,
+            openai_kwargs=model_params.openai_kwargs,
         )
 
     def _build_request(self, request, stream: Optional[bool] = False) -> Dict[str, Any]:

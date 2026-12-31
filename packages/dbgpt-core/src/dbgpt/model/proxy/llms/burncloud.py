@@ -164,6 +164,7 @@ class BurnCloudLLMClient(OpenAILLMClient):
             proxy=model_params.http_proxy,
             model_alias=model_params.real_provider_model_name,
             context_length=max(model_params.context_length or 8192, 8192),
+            openai_kwargs=model_params.openai_kwargs,
         )
 
     @classmethod

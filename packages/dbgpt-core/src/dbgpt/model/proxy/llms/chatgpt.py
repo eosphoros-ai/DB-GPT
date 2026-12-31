@@ -135,6 +135,16 @@ class OpenAICompatibleDeployModelParameters(LLMDeployModelParameters):
     concurrency: Optional[int] = field(
         default=100, metadata={"help": _("Model concurrency limit")}
     )
+    openai_kwargs: Optional[Dict[str, Any]] = field(
+        default=None,
+        metadata={
+            "help": _(
+                "Extra keyword arguments merged into the OpenAI request payload. "
+                'Set {"stream_options": false} to omit stream_options from '
+                "streaming requests for endpoints that reject it."
+            )
+        },
+    )
 
 
 async def chatgpt_generate_stream(
@@ -257,6 +267,7 @@ class OpenAILLMClient(ProxyLLMClient):
             proxy=model_params.http_proxy,
             model_alias=model_params.real_provider_model_name,
             context_length=model_params.context_length,
+            openai_kwargs=model_params.openai_kwargs,
             # full_url=model_params.proxy_server_url,
         )
 
@@ -296,7 +307,11 @@ class OpenAILLMClient(ProxyLLMClient):
         model = request.model or self.default_model
         payload["model"] = model
         # Apply openai kwargs
+        stream_options_disabled = False
         for k, v in self._openai_kwargs.items():
+            if k == "stream_options" and (v is None or v is False):
+                stream_options_disabled = True
+                continue
             payload[k] = v
         if request.temperature:
             payload["temperature"] = request.temperature
@@ -310,7 +325,7 @@ class OpenAILLMClient(ProxyLLMClient):
             payload["tools"] = request.tools
         if request.tool_choice is not None:
             payload["tool_choice"] = request.tool_choice
-        if stream:
+        if stream and not stream_options_disabled:
             # Ask OpenAI-compatible APIs for the trailing usage-only chunk so
             # streaming responses can report token usage.
             payload.setdefault("stream_options", {"include_usage": True})

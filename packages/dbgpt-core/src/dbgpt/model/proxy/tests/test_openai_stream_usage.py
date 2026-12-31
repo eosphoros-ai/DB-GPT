@@ -1,7 +1,13 @@
 """Tests for streaming usage reporting in the OpenAI-compatible proxy client."""
 
+import pytest
+
 from dbgpt.core import ModelMessage, ModelRequest
-from dbgpt.model.proxy.llms.chatgpt import OpenAILLMClient
+from dbgpt.model.proxy.llms.chatgpt import (
+    OpenAICompatibleDeployModelParameters,
+    OpenAILLMClient,
+)
+from dbgpt.util.configure.manager import ConfigurationManager
 
 
 def _client(openai_kwargs=None):
@@ -33,7 +39,31 @@ def test_stream_options_absent_on_non_stream():
     assert "stream_options" not in payload
 
 
-def test_stream_options_can_be_overridden_by_openai_kwargs():
+@pytest.mark.parametrize("value", [False, None])
+def test_stream_options_omitted_when_disabled_via_openai_kwargs(value):
+    client = _client({"stream_options": value})
+    payload = client._build_request(_request(), stream=True)
+    assert "stream_options" not in payload
+
+
+def test_stream_options_explicit_value_preserved():
     client = _client({"stream_options": {"include_usage": False}})
     payload = client._build_request(_request(), stream=True)
     assert payload["stream_options"] == {"include_usage": False}
+
+
+def test_openai_kwargs_passthrough_from_config():
+    params = ConfigurationManager(
+        {
+            "name": "gpt-4o-mini",
+            "provider": "proxy/openai",
+            "api_key": "sk-test",
+            "api_base": "https://example.invalid/v1",
+            "openai_kwargs": {"stream_options": False},
+        }
+    ).parse_config(OpenAICompatibleDeployModelParameters)
+    assert params.openai_kwargs == {"stream_options": False}
+
+    client = OpenAILLMClient.new_client(params)
+    payload = client._build_request(_request(), stream=True)
+    assert "stream_options" not in payload
