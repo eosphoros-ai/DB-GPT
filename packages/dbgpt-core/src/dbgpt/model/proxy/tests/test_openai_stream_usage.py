@@ -1,5 +1,7 @@
 """Tests for streaming usage reporting in the OpenAI-compatible proxy client."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from dbgpt.core import ModelMessage, ModelRequest
@@ -50,6 +52,36 @@ def test_stream_options_explicit_value_preserved():
     client = _client({"stream_options": {"include_usage": False}})
     payload = client._build_request(_request(), stream=True)
     assert payload["stream_options"] == {"include_usage": False}
+
+
+@pytest.mark.asyncio
+async def test_generate_stream_v1_reports_trailing_usage_chunk():
+    usage = {"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15}
+
+    def chunk(content=None, finish_reason=None):
+        delta = SimpleNamespace(content=content)
+        choice = SimpleNamespace(delta=delta, finish_reason=finish_reason)
+        return SimpleNamespace(choices=[choice], usage=None)
+
+    async def fake_stream():
+        yield chunk("hello")
+        yield chunk(None, finish_reason="stop")
+        yield SimpleNamespace(
+            choices=[],
+            usage=SimpleNamespace(dict=lambda: usage),
+        )
+
+    client = _client()
+    payload = client._build_request(_request(), stream=True)
+
+    async def fake_create(messages, payload):
+        assert payload["stream_options"] == {"include_usage": True}
+        return fake_stream()
+
+    client._create_chat_completion = fake_create
+    outputs = [output async for output in client.generate_stream_v1([], payload)]
+
+    assert outputs[-1].usage == usage
 
 
 @pytest.mark.parametrize("value", [False, None])
