@@ -192,7 +192,11 @@ async def list_connector_types() -> Result[List[Dict[str, Any]]]:
     return Result.succ([o.model_dump() for o in options])
 
 
-@router.post("/", response_model=Result[ConnectorResponse])
+@router.post(
+    "/",
+    response_model=Result[ConnectorResponse],
+    dependencies=[Depends(check_api_key)],
+)
 async def create_connector(
     request: ConnectorCreateRequest,
     service: ConnectorService = Depends(get_service),
@@ -208,7 +212,11 @@ async def create_connector(
         return Result.failed(msg=str(e))
 
 
-@router.get("/", response_model=Result[List[ConnectorResponse]])
+@router.get(
+    "/",
+    response_model=Result[List[ConnectorResponse]],
+    dependencies=[Depends(check_api_key)],
+)
 async def list_connectors(
     user_name: Optional[str] = Query(default=None, description="Filter by user name"),
     sys_code: Optional[str] = Query(default=None, description="Filter by system code"),
@@ -259,7 +267,11 @@ async def confirm_action(request: ConfirmRequest) -> Dict[str, str]:
     return {"status": "ok"}
 
 
-@router.get("/{connector_id}", response_model=Result[ConnectorResponse])
+@router.get(
+    "/{connector_id}",
+    response_model=Result[ConnectorResponse],
+    dependencies=[Depends(check_api_key)],
+)
 async def get_connector(
     connector_id: str,
     service: ConnectorService = Depends(get_service),
@@ -272,7 +284,11 @@ async def get_connector(
     return Result.succ(connector)
 
 
-@router.put("/{connector_id}", response_model=Result[ConnectorResponse])
+@router.put(
+    "/{connector_id}",
+    response_model=Result[ConnectorResponse],
+    dependencies=[Depends(check_api_key)],
+)
 async def update_connector(
     connector_id: str,
     request: ConnectorUpdateRequest,
@@ -301,7 +317,11 @@ async def update_connector(
         return Result.failed(msg=str(e))
 
 
-@router.delete("/{connector_id}", response_model=Result[None])
+@router.delete(
+    "/{connector_id}",
+    response_model=Result[None],
+    dependencies=[Depends(check_api_key)],
+)
 async def delete_connector(
     connector_id: str,
     service: ConnectorService = Depends(get_service),
@@ -316,7 +336,11 @@ async def delete_connector(
         return Result.failed(msg=str(e))
 
 
-@router.post("/{connector_id}/test", response_model=Result[Dict[str, Any]])
+@router.post(
+    "/{connector_id}/test",
+    response_model=Result[Dict[str, Any]],
+    dependencies=[Depends(check_api_key)],
+)
 async def test_connector(
     connector_id: str,
     service: ConnectorService = Depends(get_service),
@@ -330,7 +354,11 @@ async def test_connector(
         return Result.failed(msg=str(e))
 
 
-@router.get("/{connector_id}/tools", response_model=Result[ConnectorToolsResponse])
+@router.get(
+    "/{connector_id}/tools",
+    response_model=Result[ConnectorToolsResponse],
+    dependencies=[Depends(check_api_key)],
+)
 async def get_connector_tools(
     connector_id: str,
     service: ConnectorService = Depends(get_service),
