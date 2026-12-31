@@ -155,6 +155,8 @@ class Service(
                 )
 
             res = self._dao.create(persisted_state)
+            if db_name:
+                self.datasource_manager.invalidate_connector(db_name)
 
             # async embedding
             executor = self._system_app.get_component(

@@ -12,7 +12,7 @@ from dbgpt.core.awel.flow import ResourceMetadata
 from dbgpt.datasource.base import BaseConnector, BaseDatasourceParameters
 from dbgpt.util.annotations import Deprecated
 from dbgpt.util.configure.manager import _resolve_env_vars
-from dbgpt.util.executor_utils import ExecutorFactory
+from dbgpt.util.executor_utils import ExecutorFactory, blocking_func_to_async
 from dbgpt.util.parameter_utils import _get_parameter_descriptions
 from dbgpt_ext.datasource.schema import DBType
 from dbgpt_serve.core import ResourceParameters, ResourceTypes
@@ -51,6 +51,7 @@ class ConnectorManager(BaseComponent):
         # Lookups are cheap; we serialize them through ``_cache_lock`` to
         # avoid TOCTOU between get / set / pop.
         self._connector_cache: Dict[str, Tuple[float, BaseConnector]] = {}
+        self._connector_generations: Dict[str, int] = {}
         self._connector_cache_lock = threading.Lock()
         # Per-db_name "creation" lock so that when many chats race for a
         # cold db_name only one of them runs the expensive reflection;
@@ -226,11 +227,24 @@ class ConnectorManager(BaseComponent):
                 cached = self._connector_cache.get(db_name)
                 if cached and time.time() - cached[0] < self._connector_cache_ttl:
                     return cached[1]
+                generation = self._connector_generations.get(db_name, 0)
 
             connector = self._build_connector(db_name)
             with self._connector_cache_lock:
-                self._connector_cache[db_name] = (time.time(), connector)
+                if self._connector_generations.get(db_name, 0) == generation:
+                    self._connector_cache[db_name] = (time.time(), connector)
             return connector
+
+    def _evict_connector_locked(self, db_name: str) -> Optional[BaseConnector]:
+        """Bump ``db_name``'s generation and pop any cached connector.
+
+        Caller must hold ``self._connector_cache_lock``.
+        """
+        self._connector_generations[db_name] = (
+            self._connector_generations.get(db_name, 0) + 1
+        )
+        cached = self._connector_cache.pop(db_name, None)
+        return cached[1] if cached is not None else None
 
     def invalidate_connector(self, db_name: str) -> None:
         """Drop the cached connector (if any) for ``db_name``.
@@ -242,16 +256,50 @@ class ConnectorManager(BaseComponent):
         promptly rather than waiting for GC.
         """
         with self._connector_cache_lock:
-            cached = self._connector_cache.pop(db_name, None)
-        if cached is not None:
-            _, connector = cached
+            connector = self._evict_connector_locked(db_name)
+        if connector is not None:
             self._dispose_connector(connector)
+
+    def _invalidate_connector_in_background(self, db_name: str) -> None:
+        """Evict ``db_name`` synchronously and dispose any engine off-thread.
+
+        Used by legacy synchronous mutation methods that are called directly
+        from FastAPI async routes, so cache eviction and generation bumps take
+        effect before the route returns while ``engine.dispose()`` does not
+        block the event loop.
+        """
+        with self._connector_cache_lock:
+            connector = self._evict_connector_locked(db_name)
+        if connector is None:
+            return
+        if self.system_app is not None:
+            try:
+                executor = self.system_app.get_component(
+                    ComponentType.EXECUTOR_DEFAULT, ExecutorFactory
+                ).create()  # type: ignore
+                executor.submit(self._dispose_connector, connector)
+                return
+            except Exception as err:  # pragma: no cover - defensive fallback
+                logger.debug(
+                    "Falling back to daemon thread for connector disposal (%s): %s",
+                    db_name,
+                    err,
+                )
+        threading.Thread(
+            target=self._dispose_connector,
+            args=(connector,),
+            daemon=True,
+        ).start()
 
     def clear_connector_cache(self) -> None:
         """Drop all cached connectors. Useful for tests / shutdown hooks."""
         with self._connector_cache_lock:
             cache = self._connector_cache
             self._connector_cache = {}
+            for db_name in set(cache) | set(self._connector_generations):
+                self._connector_generations[db_name] = (
+                    self._connector_generations.get(db_name, 0) + 1
+                )
         for _, connector in cache.values():
             self._dispose_connector(connector)
 
@@ -493,7 +541,9 @@ class ConnectorManager(BaseComponent):
     )
     def delete_db(self, db_name: str):
         """Delete db connect info."""
-        return self.storage.delete_db(db_name)
+        res = self.storage.delete_db(db_name)
+        self._invalidate_connector_in_background(db_name)
+        return res
 
     @Deprecated(
         version="0.7.0",
@@ -501,7 +551,7 @@ class ConnectorManager(BaseComponent):
     )
     def edit_db(self, db_info: DBConfig):
         """Edit db connect info."""
-        return self.storage.update_db_info(
+        res = self.storage.update_db_info(
             db_info.db_name,
             db_info.db_type,
             db_info.file_path,
@@ -511,12 +561,15 @@ class ConnectorManager(BaseComponent):
             self._legacy_password(db_info),
             db_info.comment,
         )
+        self._invalidate_connector_in_background(db_info.db_name)
+        return res
 
     async def async_db_summary_embedding(self, db_name, db_type):
         """Async db summary embedding."""
         executor = self.system_app.get_component(
             ComponentType.EXECUTOR_DEFAULT, ExecutorFactory
         ).create()  # type: ignore
+        await blocking_func_to_async(executor, self.invalidate_connector, db_name)
         executor.submit(self.db_summary_client.db_summary_embedding, db_name, db_type)
         return True
 
@@ -556,6 +609,7 @@ class ConnectorManager(BaseComponent):
                     db_info.comment,
                     user_id,
                 )
+            self._invalidate_connector_in_background(db_info.db_name)
             # async embedding
             executor = self.system_app.get_component(
                 ComponentType.EXECUTOR_DEFAULT, ExecutorFactory
