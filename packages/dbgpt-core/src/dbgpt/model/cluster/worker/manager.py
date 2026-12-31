@@ -754,7 +754,6 @@ class LocalWorkerManager(WorkerManager):
         start_time = time.time()
 
         async def _stop_worker(worker_run_data: WorkerRunData):
-            model_name, _ = WorkerType.parse_worker_key(worker_run_data.worker_key)
             _start_time = time.time()
             info = worker_run_data._to_print_key()
             out = WorkerApplyOutput("")
@@ -786,8 +785,8 @@ class LocalWorkerManager(WorkerManager):
                         _deregister_func = safe_deregister_func
                     worker_run_data.remove_from_registry = remove_from_registry
                     await _deregister_func(worker_run_data)
-                # Remove metadata
-                self._remove_worker(worker_run_data.worker_params, model_name)
+                # The worker type may have been inferred at registration.
+                self.workers.pop(worker_run_data.worker_key, None)
                 out.message = f"{info} stop successfully"
             except Exception as e:
                 out.success = False

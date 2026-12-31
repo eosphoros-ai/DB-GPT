@@ -8,7 +8,7 @@ from dbgpt.model.cluster.client import DefaultLLMClient
 from dbgpt.model.cluster.tests.conftest import _create_workers, _new_worker_params
 from dbgpt.model.cluster.worker.manager import LocalWorkerManager
 from dbgpt.model.model_id import configured_provider_key, provider_display_info
-from dbgpt.model.parameter import ModelsDeployParameters
+from dbgpt.model.parameter import ModelsDeployParameters, ModelWorkerParameters
 from dbgpt.model.proxy.llms.chatgpt import OpenAICompatibleDeployModelParameters
 from dbgpt.util.configure import ConfigurationManager
 
@@ -93,21 +93,25 @@ def test_registry_only_receives_display_metadata():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("worker_type", [None, "llm"])
 async def test_restart_configured_gateway_preserves_route_without_storing_keys(
     monkeypatch,
+    worker_type,
 ):
     config = _config("https://one.example/v1", "https://two.example/v1")
     storage = Mock()
     manager = LocalWorkerManager(model_storage=storage)
     for params, (worker, _, _) in zip(config.llms, _create_workers(2)):
-        manager.add_worker(worker, _new_worker_params(), params)
+        manager.add_worker(
+            worker, ModelWorkerParameters(worker_type=worker_type), params
+        )
     request = WorkerStartupRequest(
         host="", port=0, worker_type="llm", model=config.default_llm, params={}
     )
     await manager.model_shutdown(request)
+    assert not await manager.get_model_instances("llm", config.default_llm)
     other = await manager.select_one_instance("llm", "proxy/openai/org/shared")
     assert other.model_params.api_base == "https://two.example/v1"
-    assert not await manager.get_model_instances("llm", config.default_llm)
     monkeypatch.setattr(manager, "_build_worker", lambda **kwargs: Mock())
     await manager.model_startup(request)
     restarted = await manager.select_one_instance("llm", config.default_llm)
