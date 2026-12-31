@@ -49,7 +49,7 @@ class CachedModelStreamOperator(StreamifyAbsOperator[ModelRequest, ModelOutput])
         Returns:
             AsyncIterator[ModelOutput]: An asynchronous iterator of model outputs.
         """
-        cache_dict = _parse_cache_key_dict(input_value)
+        cache_dict = _parse_cache_key_dict(input_value, stream=self.streaming_operator)
         llm_cache_key: LLMCacheKey = self._client.new_key(**cache_dict)
         llm_cache_value = await self._client.get(llm_cache_key)
         logger.info(f"llm_cache_value: {llm_cache_value}")
@@ -86,7 +86,7 @@ class CachedModelOperator(MapOperator[ModelRequest, ModelOutput]):
         Returns:
             ModelOutput: The output from the model.
         """
-        cache_dict = _parse_cache_key_dict(input_value)
+        cache_dict = _parse_cache_key_dict(input_value, stream=self.streaming_operator)
         llm_cache_key: LLMCacheKey = self._client.new_key(**cache_dict)
         llm_cache_value = await self._client.get(llm_cache_key)
         if not llm_cache_value:
@@ -134,11 +134,19 @@ class ModelCacheBranchOperator(BranchOperator[ModelRequest, Dict]):
                 branch functions to task names.
         """
 
+        # The DAG selects the output shape even when the request omits its stream flag.
+        stream = any(
+            node.node_name == self._cache_task_name
+            and isinstance(node, BaseOperator)
+            and node.streaming_operator
+            for node in self.downstream
+        )
+
         async def check_cache_true(input_value: ModelRequest) -> bool:
             # Check if the cache contains the result for the given input
             if input_value.context and not input_value.context.cache_enable:
                 return False
-            cache_dict = _parse_cache_key_dict(input_value)
+            cache_dict = _parse_cache_key_dict(input_value, stream=stream)
             cache_key: LLMCacheKey = self._client.new_key(**cache_dict)
             cache_value = await self._client.get(cache_key)
             logger.debug(
@@ -235,11 +243,12 @@ class ModelSaveCacheOperator(MapOperator[ModelOutput, ModelOutput]):
         return input_value
 
 
-def _parse_cache_key_dict(input_value: ModelRequest) -> Dict:
+def _parse_cache_key_dict(input_value: ModelRequest, *, stream: bool) -> Dict:
     """Parse and extract relevant fields from input to form a cache key dictionary.
 
     Args:
-        input_value (Dict): The input dictionary containing model and prompt parameters.
+        input_value: The model request.
+        stream: Whether the cache holds a sequence of outputs.
 
     Returns:
         Dict: A dictionary used for generating cache keys.
@@ -248,6 +257,7 @@ def _parse_cache_key_dict(input_value: ModelRequest) -> Dict:
     return {
         "prompt": prompt,
         "model_name": input_value.model,
+        "stream": stream,
         "temperature": input_value.temperature,
         "max_new_tokens": input_value.max_new_tokens,
         # "top_p": input_value.get("top_p", "1.0"),
