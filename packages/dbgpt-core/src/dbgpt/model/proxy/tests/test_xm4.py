@@ -36,6 +36,30 @@ def test_new_client_uses_model_context(monkeypatch):
     assert captured["openai_kwargs"] == {"reasoning_effort": "max"}
 
 
+def test_new_client_merges_configured_openai_kwargs(monkeypatch):
+    from dbgpt.model.utils import chatgpt_utils
+
+    fake_client = MagicMock()
+    monkeypatch.setattr(
+        chatgpt_utils,
+        "_build_openai_client",
+        lambda init_params: ("openai", fake_client),
+    )
+    client = Xm4LLMClient.new_client(
+        Xm4DeployModelParameters(
+            name="gpt-6",
+            api_key="test-key",
+            reasoning_effort="max",
+            openai_kwargs={"stream_options": False},
+        )
+    )
+    payload = client._build_request(
+        ModelRequest(model="gpt-6", messages=[]), stream=True
+    )
+    assert payload["reasoning_effort"] == "max"
+    assert "stream_options" not in payload
+
+
 def test_unsupported_variant_rejected():
     with pytest.raises(ValueError, match="Unsupported XM4 reasoning variant"):
         Xm4LLMClient.new_client(

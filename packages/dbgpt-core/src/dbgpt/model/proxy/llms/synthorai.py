@@ -158,6 +158,7 @@ class SynthoraiLLMClient(OpenAILLMClient):
             proxy=model_params.http_proxy,
             model_alias=model_params.real_provider_model_name,
             context_length=model_params.context_length,
+            openai_kwargs=model_params.openai_kwargs,
         )
 
     @classmethod

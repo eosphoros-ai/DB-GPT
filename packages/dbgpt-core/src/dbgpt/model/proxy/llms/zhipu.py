@@ -124,6 +124,7 @@ class ZhipuLLMClient(OpenAILLMClient):
             model_alias=model_params.real_provider_model_name,
             context_length=model_params.context_length,
             executor=default_executor,
+            openai_kwargs=model_params.openai_kwargs,
         )
 
     @classmethod
