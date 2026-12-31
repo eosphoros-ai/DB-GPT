@@ -207,11 +207,17 @@ def describe_llms(
 ) -> Dict[str, Dict[str, Any]]:
     """Describe registered deployments without fetching upstream model catalogs."""
     deployments = {model_id: split_model_id(model_id) for model_id in model_ids}
-    info = {
-        instance.model_name.removesuffix("@llm"): instance.provider_info
-        for instance in instances
-        if instance.model_name.endswith("@llm") and instance.provider_info
-    }
+    # Management also lists offline workers. Only live deployments should
+    # disambiguate each other, and a stale replica must not override a live one.
+    live, offline = {}, {}
+    for instance in instances:
+        if not instance.model_name.endswith("@llm"):
+            continue
+        model_id = instance.model_name.removesuffix("@llm")
+        group = live if instance.healthy else offline
+        if instance.provider_info or model_id not in group:
+            group[model_id] = instance.provider_info or {}
+    info = {**offline, **live}
     labels = {}
     if any(
         provider and provider.startswith("custom/")
@@ -242,7 +248,8 @@ def describe_llms(
         }
         if label and provider and provider.startswith("proxy/"):
             result[model_id]["provider_name_is_custom"] = True
-        groups[(model, label or default)].append(model_id)
+        if model_id in live or model_id not in offline:
+            groups[(model, label or default)].append(model_id)
 
     # Add a hostname only when distinct deployments would look identical.
     for (_, label), ids in groups.items():

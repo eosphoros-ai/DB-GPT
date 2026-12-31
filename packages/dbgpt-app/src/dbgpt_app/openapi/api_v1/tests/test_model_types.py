@@ -77,8 +77,14 @@ async def test_model_types_distinguishes_providers_and_deduplicates_replicas(
     [
         ([""], ["one.example"], [None]),
         (["AntChat", "Poolab"], ["one.example", "two.example"], ["AntChat", "Poolab"]),
+        (
+            ["Shared"] * 2,
+            ["one.example", "two.example"],
+            ["Shared (one.example)", "Shared (two.example)"],
+        ),
         (["", ""], ["one.example", "two.example"], ["one.example", "two.example"]),
         (["", ""], ["one.example"] * 2, ["one.example 1", "one.example 2"]),
+        (["", ""], ["", ""], ["Gateway 1", "Gateway 2"]),
     ],
 )
 @pytest.mark.asyncio
@@ -88,6 +94,7 @@ async def test_gateway_labels_in_both_lists(names, hosts, expected):
             f"proxy/openai~gw{i}/org/shared@llm",
             "localhost",
             8000,
+            healthy=True,
             provider_info={"name": name, "host": host},
         )
         for i, (name, host) in enumerate(zip(names, hosts))
@@ -100,3 +107,46 @@ async def test_gateway_labels_in_both_lists(names, hosts, expected):
     cards = (await endpoints.model_list(controller)).data
     assert [card.provider_name for card in cards] == expected
     assert [card.model_name for card in cards] == [item["id"] for item in details]
+
+
+@pytest.mark.asyncio
+async def test_offline_instances_do_not_change_live_gateway_labels():
+    live = ModelInstance(
+        "proxy/openai~new/org/shared@llm",
+        "localhost",
+        8000,
+        healthy=True,
+        provider_info={"host": "live.example"},
+    )
+    offline = ModelInstance(
+        "proxy/openai~old/org/shared@llm",
+        "localhost",
+        8001,
+        healthy=False,
+        provider_info={"host": "old.example"},
+    )
+    controller = AsyncMock()
+    controller.get_all_instances.side_effect = [[live], [], [live, offline]]
+    details = (await api_v1.model_types(controller, details=True)).data
+    cards = (await endpoints.model_list(controller)).data
+    assert len(cards) == 2
+    assert cards[0].provider_name == details[0]["provider_name"] is None
+    assert cards[1].model == "org/shared"
+    assert not cards[1].healthy
+
+
+def test_offline_replica_cannot_override_a_live_gateway():
+    model_id = "proxy/openai~one/org/shared"
+    live = ModelInstance(f"{model_id}@llm", "localhost", 8000, healthy=True)
+    stale = ModelInstance(
+        f"{model_id}@llm",
+        "localhost",
+        8001,
+        healthy=False,
+        provider_info={"name": "Old name"},
+    )
+    for replicas in ([live, stale], [stale, live]):
+        assert (
+            endpoints.describe_llms([model_id], replicas)[model_id]["provider_name"]
+            is None
+        )

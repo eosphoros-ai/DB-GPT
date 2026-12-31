@@ -164,6 +164,7 @@ class EmbeddedModelRegistry(ModelRegistry):
         if exist_ins:
             ins = exist_ins[0]
             ins.healthy = False
+            ins.provider_info = None
             if ins.remove_from_registry:
                 self.registry[model_name].remove(ins)
 
@@ -177,6 +178,7 @@ class EmbeddedModelRegistry(ModelRegistry):
                         > timedelta(seconds=self.heartbeat_timeout_secs)
                     ):
                         instance.healthy = False
+                        instance.provider_info = None
             time.sleep(self.heartbeat_interval_secs)
 
     async def register_instance(self, instance: ModelInstance) -> bool:
@@ -210,6 +212,7 @@ class EmbeddedModelRegistry(ModelRegistry):
         if exist_ins:
             ins = exist_ins[0]
             ins.healthy = False
+            ins.provider_info = None
             if instance.remove_from_registry:
                 self.registry[model_name].remove(ins)
         return True
@@ -248,4 +251,6 @@ class EmbeddedModelRegistry(ModelRegistry):
         ins = exist_ins[0]
         ins.last_heartbeat = datetime.now()
         ins.healthy = True
+        if instance.provider_info is not None:
+            ins.provider_info = instance.provider_info
         return True
