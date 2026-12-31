@@ -89,6 +89,7 @@ file_oss = [
 file_s3 = [
     "boto3"
 ]
+memory_supermemory = ["supermemory>=5.0.1"]
 
 [tool.uv]
 managed = true

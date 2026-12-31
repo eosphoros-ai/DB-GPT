@@ -225,6 +225,7 @@ const sidebars = {
                 { type: "doc", id: "agents/modules/memory/short_term_memory" },
                 { type: "doc", id: "agents/modules/memory/long_term_memory" },
                 { type: "doc", id: "agents/modules/memory/hybrid_memory" },
+                { type: "doc", id: "agents/modules/memory/supermemory_memory" },
               ],
             },
             {
@@ -876,6 +877,7 @@ const sidebars = {
                 { type: "doc", id: "agents/modules/memory/short_term_memory" },
                 { type: "doc", id: "agents/modules/memory/long_term_memory" },
                 { type: "doc", id: "agents/modules/memory/hybrid_memory" },
+                { type: "doc", id: "agents/modules/memory/supermemory_memory" },
               ],
             },
             {
