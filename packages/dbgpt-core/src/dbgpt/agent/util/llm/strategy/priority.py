@@ -4,6 +4,8 @@ import json
 import logging
 from typing import List, Optional
 
+from dbgpt.model.model_id import resolve_model_id
+
 from ..llm import LLMStrategy, LLMStrategyType
 
 logger = logging.getLogger(__name__)
@@ -26,11 +28,15 @@ class LLMStrategyPriority(LLMStrategy):
             if not self._context:
                 raise ValueError("No context provided for priority strategy!")
             priority: List[str] = json.loads(self._context)
-            can_uses = self._excluded_models(all_models, excluded_models, priority)
-            if can_uses and len(can_uses) > 0:
-                return can_uses[0]
-            else:
-                raise ValueError("No model service available!")
+            for name in priority:
+                resolved = resolve_model_id(name, all_models)
+                if (
+                    resolved
+                    and resolved not in excluded_models
+                    and name not in excluded_models
+                ):
+                    return resolved
+            raise ValueError("No model service available!")
 
         except Exception as e:
             logger.error(f"{self.type} get next llm failed!{str(e)}")

@@ -1,3 +1,4 @@
+import { ModelLabel } from '@/components/chat/header/model-selector';
 import { AttachmentMessageGroup, legacyFilePathDisplayName, scheduledTaskFiles } from '@/modules/session-files';
 import {
   ArrowLeftOutlined,
@@ -235,7 +236,11 @@ function ScheduledTaskDetail() {
                 <div className='grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-4'>
                   <InfoField label={t('scheduled.detail.modelLabel')}>
                     <span className='text-[14px] text-gray-800 dark:text-gray-200'>
-                      {chatPayload?.model_name ?? t('scheduled.detail.modelDefault')}
+                      {chatPayload?.model_name ? (
+                        <ModelLabel model={chatPayload.model_name} />
+                      ) : (
+                        t('scheduled.detail.modelDefault')
+                      )}
                     </span>
                   </InfoField>
                   {ext.skill_id && (

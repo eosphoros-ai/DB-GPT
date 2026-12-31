@@ -1,12 +1,29 @@
+import i18n from '@/app/i18n';
 import { describe, expect, it } from 'vitest';
 import {
   describeModelConnectionFailure,
   describeModelRequestFailure,
   isModelConnectionFailure,
+  modelOption,
+  resolveModelValue,
   resolvePreferredModel,
 } from './model-runtime';
 
 describe('model runtime selection', () => {
+  it('shows localized and custom provider names while submitting deployment IDs', () => {
+    const t = i18n.getFixedT('zh');
+    const model = 'org/DeepSeek-V4.1-Flash-1214';
+    const options = [
+      modelOption({ id: `proxy/xm4/${model}`, model, provider: 'proxy/xm4', provider_name: 'XM4' }, t),
+      modelOption({ id: `custom/one/${model}`, model, provider: 'custom/one', provider_name: '内部网关' }, t),
+    ];
+    expect(options.map(o => o.label)).toEqual([`XM4 网关/${model}`, `内部网关/${model}`]);
+    expect(options.map(o => o.value)).toEqual([`proxy/xm4/${model}`, `custom/one/${model}`]);
+    expect(resolveModelValue(model, options)).toBe(model);
+    expect(resolveModelValue(model, options.slice(1))).toBe(`custom/one/${model}`);
+    expect(modelOption('org/legacy', t).label).toBe('org/legacy');
+  });
+
   it('keeps the explicit current model when the available list is reordered', () => {
     expect(resolvePreferredModel('deepseek-chat', 'deepseek-chat', ['qwen-plus', 'deepseek-chat'])).toBe(
       'deepseek-chat',

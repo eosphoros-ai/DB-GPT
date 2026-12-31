@@ -223,7 +223,8 @@ class Service(BaseService[ServeEntity, ServeRequest, ServerResponse]):
                         msg.get_view_markdown_text(file_serve.replace_uri)
                     ),
                     order=msg.round_index,
-                    model_name=self.config.default_model,
+                    model_name=msg.additional_kwargs.get("model_name")
+                    or self.config.default_model,
                     feedback=feedback,
                 )
             )

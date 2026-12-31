@@ -7,30 +7,31 @@ import React, { useContext, useMemo } from 'react';
 import { MobileChatContext } from '../';
 
 const ModelSelector: React.FC = () => {
-  const { modelList } = useContext(ChatContext);
+  const { modelOptions } = useContext(ChatContext);
   const { model, setModel } = useContext(MobileChatContext);
+  const selected = modelOptions.find(item => item.value === model);
 
   const items: MenuProps['items'] = useMemo(() => {
-    if (modelList.length > 0) {
-      return modelList.map(item => {
+    if (modelOptions.length > 0) {
+      return modelOptions.map(item => {
         return {
           label: (
             <div
               className='flex items-center gap-2'
               onClick={() => {
-                setModel(item);
+                setModel(item.value);
               }}
             >
-              <ModelIcon width={14} height={14} model={item} />
-              <span className='text-xs'>{item}</span>
+              <ModelIcon width={14} height={14} model={item.model} />
+              <span className='max-w-[72vw] break-all text-xs'>{item.label}</span>
             </div>
           ),
-          key: item,
+          key: item.value,
         };
       });
     }
     return [];
-  }, [modelList, setModel]);
+  }, [modelOptions, setModel]);
 
   return (
     <Dropdown
@@ -40,16 +41,16 @@ const ModelSelector: React.FC = () => {
       placement='top'
       trigger={['click']}
     >
-      <Popover content={model}>
+      <Popover content={selected?.label ?? model}>
         <div className='flex items-center gap-1 border rounded-xl bg-white dark:bg-black p-2 flex-shrink-0'>
-          <ModelIcon width={16} height={16} model={model} />
+          <ModelIcon width={16} height={16} model={selected?.model ?? model} />
           <span
             className='text-xs font-medium line-clamp-1'
             style={{
               maxWidth: 96,
             }}
           >
-            {model}
+            {selected?.label ?? model}
           </span>
           <SwapOutlined rotate={90} />
         </div>

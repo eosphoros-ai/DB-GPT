@@ -10,8 +10,17 @@ from typing import Dict, List, Tuple
 
 from dbgpt.component import BaseComponent, ComponentType, SystemApp
 from dbgpt.model.base import ModelInstance
+from dbgpt.model.model_id import resolve_llm_worker_key
 
 logger = logging.getLogger(__name__)
+
+
+def match_llm_instances(
+    name: str, instances: List[ModelInstance]
+) -> List[ModelInstance]:
+    """Match all replicas of one provider when resolving a legacy model name."""
+    key = resolve_llm_worker_key(name, (instance.model_name for instance in instances))
+    return [instance for instance in instances if instance.model_name == key]
 
 
 class ModelRegistry(BaseComponent, ABC):
@@ -58,14 +67,14 @@ class ModelRegistry(BaseComponent, ABC):
 
     @abstractmethod
     async def get_all_instances(
-        self, model_name: str, healthy_only: bool = False
+        self, model_name: str | None, healthy_only: bool = False
     ) -> List[ModelInstance]:
         """
         Fetch all instances of a given model. Optionally, fetch only the healthy
         instances.
 
         Args:
-        - model_name (str): Name of the model to fetch instances for.
+        - model_name: Name of the model, or None for all models.
         - healthy_only (bool, optional): If set to True, fetches only the healthy
             instances. Defaults to False.
 
@@ -75,9 +84,9 @@ class ModelRegistry(BaseComponent, ABC):
 
     @abstractmethod
     def sync_get_all_instances(
-        self, model_name: str, healthy_only: bool = False
+        self, model_name: str | None, healthy_only: bool = False
     ) -> List[ModelInstance]:
-        """Fetch all instances of a given model.
+        """Fetch instances of a given model, or all models if the name is None.
 
         Optionally, fetch only the healthy instances.
         """
@@ -205,14 +214,18 @@ class EmbeddedModelRegistry(ModelRegistry):
         return True
 
     async def get_all_instances(
-        self, model_name: str, healthy_only: bool = False
+        self, model_name: str | None, healthy_only: bool = False
     ) -> List[ModelInstance]:
         return self.sync_get_all_instances(model_name, healthy_only)
 
     def sync_get_all_instances(
-        self, model_name: str, healthy_only: bool = False
+        self, model_name: str | None, healthy_only: bool = False
     ) -> List[ModelInstance]:
-        instances = self.registry[model_name]
+        instances = (
+            self.registry[model_name]
+            if model_name is not None
+            else list(itertools.chain(*self.registry.values()))
+        )
         if healthy_only:
             instances = [ins for ins in instances if ins.healthy is True]
         return instances
@@ -220,11 +233,7 @@ class EmbeddedModelRegistry(ModelRegistry):
     async def get_all_model_instances(
         self, healthy_only: bool = False
     ) -> List[ModelInstance]:
-        logger.debug("Current registry metadata:\n{self.registry}")
-        instances = list(itertools.chain(*self.registry.values()))
-        if healthy_only:
-            instances = [ins for ins in instances if ins.healthy is True]
-        return instances
+        return self.sync_get_all_instances(None, healthy_only)
 
     async def send_heartbeat(self, instance: ModelInstance) -> bool:
         _, exist_ins = self._get_instances(

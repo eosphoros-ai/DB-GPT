@@ -33,8 +33,10 @@ class ServerResponse(BaseModel):
 class ModelResponse(BaseModel):
     """ModelRequest"""
 
-    """model_name: model_name"""
-    model_name: str = Field(description="Model name")
+    model_name: str = Field(description="Routing ID used for model operations")
+    model: Optional[str] = Field(None, description="Original deployment name")
+    provider: Optional[str] = Field(None, description="LLM provider ID")
+    provider_name: Optional[str] = Field(None, description="LLM provider display name")
     """model_type: model_type"""
     # model_type: str = None
     worker_type: str = Field(description="Worker type")

@@ -3745,6 +3745,7 @@ async def _react_agent_stream_impl(
     storage_conv = StorageConversation(
         conv_uid=conv_id,
         chat_mode=dialogue.chat_mode or "chat_react_agent",
+        model_name=dialogue.model_name,
         user_name=dialogue.user_name,
         sys_code=dialogue.sys_code,
         summary=dialogue.user_input,

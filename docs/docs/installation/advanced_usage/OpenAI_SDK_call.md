@@ -31,6 +31,17 @@ curl http://127.0.0.1:8100/api/v1/models \
 -H "Content-Type: application/json"
 ```
 
+Use the full `id` returned by the list as the chat request's `model`. For example,
+`proxy/xm4/DeepSeek-V4.1-Flash-1214` and `custom/team/DeepSeek-V4.1-Flash-1214`
+select different providers. Replicas of the same provider and model share one
+entry. A legacy name works when it identifies a single deployment. If several
+providers serve that name, choose one of the returned IDs.
+
+The DB-GPT web server also exposes `GET /api/v1/model/types` for a list of LLM
+IDs. Add `?details=true` to get `id`, `model`, `provider` and `provider_name` for
+each entry. Use the provider's display name and the original model name in the
+selector and save the ID for subsequent requests.
+
 :::tip
 Chat
 :::

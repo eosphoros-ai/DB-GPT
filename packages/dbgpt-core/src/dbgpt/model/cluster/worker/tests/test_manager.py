@@ -6,6 +6,7 @@ import pytest
 from dbgpt.model.adapter.hf_adapter import HFLLMDeployModelParameters
 from dbgpt.model.base import WorkerApplyType
 from dbgpt.model.cluster.base import WorkerApplyRequest, WorkerStartupRequest
+from dbgpt.model.cluster.client import DefaultLLMClient
 from dbgpt.model.cluster.manager_base import WorkerRunData
 from dbgpt.model.cluster.tests.conftest import (  # noqa
     _create_workers,
@@ -17,7 +18,13 @@ from dbgpt.model.cluster.tests.conftest import (  # noqa
 )
 from dbgpt.model.cluster.worker.manager import LocalWorkerManager, _build_worker  # noqa
 from dbgpt.model.cluster.worker_base import ModelWorker
-from dbgpt.model.parameter import ModelWorkerParameters, WorkerType
+from dbgpt.model.parameter import (
+    ModelsDeployParameters,
+    ModelWorkerParameters,
+    WorkerType,
+)
+from dbgpt.model.proxy.llms.chatgpt import OpenAICompatibleDeployModelParameters
+from dbgpt.model.proxy.llms.xm4 import Xm4DeployModelParameters
 
 _TEST_MODEL_NAME = "vicuna-13b-v1.5"
 _TEST_MODEL_PATH = "/app/models/vicuna-13b-v1.5"
@@ -88,7 +95,7 @@ async def test_add_worker(
     assert manager.add_worker(worker, worker_param, deploy_params)
     # Add again
     assert manager.add_worker(worker, worker_param, deploy_params) is False
-    key = manager._worker_key(worker_param.worker_type, deploy_params.name)
+    key = f"hf/{_TEST_MODEL_NAME}@llm"
     assert len(manager.workers) == 1
     assert len(manager.workers[key]) == 1
     assert manager.workers[key][0].worker == worker
@@ -111,6 +118,52 @@ async def test_add_worker(
         is False
     )
     assert len(manager.workers) == 2
+
+
+def test_default_model_disambiguates_duplicate_names_in_config():
+    first = Xm4DeployModelParameters(name="shared", api_key="test-key")
+    second = OpenAICompatibleDeployModelParameters(name="shared", api_key="test-key")
+    assert ModelsDeployParameters(llms=[first]).default_llm == "shared"
+    config = ModelsDeployParameters(llms=[first, second])
+    assert config.default_llm == "proxy/xm4/shared"
+
+
+@pytest.mark.asyncio
+async def test_same_model_routes_and_stops_by_provider(manager, worker_param):
+    name = "org/DeepSeek-V4.1-Flash-1214"
+    workers = _create_workers(2)
+    for (worker, _, _), params_cls in zip(
+        workers, (Xm4DeployModelParameters, OpenAICompatibleDeployModelParameters)
+    ):
+        params = params_cls(name=name, api_key="test-key")
+        worker.model_parameters = params
+        worker.generate = lambda data, p=params: (p.provider, data["model"])
+        worker.generate_stream = lambda data, w=worker: iter([w.generate(data)])
+        assert manager.add_worker(worker, worker_param, params)
+
+    client = DefaultLLMClient(manager)
+    assert await client.list_model_names() == [
+        f"proxy/openai/{name}",
+        f"proxy/xm4/{name}",
+    ]
+    assert [m.model for m in await client.models()] == await client.list_model_names()
+    with pytest.raises(ValueError, match="Ambiguous"):
+        await manager.get_model_instances("llm", name)
+    for provider in ("proxy/openai", "proxy/xm4"):
+        request = {"model": f"{provider}/{name}"}
+        assert await manager.generate(request) == (provider, name)
+        stream = manager.generate_stream(request)
+        assert [item async for item in stream] == [(provider, name)]
+        assert request["model"] == f"{provider}/{name}"
+
+    await manager.model_shutdown(
+        WorkerStartupRequest(
+            host="", port=0, model=f"proxy/openai/{name}", worker_type="llm", params={}
+        )
+    )
+    assert await client.list_model_names() == [f"proxy/xm4/{name}"]
+    assert await manager.generate({"model": name}) == ("proxy/xm4", name)
+    assert not await manager.get_model_instances("llm", f"proxy/openai/{name}")
 
 
 @pytest.mark.asyncio

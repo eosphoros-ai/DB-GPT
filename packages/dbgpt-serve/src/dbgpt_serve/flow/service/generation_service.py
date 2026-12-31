@@ -19,6 +19,7 @@ from fastapi import HTTPException
 from sqlalchemy import Column, Integer, String, Text
 
 from dbgpt._private.pydantic import BaseModel, ConfigDict, Field
+from dbgpt.model.model_id import resolve_model_id, split_model_id
 from dbgpt.storage.metadata import Model, db
 
 logger = logging.getLogger(__name__)
@@ -772,6 +773,7 @@ class GenerationService:
         client = DefaultLLMClient(
             WorkerManagerFactory.get_instance(self.system_app).create()
         )
+        supports_tools = not split_model_id(model)[1].startswith("deepseek-r1")
         output = await client.generate(
             ModelRequest.build_request(
                 model,
@@ -794,13 +796,13 @@ class GenerationService:
                         },
                     }
                 ]
-                if not model.startswith("deepseek-r1")
+                if supports_tools
                 else None,
                 tool_choice={
                     "type": "function",
                     "function": {"name": "emit_generation_result"},
                 }
-                if not model.startswith("deepseek-r1")
+                if supports_tools
                 else None,
             )
         )
@@ -821,8 +823,12 @@ class GenerationService:
         try:
             async with generation_budget(180):
                 catalog = await self.catalog()
-                model = request.model or next(iter(catalog["models"]), None)
-                if model not in catalog["models"]:
+                model = (
+                    resolve_model_id(request.model, catalog["models"])
+                    if request.model
+                    else next(iter(catalog["models"]), None)
+                )
+                if not model:
                     raise ValueError("请选择已启用的生成模型")
                 check_model_context(base["snapshot"])
                 context = {

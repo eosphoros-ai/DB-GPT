@@ -95,3 +95,11 @@ class WorkerStartupRequest(BaseModel):
     user_name: Optional[str] = Field(
         None, description="The user name for the worker, used for authentication"
     )
+
+    @property
+    def deploy_params(self) -> Dict:
+        """Keep the custom provider ID for routing and use its OpenAI adapter."""
+        provider = self.params.get("provider") or ""
+        if self.worker_type == WorkerType.LLM and provider.startswith("custom/"):
+            return {**self.params, "provider": "proxy/openai"}
+        return self.params

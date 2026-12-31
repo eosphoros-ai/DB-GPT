@@ -301,7 +301,7 @@ class StorageModelRegistry(ModelRegistry):
         return True
 
     async def get_all_instances(
-        self, model_name: str, healthy_only: bool = False
+        self, model_name: Optional[str], healthy_only: bool = False
     ) -> List[ModelInstance]:
         """Get all instances of a model(Async).
 
@@ -314,7 +314,7 @@ class StorageModelRegistry(ModelRegistry):
         )
 
     def sync_get_all_instances(
-        self, model_name: str, healthy_only: bool = False
+        self, model_name: Optional[str], healthy_only: bool = False
     ) -> List[ModelInstance]:
         """Get all instances of a model.
 
@@ -325,8 +325,9 @@ class StorageModelRegistry(ModelRegistry):
         Returns:
             List[ModelInstance]: The list of instances.
         """
+        conditions = {"model_name": model_name} if model_name is not None else {}
         instances = self._storage.query(
-            QuerySpec(conditions={"model_name": model_name}), ModelInstanceStorageItem
+            QuerySpec(conditions=conditions), ModelInstanceStorageItem
         )
         if healthy_only:
             instances = [ins for ins in instances if ins.healthy is True]
@@ -343,17 +344,7 @@ class StorageModelRegistry(ModelRegistry):
         Returns:
             List[ModelInstance]: The list of instances.
         """
-        all_instances = await blocking_func_to_async(
-            self._executor,
-            self._storage.query,
-            QuerySpec(conditions={}),
-            ModelInstanceStorageItem,
-        )
-        if healthy_only:
-            all_instances = [ins for ins in all_instances if ins.healthy is True]
-        return [
-            ModelInstanceStorageItem.to_model_instance(ins) for ins in all_instances
-        ]
+        return await self.get_all_instances(None, healthy_only)
 
     async def send_heartbeat(self, instance: ModelInstance) -> bool:
         """Receive heartbeat from model instance.

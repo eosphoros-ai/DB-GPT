@@ -31,6 +31,15 @@ curl http://127.0.0.1:8100/api/v1/models \
 -H "Content-Type: application/json"
 ```
 
+调用聊天接口时，将模型列表返回的完整 `id` 传给 `model`。例如，
+`proxy/xm4/DeepSeek-V4.1-Flash-1214` 和 `custom/team/DeepSeek-V4.1-Flash-1214`
+指向不同的供应商。同一供应商的同一模型有多个实例时，列表只显示一项。
+旧版模型名能唯一匹配时仍可使用，遇到重名时须选择完整 ID。
+
+DB-GPT Web 服务的 `GET /api/v1/model/types` 返回可用的大语言模型 ID 列表。
+加上 `?details=true` 后，每项包含 `id`、`model`、`provider` 和 `provider_name`。
+前端用供应商显示名和原始模型名展示选项，保存并提交完整 ID。
+
 :::tip
 Chat
 :::

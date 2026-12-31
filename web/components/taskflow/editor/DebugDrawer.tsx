@@ -1,5 +1,5 @@
 import { ChatContext } from '@/app/chat-context';
-import { renderModelIcon } from '@/components/chat/header/model-selector';
+import { useModelSelectOptions } from '@/components/chat/header/model-selector';
 import TaskflowAgentTrace from '@/new-components/chat/content/TaskflowAgentTrace';
 import MarkdownContext from '@/new-components/common/MarkdownContext';
 import type { ITaskflowNode, ITaskflowStepMarker } from '@/types/taskflow';
@@ -28,7 +28,7 @@ const DebugDrawer: React.FC<{
   onRunComplete?: () => void;
 }> = ({ open, onClose, buildPayload, dslNodes, prepareRun, onRunComplete }) => {
   const { t } = useTranslation();
-  const { model, modelList } = useContext(ChatContext);
+  const { model } = useContext(ChatContext);
   // Debug-local model selection: defaults to the globally selected model but
   // can be overridden per debug run without changing the global choice.
   const [debugModel, setDebugModel] = useState<string>(model);
@@ -36,20 +36,7 @@ const DebugDrawer: React.FC<{
     if (model && model !== debugModel) setDebugModel(model);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model]);
-  const modelOptions = useMemo(
-    () =>
-      (modelList ?? []).map(item => ({
-        value: item,
-        title: item,
-        label: (
-          <div className='flex items-center min-w-0'>
-            <span className='flex flex-none'>{renderModelIcon(item)}</span>
-            <span className='ml-2 truncate'>{item}</span>
-          </div>
-        ),
-      })),
-    [modelList],
-  );
+  const modelOptions = useModelSelectOptions();
   const [question, setQuestion] = useState('');
   const [running, setRunning] = useState(false);
   const [answer, setAnswer] = useState('');

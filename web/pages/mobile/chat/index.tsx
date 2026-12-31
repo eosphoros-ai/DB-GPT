@@ -1,6 +1,7 @@
 import { ChatContext } from '@/app/chat-context';
 import { apiInterceptors, getAppInfo, getChatHistory, getDialogueList, postChatModeParamsList } from '@/client/api';
 import useUser from '@/hooks/use-user';
+import { resolveModelValue } from '@/lib/model-runtime';
 import { IApp } from '@/types/app';
 import { ChatHistoryResponse } from '@/types/chat';
 import { getUserId } from '@/utils';
@@ -74,10 +75,11 @@ const MobileChat: React.FC = () => {
   const chatScene = searchParams?.get('chat_scene') ?? '';
   const appCode = searchParams?.get('app_code') ?? '';
   // 模型列表
-  const { modelList } = useContext(ChatContext);
+  const { modelList, modelOptions } = useContext(ChatContext);
 
   const [history, setHistory] = useState<ChatHistoryResponse>([]);
-  const [model, setModel] = useState<string>('');
+  const [selectedModel, setModel] = useState('');
+  const model = resolveModelValue(selectedModel, modelOptions);
   const [temperature, setTemperature] = useState<number>(0.5);
   const [resource, setResource] = useState<any>(null);
   const scrollViewRef = useRef<HTMLDivElement>(null);

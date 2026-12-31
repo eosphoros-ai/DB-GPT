@@ -15,6 +15,7 @@ from jinja2.sandbox import SandboxedEnvironment
 
 from dbgpt._private.pydantic import ConfigDict, Field
 from dbgpt.core import LLMClient, ModelMessageRoleType, PromptTemplate
+from dbgpt.model.model_id import resolve_model_id, split_model_id
 from dbgpt.util.error_types import LLMChatError
 from dbgpt.util.executor_utils import blocking_func_to_async
 from dbgpt.util.tracer import SpanType, root_tracer
@@ -1280,10 +1281,14 @@ class ConversableAgent(Role, Agent):
         can_uses = []
         if order_llms and len(order_llms) > 0:
             for llm_name in order_llms:
-                if llm_name in all_models and (
-                    not excluded_models or llm_name not in excluded_models
+                resolved = resolve_model_id(llm_name, all_models)
+                if (
+                    resolved
+                    and resolved not in excluded_models
+                    and llm_name not in excluded_models
                 ):
-                    can_uses.append(llm_name)
+                    can_uses.append(resolved)
+                    break
         else:
             for llm_name in all_models:
                 if not excluded_models or llm_name not in excluded_models:
@@ -1332,18 +1337,16 @@ class ConversableAgent(Role, Agent):
         try:
             all_model_names = await self.not_null_llm_client.list_model_names()
             # TODO Currently only two strategies, priority and default, are implemented.
+            priority: List[str] = []
             if self.not_null_llm_config.llm_strategy == LLMStrategyType.Priority:
-                priority: List[str] = []
                 strategy_context = self.not_null_llm_config.strategy_context
                 if strategy_context is not None:
                     priority = json.loads(strategy_context)  # type: ignore
-                can_uses = self._excluded_models(
-                    all_model_names, priority, excluded_models
-                )
-            else:
-                can_uses = self._excluded_models(all_model_names, None, excluded_models)
-            if can_uses and len(can_uses) > 0:
+            can_uses = self._excluded_models(all_model_names, priority, excluded_models)
+            if can_uses:
                 return can_uses[0]
+            if any(split_model_id(name)[0] for name in priority):
+                raise ValueError(f"Requested model deployment unavailable: {priority}")
             # A client can retain a model name that was removed from the
             # server configuration.  Do not fall back to the historical
             # hard-coded ``deepseek-chat`` name: it may not exist either.
@@ -1354,9 +1357,7 @@ class ConversableAgent(Role, Agent):
             if fallback_models:
                 logger.warning(
                     "Requested LLM priority %s is unavailable; falling back to %s",
-                    priority
-                    if self.not_null_llm_config.llm_strategy == LLMStrategyType.Priority
-                    else None,
+                    priority,
                     fallback_models[0],
                 )
                 return fallback_models[0]

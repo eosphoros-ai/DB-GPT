@@ -3,13 +3,18 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from dbgpt.component import SystemApp
+from dbgpt.model.base import ModelInstance
 from dbgpt.model.cluster.apiserver.api import (
+    APIServer,
+    APIServerException,
     ModelList,
     api_settings,
     initialize_apiserver,
 )
+from dbgpt.model.cluster.registry import EmbeddedModelRegistry
 from dbgpt.model.cluster.tests.conftest import _new_cluster
 from dbgpt.model.cluster.worker.manager import _DefaultWorkerManagerFactory
+from dbgpt.model.cluster.worker.remote_manager import RemoteWorkerManager
 from dbgpt.model.parameter import ModelAPIServerParameters
 from dbgpt.util.fastapi import create_app
 from dbgpt.util.openai_utils import chat_completion, chat_completion_stream
@@ -59,6 +64,36 @@ async def client(request, system_app: SystemApp):
             system_app.register_instance(model_registry)
             initialize_apiserver(api_params, None, None, app, system_app)
             yield client
+
+
+@pytest.mark.asyncio
+async def test_provider_model_discovery_and_legacy_routing(system_app):
+    registry = EmbeddedModelRegistry()
+    system_app.register_instance(registry)
+    server = APIServer(system_app)
+    remote = RemoteWorkerManager(registry)
+    for port in (8001, 8002):
+        await registry.register_instance(
+            ModelInstance("proxy/xm4/shared@llm", "localhost", port)
+        )
+    assert len(await server.get_model_instances_or_raise("shared")) == 2
+    assert len(await remote.get_model_instances("llm", "shared")) == 2
+    assert len(remote.sync_get_model_instances("llm", "shared")) == 2
+    await registry.register_instance(
+        ModelInstance("custom/other/shared@llm", "localhost", 8003)
+    )
+    models = await server.get_available_models()
+    assert [(m.id, m.owned_by) for m in models.data] == [
+        ("custom/other/shared", "custom/other"),
+        ("proxy/xm4/shared", "proxy/xm4"),
+    ]
+    with pytest.raises(APIServerException) as error:
+        await server.get_model_instances_or_raise("shared")
+    assert "Ambiguous" in error.value.message
+    with pytest.raises(ValueError, match="Ambiguous"):
+        await remote.get_model_instances("llm", "shared")
+    worker = await remote.select_one_instance("llm", "custom/other/shared")
+    assert worker.port == 8003
 
 
 @pytest.mark.asyncio

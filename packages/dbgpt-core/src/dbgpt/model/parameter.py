@@ -11,6 +11,7 @@ from dbgpt.core.interface.parameter import (
     RerankerDeployModelParameters,
 )
 from dbgpt.datasource.parameter import BaseDatasourceParameters
+from dbgpt.model.model_id import qualify_model_id
 from dbgpt.util.configure.manager import RegisterParameters
 from dbgpt.util.i18n_utils import _
 from dbgpt.util.parameter_utils import BaseParameters
@@ -289,6 +290,8 @@ class ModelsDeployParameters(BaseParameters):
             rerankers.append(reranker.name)
         if not self.default_llm and llms:
             self.default_llm = llms[0]
+            if llms.count(llms[0]) > 1:
+                self.default_llm = qualify_model_id(self.llms[0].provider, llms[0])
         if not self.default_embedding and embeds:
             self.default_embedding = embeds[0]
         if not self.default_reranker and rerankers:

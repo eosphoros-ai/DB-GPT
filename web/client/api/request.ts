@@ -57,6 +57,7 @@ import {
   ProviderConfig,
   StartModelParams,
   SupportModel,
+  UsableModel,
 } from '@/types/model';
 import { AxiosRequestConfig } from 'axios';
 import { DELETE, GET, POST, PUT } from '.';
@@ -123,7 +124,7 @@ export const getDialogueListPaged = (
   );
 };
 export const getUsableModels = () => {
-  return GET<null, Array<string>>('/api/v1/model/types');
+  return GET<null, Array<UsableModel | string>>('/api/v1/model/types?details=true');
 };
 export const postChatModeParamsList = (chatMode: string) => {
   return POST<null, IDB[]>(`/api/v1/chat/mode/params/list?chat_mode=${chatMode}`);

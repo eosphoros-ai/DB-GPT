@@ -1,9 +1,8 @@
-import { ChatContext } from '@/app/chat-context';
-import { renderModelIcon } from '@/components/chat/header/model-selector';
+import { useModelSelectOptions } from '@/components/chat/header/model-selector';
 import { useScheduledTask } from '@/hooks/use-scheduled-task';
 import type { TaskResponse } from '@/types/scheduled-task';
 import { Button, Drawer, Form, Input, Select, Space, message } from 'antd';
-import React, { useContext, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import CronInput from './CronInput';
 import DashboardTaskContext from './DashboardTaskContext';
@@ -22,7 +21,7 @@ const EditScheduledTaskDrawer: React.FC<EditScheduledTaskDrawerProps> = ({ open,
   const [form] = Form.useForm();
   const [submitting, setSubmitting] = useState(false);
   const { updateTask } = useScheduledTask();
-  const { modelList } = useContext(ChatContext);
+  const modelOptions = useModelSelectOptions();
   const chatPayload = task?.task_type === 'chat_replay' ? task.payload : null;
 
   // 当 task 变化时同步表单和 cron
@@ -132,15 +131,7 @@ const EditScheduledTaskDrawer: React.FC<EditScheduledTaskDrawerProps> = ({ open,
                 allowClear
                 placeholder={t('scheduled.edit.modelPlaceholder')}
                 popupMatchSelectWidth={false}
-                options={(modelList ?? []).map(item => ({
-                  value: item,
-                  label: (
-                    <div className='flex items-center'>
-                      {renderModelIcon(item)}
-                      <span className='ml-2'>{item}</span>
-                    </div>
-                  ),
-                }))}
+                options={modelOptions}
               />
             </Form.Item>
           </>

@@ -78,6 +78,7 @@ class Serve(BaseServe):
         from .models.model_adapter import (
             ModelProviderConfigAdapter,
             ModelStorageAdapter,
+            restore_custom_provider_ids,
         )
         from .models.models import ModelProviderConfigEntity, ServeEntity
 
@@ -86,6 +87,14 @@ class Serve(BaseServe):
         if self.config.model_storage == "memory":
             self._model_storage = InMemoryStorage(serializer)
         elif self.config.model_storage == "database" or not self.config.model_storage:
+            try:
+                with self._db_manager.session() as session:
+                    restore_custom_provider_ids(session)
+            except Exception as exc:
+                logger.warning(
+                    "Could not restore legacy custom LLM provider IDs (%s)",
+                    type(exc).__name__,
+                )
             self._model_storage = SQLAlchemyStorage(
                 self._db_manager,
                 ServeEntity,
