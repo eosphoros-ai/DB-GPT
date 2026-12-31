@@ -101,3 +101,9 @@ def test_separator_text_splitter_enable_merge() -> None:
         separator="|", enable_merge=True, chunk_size=5, chunk_overlap=0
     )
     assert splitter.split_text("ab|cd|ef|gh") == ["ab|cd", "ef|gh"]
+
+
+def test_separator_text_splitter_empty_separator() -> None:
+    """An empty separator splits into characters, as with enable_merge=True."""
+    splitter = SeparatorTextSplitter(separator="")
+    assert splitter.split_text("abc") == ["a", "b", "c"]
