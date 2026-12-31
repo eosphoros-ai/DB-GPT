@@ -37,13 +37,15 @@ def test_new_client_uses_model_context(monkeypatch):
 
 
 def test_new_client_merges_configured_openai_kwargs(monkeypatch):
-    captured = {}
+    from dbgpt.model.utils import chatgpt_utils
 
-    def fake_init(self, **kwargs):
-        captured.update(kwargs)
-
-    monkeypatch.setattr(Xm4LLMClient, "__init__", fake_init)
-    Xm4LLMClient.new_client(
+    fake_client = MagicMock()
+    monkeypatch.setattr(
+        chatgpt_utils,
+        "_build_openai_client",
+        lambda init_params: ("openai", fake_client),
+    )
+    client = Xm4LLMClient.new_client(
         Xm4DeployModelParameters(
             name="gpt-6",
             api_key="test-key",
@@ -51,21 +53,10 @@ def test_new_client_merges_configured_openai_kwargs(monkeypatch):
             openai_kwargs={"stream_options": False},
         )
     )
-    assert captured["openai_kwargs"] == {
-        "stream_options": False,
-        "reasoning_effort": "max",
-    }
-
-
-def test_new_client_stream_options_opt_out_applies_to_payload():
-    client = Xm4LLMClient.new_client(
-        Xm4DeployModelParameters(
-            name="gpt-6",
-            api_key="test-key",
-            openai_kwargs={"stream_options": False},
-        )
+    payload = client._build_request(
+        ModelRequest(model="gpt-6", messages=[]), stream=True
     )
-    payload = client._build_request(ModelRequest(model="gpt-6", messages=[]), stream=True)
+    assert payload["reasoning_effort"] == "max"
     assert "stream_options" not in payload
 
 
