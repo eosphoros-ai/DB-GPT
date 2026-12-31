@@ -1,5 +1,6 @@
+import asyncio
 from dataclasses import replace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -117,3 +118,36 @@ async def test_restart_configured_gateway_preserves_route_without_storing_keys(
     restarted = await manager.select_one_instance("llm", config.default_llm)
     assert restarted.model_params.api_base == "https://one.example/v1"
     storage.save_or_update.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_late_heartbeat_cannot_reactivate_stopped_gateway():
+    started, release = asyncio.Event(), asyncio.Event()
+    events = []
+
+    async def heartbeat(data):
+        started.set()
+        await release.wait()
+        events.append("heartbeat")
+
+    async def deregister(data):
+        events.append("deregister")
+
+    manager = LocalWorkerManager(
+        register_func=AsyncMock(),
+        deregister_func=deregister,
+        send_heartbeat_func=heartbeat,
+    )
+    params = _config("https://one.example/v1").llms[0]
+    manager.add_worker(_create_workers(1)[0][0], _new_worker_params(), params)
+    await manager._start_all_worker(None)
+    await asyncio.wait_for(started.wait(), timeout=2)
+    instance = await manager.select_one_instance("llm", params.name)
+    request = WorkerStartupRequest(
+        host="", port=0, worker_type="llm", model=params.name, params={}
+    )
+    stopping = asyncio.create_task(manager.model_shutdown(request))
+    await asyncio.wait_for(instance.stop_event.wait(), timeout=2)
+    release.set()
+    await asyncio.wait_for(stopping, timeout=2)
+    assert events == ["heartbeat", "deregister"]

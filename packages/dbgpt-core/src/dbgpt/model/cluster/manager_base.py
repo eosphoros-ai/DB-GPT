@@ -1,6 +1,5 @@
 import asyncio
 from abc import ABC, abstractmethod
-from concurrent.futures import Future
 from dataclasses import dataclass
 from datetime import datetime
 from typing import AsyncIterator, Callable, Dict, List, Optional
@@ -27,7 +26,7 @@ class WorkerRunData:
     stop_event: asyncio.Event
     semaphore: asyncio.Semaphore = None
     command_args: List[str] = None
-    _heartbeat_future: Optional[Future] = None
+    _heartbeat_future: Optional[asyncio.Task[None]] = None
     _last_heartbeat: Optional[datetime] = None
     # Remove from the registry, Just for stop worker
     remove_from_registry: bool = False

@@ -89,8 +89,20 @@ async def _async_heartbeat_sender(
             await send_heartbeat_func(worker_run_data)
         except Exception as e:
             logger.warning(f"Send heartbeat func error: {str(e)}")
-        finally:
-            await asyncio.sleep(heartbeat_interval)
+        try:
+            await asyncio.wait_for(
+                worker_run_data.stop_event.wait(), heartbeat_interval
+            )
+        except asyncio.TimeoutError:
+            continue
+
+
+async def _stop_heartbeat(data: WorkerRunData) -> None:
+    """Drain any in-flight heartbeat before deregistration can mark a worker offline."""
+    data.stop_event.set()
+    if data._heartbeat_future is not None:
+        await data._heartbeat_future
+        data._heartbeat_future = None
 
 
 class LocalWorkerManager(WorkerManager):
@@ -156,6 +168,7 @@ class LocalWorkerManager(WorkerManager):
         return await loop.run_in_executor(self.executor, func, *args)
 
     async def start(self):
+        self.run_data.stop_event.clear()
         if len(self.workers) > 0:
             out = await self._start_all_worker(apply_req=None)
             if not out.success:
@@ -163,7 +176,7 @@ class LocalWorkerManager(WorkerManager):
         if self.register_func:
             await self.register_func(self.run_data)
         if self.send_heartbeat_func:
-            asyncio.create_task(
+            self.run_data._heartbeat_future = asyncio.create_task(
                 _async_heartbeat_sender(self.run_data, 20, self.send_heartbeat_func)
             )
         if self.model_storage:
@@ -195,7 +208,7 @@ class LocalWorkerManager(WorkerManager):
     async def stop(self, ignore_exception: bool = False):
         if not self.run_data.stop_event.is_set():
             logger.info("Stop all workers")
-            self.run_data.stop_event.clear()
+            await _stop_heartbeat(self.run_data)
             stop_tasks = []
             stop_tasks.append(
                 self._stop_all_worker(apply_req=None, ignore_exception=ignore_exception)
@@ -710,7 +723,7 @@ class LocalWorkerManager(WorkerManager):
                             worker_run_data.worker_params.send_heartbeat
                             and self.send_heartbeat_func
                         ):
-                            asyncio.create_task(
+                            worker_run_data._heartbeat_future = asyncio.create_task(
                                 _async_heartbeat_sender(
                                     worker_run_data,
                                     worker_run_data.worker_params.heartbeat_interval,
@@ -759,12 +772,7 @@ class LocalWorkerManager(WorkerManager):
             out = WorkerApplyOutput("")
             try:
                 await self.run_blocking_func(worker_run_data.worker.stop)
-                # Set stop event
-                worker_run_data.stop_event.set()
-                if worker_run_data._heartbeat_future:
-                    # Wait thread finish
-                    worker_run_data._heartbeat_future.result()
-                    worker_run_data._heartbeat_future = None
+                await _stop_heartbeat(worker_run_data)
                 if (
                     worker_run_data.worker_params.register
                     and self.register_func
