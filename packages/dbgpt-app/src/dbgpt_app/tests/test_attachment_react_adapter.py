@@ -1276,3 +1276,24 @@ async def test_chat_knowledge_agent_closes_attachments_exactly_once_when_stream_
     assert isinstance(response, real_streaming_response)
     assert attempts["count"] == 2
     assert closable.closed == 1
+
+
+@pytest.mark.parametrize(
+    ("size", "expected"),
+    [
+        (0, "0 B"),
+        (1023, "1023 B"),
+        (1024, "1 KB"),
+        (1536, "1.5 KB"),
+        (1048524, "1023.9 KB"),
+        (1048525, "1 MB"),
+        (1048575, "1 MB"),
+        (1048576, "1 MB"),
+        (1073741823, "1 GB"),
+        (5 * 1024**4, "5120 GB"),
+    ],
+)
+def test_format_size_picks_the_unit_after_rounding(size, expected):
+    from dbgpt_app.openapi.api_v1.attachment_react_adapter import _format_size
+
+    assert _format_size(size) == expected

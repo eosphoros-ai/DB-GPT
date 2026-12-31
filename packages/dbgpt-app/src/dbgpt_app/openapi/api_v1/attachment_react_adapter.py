@@ -207,8 +207,9 @@ def _format_size(size: int) -> str:
     value = float(size)
     for unit in ("KB", "MB", "GB"):
         value /= 1024
-        if value < 1024 or unit == "GB":
-            text = f"{value:.1f}"
+        text = f"{value:.1f}"
+        # Compare the rounded text, so 1048575 bytes shows "1 MB" and not "1024 KB".
+        if float(text) < 1024 or unit == "GB":
             if text.endswith(".0"):
                 text = text[:-2]
             return f"{text} {unit}"
