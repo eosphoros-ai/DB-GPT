@@ -84,6 +84,7 @@ class ModelInstanceStorageItem(StorageItem):
     enabled: Optional[bool] = True
     prompt_template: Optional[str] = None
     last_heartbeat: Optional[datetime] = None
+    provider_info: Optional[Dict[str, str]] = None
     _identifier: ModelInstanceIdentifier = field(init=False)
 
     def __post_init__(self):
@@ -118,6 +119,7 @@ class ModelInstanceStorageItem(StorageItem):
             "healthy": self.healthy,
             "enabled": self.enabled,
             "prompt_template": self.prompt_template,
+            "provider_info": self.provider_info,
             "last_heartbeat": last_heartbeat,
         }
 
@@ -131,6 +133,7 @@ class ModelInstanceStorageItem(StorageItem):
         self.healthy = item.healthy
         self.enabled = item.enabled
         self.prompt_template = item.prompt_template
+        self.provider_info = item.provider_info
         self.last_heartbeat = item.last_heartbeat
 
     @classmethod
@@ -144,6 +147,7 @@ class ModelInstanceStorageItem(StorageItem):
             healthy=instance.healthy,
             enabled=instance.enabled,
             prompt_template=instance.prompt_template,
+            provider_info=instance.provider_info,
             last_heartbeat=instance.last_heartbeat,
         )
 
@@ -158,6 +162,7 @@ class ModelInstanceStorageItem(StorageItem):
             healthy=item.healthy,
             enabled=item.enabled,
             prompt_template=item.prompt_template,
+            provider_info=item.provider_info,
             last_heartbeat=item.last_heartbeat,
         )
 
@@ -193,7 +198,11 @@ class StorageModelRegistry(ModelRegistry):
         from dbgpt.storage.metadata.db_storage import SQLAlchemyStorage
         from dbgpt.util.serialization.json_serialization import JsonSerializer
 
-        from .db_storage import ModelInstanceEntity, ModelInstanceItemAdapter
+        from .db_storage import (
+            ModelInstanceEntity,
+            ModelInstanceItemAdapter,
+            ensure_provider_info_column,
+        )
 
         if engine_args is None:
             engine_args = {
@@ -207,6 +216,7 @@ class StorageModelRegistry(ModelRegistry):
         db: DatabaseManager = initialize_db(
             db_url, db_name, engine_args, try_to_create_db=try_to_create_db
         )
+        ensure_provider_info_column(db.engine)
         storage_adapter = ModelInstanceItemAdapter()
         serializer = JsonSerializer()
         storage = SQLAlchemyStorage(
@@ -260,6 +270,7 @@ class StorageModelRegistry(ModelRegistry):
             ins.weight = instance.weight
             ins.healthy = True
             ins.prompt_template = instance.prompt_template
+            ins.provider_info = instance.provider_info
             ins.last_heartbeat = datetime.now()
             await blocking_func_to_async(self._executor, self._storage.update, ins)
         else:

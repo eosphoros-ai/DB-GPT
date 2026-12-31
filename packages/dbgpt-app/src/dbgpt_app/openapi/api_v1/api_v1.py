@@ -723,7 +723,7 @@ async def model_types(
                 model_ids.add(worker_name)
         ids = sorted(model_ids)
         if details:
-            return Result.succ(list(describe_llms(ids).values()))
+            return Result.succ(list(describe_llms(ids, models).values()))
         return Result.succ(ids)
 
     except Exception as e:

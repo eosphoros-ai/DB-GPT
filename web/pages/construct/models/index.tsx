@@ -30,6 +30,7 @@ function Models() {
         model: item.model || item.model_name,
         provider: item.provider ?? null,
         provider_name: item.provider_name ?? null,
+        provider_name_is_custom: item.provider_name_is_custom,
       },
       t,
     ).label;

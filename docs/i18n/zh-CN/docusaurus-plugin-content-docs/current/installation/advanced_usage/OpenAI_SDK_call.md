@@ -40,6 +40,33 @@ DB-GPT Web 服务的 `GET /api/v1/model/types` 返回可用的大语言模型 ID
 加上 `?details=true` 后，每项包含 `id`、`model`、`provider` 和 `provider_name`。
 前端用供应商显示名和原始模型名展示选项，保存并提交完整 ID。
 
+### 两个兼容 OpenAI 的网关提供同名模型
+
+可选的 `provider_name` 决定下拉框中的前缀，例如 `Gateway A/DeepSeek-V4.1-Flash-1214`。
+未命名的 `proxy/openai` 默认只显示模型名。两个选项显示相同时，系统会加上网关主机名，
+主机名也相同时再加序号。
+
+```toml
+[[models.llms]]
+name = "DeepSeek-V4.1-Flash-1214"
+provider = "proxy/openai"
+provider_name = "Gateway A"
+api_base = "https://a.example.com/v1"
+api_key = "${env:GATEWAY_A_KEY}"
+
+[[models.llms]]
+name = "DeepSeek-V4.1-Flash-1214"
+provider = "proxy/openai"
+provider_name = "Gateway B"
+api_base = "https://b.example.com/v1"
+api_key = "${env:GATEWAY_B_KEY}"
+```
+
+DB-GPT 根据适配器和规范化后的网关地址生成路由 ID。改名或轮换密钥不会改变 ID，
+更换网关地址会改变 ID。需要保留地址迁移前后的 ID，或同一地址接入多个账号时，
+可以在首次使用前为各网关指定不同的固定 `provider_id`。页面创建的自定义供应商沿用
+首次保存的 ID。向上游发起请求时仍使用原始模型名。
+
 :::tip
 Chat
 :::

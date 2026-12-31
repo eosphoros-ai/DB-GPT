@@ -45,6 +45,8 @@ from dbgpt.model.cluster.registry import ModelRegistry
 from dbgpt.model.cluster.storage import ModelStorage, ModelStorageIdentifier
 from dbgpt.model.cluster.worker_base import ModelWorker
 from dbgpt.model.model_id import (
+    configured_provider_key,
+    provider_display_info,
     qualify_model_id,
     resolve_llm_worker_key,
     split_model_id,
@@ -117,6 +119,8 @@ class LocalWorkerManager(WorkerManager):
                 to None. It is used to store model metadata.
         """
         self.workers: Dict[str, List[WorkerRunData]] = dict()
+        # Keep TOML deployments restartable without writing credentials into storage.
+        self._configured_llms: Dict[str, LLMDeployModelParameters] = {}
         self.executor = ThreadPoolExecutor(max_workers=os.cpu_count() * 5)
         self.register_func = register_func
         self.deregister_func = deregister_func
@@ -240,7 +244,7 @@ class LocalWorkerManager(WorkerManager):
 
         if worker_type == WorkerType.LLM:
             model_name = qualify_model_id(
-                provider or deploy_model_params.provider, model_name
+                provider or configured_provider_key(deploy_model_params), model_name
             )
         worker_key = self._worker_key(worker_type, model_name)
 
@@ -266,6 +270,10 @@ class LocalWorkerManager(WorkerManager):
         if not instances:
             instances = [worker_run_data]
             self.workers[worker_key] = instances
+            if not provider and isinstance(
+                deploy_model_params, LLMDeployModelParameters
+            ):
+                self._configured_llms[model_name] = deploy_model_params
             logger.info(f"Init empty instances list for {worker_key}")
             return True
         else:
@@ -296,14 +304,20 @@ class LocalWorkerManager(WorkerManager):
         params = startup_req.deploy_params
 
         cfg = ConfigurationManager(params)
-        if worker_type == WorkerType.TEXT2VEC:
+        configured = worker_type == WorkerType.LLM and not params
+        if configured:
+            if model_name not in self._configured_llms:
+                raise ValueError(f"Unknown configured model: {model_name}")
+            deploy_params = self._configured_llms[model_name]
+        elif worker_type == WorkerType.TEXT2VEC:
             deploy_params = cfg.parse_config(EmbeddingDeployModelParameters)
         elif worker_type == WorkerType.RERANKER:
             deploy_params = cfg.parse_config(RerankerDeployModelParameters)
         else:
             deploy_params = cfg.parse_config(LLMDeployModelParameters)
             model_name = qualify_model_id(
-                startup_req.params.get("provider") or deploy_params.provider,
+                startup_req.params.get("provider")
+                or configured_provider_key(deploy_params),
                 deploy_params.name,
             )
 
@@ -353,7 +367,7 @@ class LocalWorkerManager(WorkerManager):
             raise Exception(out.message)
         else:
             logger.info(f"Model {model_name} startup successfully")
-            if self.model_storage:
+            if self.model_storage and not configured:
                 try:
                     logger.info("There has model storage, save model storage")
                     # UPDATE host and port
@@ -1129,11 +1143,18 @@ def _create_local_model_manager(
 
         client = ModelRegistryClient(worker_params.controller_addr)
 
-        async def register_func(worker_run_data: WorkerRunData):
-            instance = ModelInstance(
-                model_name=worker_run_data.worker_key, host=register_host, port=port
+        def model_instance(data: WorkerRunData) -> ModelInstance:
+            return ModelInstance(
+                model_name=data.worker_key,
+                host=register_host,
+                port=port,
+                provider_info=provider_display_info(data.model_params)
+                if isinstance(data.model_params, LLMDeployModelParameters)
+                else None,
             )
-            return await client.register_instance(instance)
+
+        async def register_func(worker_run_data: WorkerRunData):
+            return await client.register_instance(model_instance(worker_run_data))
 
         async def deregister_func(worker_run_data: WorkerRunData):
             instance = ModelInstance(
@@ -1145,10 +1166,7 @@ def _create_local_model_manager(
             return await client.deregister_instance(instance)
 
         async def send_heartbeat_func(worker_run_data: WorkerRunData):
-            instance = ModelInstance(
-                model_name=worker_run_data.worker_key, host=register_host, port=port
-            )
-            return await client.send_heartbeat(instance)
+            return await client.send_heartbeat(model_instance(worker_run_data))
 
         return LocalWorkerManager(
             register_func=register_func,

@@ -1,5 +1,6 @@
 import json
 from unittest.mock import AsyncMock, Mock
+from uuid import UUID
 
 import pytest
 
@@ -19,9 +20,11 @@ from dbgpt_serve.model.api.endpoints import (
     disconnect_provider,
     model_list,
     model_stop,
+    save_provider_config,
     start_model,
 )
 from dbgpt_serve.model.api.schemas import (
+    ProviderConfigRequest,
     ProviderCustomRequest,
     ProviderModelRequest,
     ProviderRequest,
@@ -108,6 +111,7 @@ async def test_custom_gateways_can_share_a_model_across_restarts(
         return manager
 
     manager = make_manager()
+    keys = []
     for label in ("One", "Two"):
         result = await create_custom_provider(
             ProviderCustomRequest(
@@ -120,8 +124,10 @@ async def test_custom_gateways_can_share_a_model_across_restarts(
             manager,
         )
         assert result.data["enabled_models"] == ["org/shared"]
-    ids = ["custom/one/org/shared", "custom/two/org/shared"]
-    assert await DefaultLLMClient(manager).list_model_names() == ids
+        keys.append(result.data["provider"])
+        assert UUID(keys[-1].removeprefix("custom/")).version == 4
+    ids = [f"{key}/org/shared" for key in keys]
+    assert await DefaultLLMClient(manager).list_model_names() == sorted(ids)
     assert len(model_storage.all_models()) == 2
     assert len(model_storage.query_models(ids[1], "llm")) == 1
 
@@ -136,8 +142,8 @@ async def test_custom_gateways_can_share_a_model_across_restarts(
     )
     models = (await model_list(controller)).data
     assert [(m.model_name, m.provider, m.provider_name, m.model) for m in models] == [
-        (ids[0], "custom/one", "One", "org/shared"),
-        (ids[1], "custom/two", "Two", "org/shared"),
+        (ids[0], keys[0], "One", "org/shared"),
+        (ids[1], keys[1], "Two", "org/shared"),
     ]
     request = WorkerStartupRequest(
         host="localhost",
@@ -149,28 +155,48 @@ async def test_custom_gateways_can_share_a_model_across_restarts(
     assert (await model_stop(request, manager)).success
     assert await DefaultLLMClient(manager).list_model_names() == [ids[0]]
     assert (await start_model(request, manager, model_storage)).success
-    assert await DefaultLLMClient(manager).list_model_names() == ids
+    assert await DefaultLLMClient(manager).list_model_names() == sorted(ids)
 
     await manager.stop()
     manager = make_manager()
     await manager.start()
     client = DefaultLLMClient(manager)
-    assert await client.list_model_names() == ids
+    assert await client.list_model_names() == sorted(ids)
     instance = await manager.select_one_instance("llm", ids[1])
     assert isinstance(instance.model_params, OpenAICompatibleDeployModelParameters)
     assert instance.model_params.provider == "proxy/openai"
     assert instance.model_params.api_base == "https://two.example/v1"
     await disable_provider_model(
-        ProviderModelRequest(provider="custom/one", model="org/shared"),
+        ProviderModelRequest(provider=keys[0], model="org/shared"),
         providers,
         manager,
     )
     assert await client.list_model_names() == [ids[1]]
-    assert [req.params["provider"] for req in model_storage.all_models()] == [
-        "custom/two"
-    ]
-    await disconnect_provider(
-        ProviderRequest(provider="custom/two"), providers, manager
-    )
+    assert [req.params["provider"] for req in model_storage.all_models()] == [keys[1]]
+    await disconnect_provider(ProviderRequest(provider=keys[1]), providers, manager)
     assert not await client.list_model_names()
     assert not model_storage.all_models()
+
+
+@pytest.mark.asyncio
+async def test_custom_provider_label_is_not_the_storage_key(monkeypatch):
+    monkeypatch.setattr(
+        "dbgpt.model.utils.provider_test.test_provider_connection",
+        AsyncMock(return_value=(True, "")),
+    )
+    storage = ModelProviderConfigStorage(InMemoryStorage(JsonSerializer()))
+    request = ProviderCustomRequest(
+        label="Shared", api_base="https://one.example/v1", api_key="test", models=[]
+    )
+    keys = [
+        (await create_custom_provider(request, storage, AsyncMock())).data["provider"]
+        for _ in range(2)
+    ]
+    assert keys[0] != keys[1]
+    await save_provider_config(
+        ProviderConfigRequest(provider=keys[0], api_base="https://new.example/v1"),
+        storage,
+    )
+    assert storage.get(keys[0]).label == "Shared"
+    assert storage.get(keys[0]).api_base == "https://new.example/v1"
+    assert storage.get(keys[1]).api_base == "https://one.example/v1"

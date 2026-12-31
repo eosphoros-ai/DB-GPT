@@ -3,10 +3,17 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
 
 from dbgpt.core.interface.storage import InMemoryStorage
 from dbgpt.util.serialization.json_serialization import JsonSerializer
 
+from ...registry_impl.db_storage import (
+    ModelInstanceEntity,
+    ModelInstanceItemAdapter,
+    ensure_provider_info_column,
+)
 from ...registry_impl.storage import (
     ModelInstance,
     ModelInstanceStorageItem,
@@ -82,6 +89,40 @@ def model_instance_3():
 @pytest.fixture
 def model_instance_storage_item(model_instance):
     return ModelInstanceStorageItem.from_model_instance(model_instance)
+
+
+def test_provider_metadata_in_existing_sql_registry(tmp_path, model_instance):
+    engine = create_engine(f"sqlite:///{tmp_path}/registry.db")
+    ModelInstanceEntity.__table__.create(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "ALTER TABLE dbgpt_cluster_registry_instance DROP COLUMN provider_info"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO dbgpt_cluster_registry_instance (model_name, host, port) "
+                "VALUES ('legacy', 'localhost', 8001)"
+            )
+        )
+    ensure_provider_info_column(engine)
+    ensure_provider_info_column(engine)
+    adapter = ModelInstanceItemAdapter()
+    model_instance.provider_info = {"name": "Gateway A", "host": "one.example"}
+    with Session(engine) as session:
+        item = ModelInstanceStorageItem.from_model_instance(model_instance)
+        session.add(adapter.to_storage_format(item))
+        session.commit()
+        legacy, new = session.query(ModelInstanceEntity).order_by(
+            ModelInstanceEntity.id
+        )
+        assert adapter.from_storage_format(legacy).provider_info is None
+        restored = ModelInstanceStorageItem.to_model_instance(
+            adapter.from_storage_format(new)
+        )
+        assert restored.provider_info == model_instance.provider_info
+    engine.dispose()
 
 
 @pytest.mark.asyncio

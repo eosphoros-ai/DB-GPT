@@ -1,4 +1,5 @@
 import logging
+from collections import defaultdict
 from functools import cache
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -6,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security.http import HTTPAuthorizationCredentials, HTTPBearer
 
 from dbgpt.component import SystemApp
-from dbgpt.model.base import SupportedModel
+from dbgpt.model.base import ModelInstance, SupportedModel
 from dbgpt.model.cluster import (
     WorkerManager,
     WorkerManagerFactory,
@@ -201,30 +202,66 @@ def _provider_display_name(provider: Optional[str]) -> str:
     )
 
 
-def describe_llms(model_ids: Iterable[str]) -> Dict[str, Dict[str, Optional[str]]]:
+def describe_llms(
+    model_ids: Iterable[str], instances: Iterable[ModelInstance] = ()
+) -> Dict[str, Dict[str, Any]]:
     """Describe registered deployments without fetching upstream model catalogs."""
     deployments = {model_id: split_model_id(model_id) for model_id in model_ids}
+    info = {
+        instance.model_name.removesuffix("@llm"): instance.provider_info
+        for instance in instances
+        if instance.model_name.endswith("@llm") and instance.provider_info
+    }
     labels = {}
     if any(
         provider and provider.startswith("custom/")
         for provider, _ in deployments.values()
     ):
         labels = {
-            item.provider: item.label or item.provider
+            item.provider: item.label
             for item in get_provider_config_storage().list_all()
             if item.is_custom
         }
-    return {
-        model_id: {
+    result = {}
+    groups = defaultdict(list)
+    for model_id, (key, model) in deployments.items():
+        provider = key.partition("~")[0] if key else None
+        label = labels.get(provider) or info.get(model_id, {}).get("name")
+        default = None
+        if provider and provider != "proxy/openai":
+            default = (
+                "Custom"
+                if provider.startswith("custom/")
+                else _provider_display_name(provider)
+            )
+        result[model_id] = {
             "id": model_id,
             "model": model,
             "provider": provider,
-            "provider_name": (labels.get(provider) or _provider_display_name(provider))
-            if provider
-            else None,
+            "provider_name": label or default,
         }
-        for model_id, (provider, model) in deployments.items()
-    }
+        if label and provider and provider.startswith("proxy/"):
+            result[model_id]["provider_name_is_custom"] = True
+        groups[(model, label or default)].append(model_id)
+
+    # Add a hostname only when distinct deployments would look identical.
+    for (_, label), ids in groups.items():
+        if len(ids) < 2:
+            continue
+        by_host = defaultdict(list)
+        for model_id in ids:
+            host = info.get(model_id, {}).get("host")
+            prefix = (
+                f"{label} ({host})" if label and host else label or host or "Gateway"
+            )
+            by_host[prefix].append(model_id)
+        for prefix, names in by_host.items():
+            for index, model_id in enumerate(sorted(names), 1):
+                result[model_id]["provider_name"] = (
+                    prefix if len(names) == 1 else f"{prefix} {index}"
+                )
+                result[model_id]["provider_name_is_custom"] = True
+    return result
 
 
 def _to_provider_model(m: SupportedModel) -> Dict[str, Any]:
@@ -496,6 +533,7 @@ async def save_provider_config(
         existing = storage.get(provider)
         item = ModelProviderConfigItem(
             provider=provider,
+            label=existing.label if existing else None,
             api_key=request.api_key
             if request.api_key is not None
             else (existing.api_key if existing else None),
@@ -651,6 +689,7 @@ async def save_provider_models(
         existing = storage.get(provider)
         item = ModelProviderConfigItem(
             provider=provider,
+            label=existing.label if existing else None,
             api_key=existing.api_key if existing else None,
             api_base=existing.api_base if existing else None,
             enabled_models=request.enabled_models,
@@ -754,25 +793,25 @@ async def create_custom_provider(
     storage: ModelProviderConfigStorage = Depends(get_provider_config_storage),
     worker_manager: WorkerManager = Depends(get_worker_manager),
 ):
-    """Create (or update) a custom OpenAI-compatible provider and start its models."""
-    import re
+    """Create a custom OpenAI-compatible provider and start its models."""
     from uuid import uuid4
 
     from dbgpt.model.utils.provider_test import test_provider_connection
 
     # Custom providers are OpenAI-compatible; verify the base url + key first.
+    if not request.label.strip():
+        return Result.failed(err_code="E000X", msg="Provider name is required")
     ok, reason = await test_provider_connection(
         "proxy/openai", request.api_key, request.api_base
     )
     if not ok:
         return Result.failed(err_code="E000X", msg=f"connect failed: {reason}")
 
-    slug = re.sub(r"[^a-z0-9]+", "-", request.label.strip().lower()).strip("-")
-    provider_id = f"custom/{slug or uuid4().hex[:8]}"
+    provider_id = f"custom/{uuid4().hex}"
 
     item = ModelProviderConfigItem(
         provider=provider_id,
-        label=request.label,
+        label=request.label.strip(),
         api_key=request.api_key,
         api_base=request.api_base,
         enabled_models=request.models,
@@ -784,7 +823,7 @@ async def create_custom_provider(
     item.enabled_models = enabled
     storage.save_or_update(item)
     return Result.succ(
-        {"provider": provider_id, "label": request.label, "enabled_models": enabled}
+        {"provider": provider_id, "label": item.label, "enabled_models": enabled}
     )
 
 
@@ -798,9 +837,12 @@ async def model_list(controller: BaseModelController = Depends(get_model_control
         manager_map = dict(map(lambda manager: (manager.host, manager), managers))
         models = await controller.get_all_instances()
         llms = describe_llms(
-            instance.model_name.removesuffix("@llm")
-            for instance in models
-            if instance.model_name.endswith("@llm")
+            (
+                instance.model_name.removesuffix("@llm")
+                for instance in models
+                if instance.model_name.endswith("@llm")
+            ),
+            models,
         )
         for model in models:
             worker_name, worker_type = model.model_name.split("@")
@@ -815,6 +857,9 @@ async def model_list(controller: BaseModelController = Depends(get_model_control
                     model=details.get("model", worker_name),
                     provider=details.get("provider"),
                     provider_name=details.get("provider_name"),
+                    provider_name_is_custom=details.get(
+                        "provider_name_is_custom", False
+                    ),
                     worker_type=worker_type,
                     host=model.host,
                     port=model.port,
@@ -881,6 +926,13 @@ async def start_model(
             port=request.port,
         )
         if not models:
+            if (
+                request.worker_type == WorkerType.LLM
+                and not request.params
+                and "~" in (split_model_id(request.model)[0] or "")
+            ):
+                await worker_manager.model_startup(request)
+                return Result.succ(True)
             return Result.failed(err_code="E000X", msg="model not found")
         if len(models) > 1:
             return Result.failed(err_code="E000X", msg="multiple models found")

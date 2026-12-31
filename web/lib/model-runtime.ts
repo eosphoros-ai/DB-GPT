@@ -16,13 +16,20 @@ export function modelOption(entry: UsableModel | string, t: TFunction): ModelOpt
   // Older servers only return names. A slash can be part of the model itself.
   if (typeof entry === 'string') return { value: entry, label: entry, model: entry };
   const { id, model, provider, provider_name } = entry;
-  const prefix = provider && providerLabel(provider, provider_name || provider, t);
+  const prefix =
+    provider === 'proxy/openai' || entry.provider_name_is_custom
+      ? provider_name
+      : provider && providerLabel(provider, provider_name || provider, t);
   return { value: id, label: prefix ? `${prefix}/${model}` : model, model };
 }
 
 export function resolveModelValue(value: string, options: ModelOption[]): string {
   if (!value || options.some(option => option.value === value)) return value;
-  const matches = options.filter(option => option.model === value);
+  const matches = options.filter(option => {
+    if (option.model === value) return true;
+    const [provider, suffix] = option.value.split('~', 2);
+    return suffix && value === `${provider}/${option.model}`;
+  });
   return matches.length === 1 ? matches[0].value : value;
 }
 

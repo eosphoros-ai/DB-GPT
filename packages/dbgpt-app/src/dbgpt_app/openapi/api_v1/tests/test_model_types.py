@@ -70,3 +70,33 @@ async def test_model_types_distinguishes_providers_and_deduplicates_replicas(
             },
         ]
         store.list_all.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "names,hosts,expected",
+    [
+        ([""], ["one.example"], [None]),
+        (["AntChat", "Poolab"], ["one.example", "two.example"], ["AntChat", "Poolab"]),
+        (["", ""], ["one.example", "two.example"], ["one.example", "two.example"]),
+        (["", ""], ["one.example"] * 2, ["one.example 1", "one.example 2"]),
+    ],
+)
+@pytest.mark.asyncio
+async def test_gateway_labels_in_both_lists(names, hosts, expected):
+    workers = [
+        ModelInstance(
+            f"proxy/openai~gw{i}/org/shared@llm",
+            "localhost",
+            8000,
+            provider_info={"name": name, "host": host},
+        )
+        for i, (name, host) in enumerate(zip(names, hosts))
+    ]
+    controller = AsyncMock()
+    controller.get_all_instances.side_effect = [workers + workers, [], workers]
+    details = (await api_v1.model_types(controller, details=True)).data
+    assert [item["provider_name"] for item in details] == expected
+    assert all(item["provider"] == "proxy/openai" for item in details)
+    cards = (await endpoints.model_list(controller)).data
+    assert [card.provider_name for card in cards] == expected
+    assert [card.model_name for card in cards] == [item["id"] for item in details]

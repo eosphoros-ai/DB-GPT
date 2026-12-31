@@ -10,6 +10,23 @@ import {
 } from './model-runtime';
 
 describe('model runtime selection', () => {
+  it('only restores unambiguous gateway selections and keeps IDs out of labels', () => {
+    const t = i18n.getFixedT('zh');
+    const model = 'org/DeepSeek-V4.1-Flash-1214';
+    const provider = 'proxy/openai';
+    const oldId = `${provider}/${model}`;
+    const id = `${provider}~one/${model}`;
+    const unnamed = modelOption({ id, model, provider, provider_name: null }, t);
+    expect(unnamed.label).toBe(model);
+    const options = ['AntChat', 'Poolab 验证网关'].map((provider_name, index) =>
+      modelOption({ model, provider, id: index ? `${provider}~two/${model}` : id, provider_name }, t),
+    );
+    expect(options.map(o => o.label)).toEqual([`AntChat/${model}`, `Poolab 验证网关/${model}`]);
+    expect(resolveModelValue(oldId, [unnamed])).toBe(id);
+    expect(resolveModelValue(oldId, options)).toBe(oldId);
+    expect(resolveModelValue(id, options)).toBe(id);
+  });
+
   it('shows localized and custom provider names while submitting deployment IDs', () => {
     const t = i18n.getFixedT('zh');
     const model = 'org/DeepSeek-V4.1-Flash-1214';

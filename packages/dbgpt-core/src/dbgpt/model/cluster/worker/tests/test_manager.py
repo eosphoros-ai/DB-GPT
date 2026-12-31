@@ -18,6 +18,7 @@ from dbgpt.model.cluster.tests.conftest import (  # noqa
 )
 from dbgpt.model.cluster.worker.manager import LocalWorkerManager, _build_worker  # noqa
 from dbgpt.model.cluster.worker_base import ModelWorker
+from dbgpt.model.model_id import configured_provider_key
 from dbgpt.model.parameter import (
     ModelsDeployParameters,
     ModelWorkerParameters,
@@ -125,27 +126,26 @@ def test_default_model_disambiguates_duplicate_names_in_config():
     second = OpenAICompatibleDeployModelParameters(name="shared", api_key="test-key")
     assert ModelsDeployParameters(llms=[first]).default_llm == "shared"
     config = ModelsDeployParameters(llms=[first, second])
-    assert config.default_llm == "proxy/xm4/shared"
+    assert config.default_llm == f"{configured_provider_key(first)}/shared"
 
 
 @pytest.mark.asyncio
 async def test_same_model_routes_and_stops_by_provider(manager, worker_param):
     name = "org/DeepSeek-V4.1-Flash-1214"
     workers = _create_workers(2)
+    ids = {}
     for (worker, _, _), params_cls in zip(
         workers, (Xm4DeployModelParameters, OpenAICompatibleDeployModelParameters)
     ):
         params = params_cls(name=name, api_key="test-key")
+        ids[params.provider] = f"{configured_provider_key(params)}/{name}"
         worker.model_parameters = params
         worker.generate = lambda data, p=params: (p.provider, data["model"])
         worker.generate_stream = lambda data, w=worker: iter([w.generate(data)])
         assert manager.add_worker(worker, worker_param, params)
 
     client = DefaultLLMClient(manager)
-    assert await client.list_model_names() == [
-        f"proxy/openai/{name}",
-        f"proxy/xm4/{name}",
-    ]
+    assert await client.list_model_names() == sorted(ids.values())
     assert [m.model for m in await client.models()] == await client.list_model_names()
     with pytest.raises(ValueError, match="Ambiguous"):
         await manager.get_model_instances("llm", name)
@@ -161,7 +161,7 @@ async def test_same_model_routes_and_stops_by_provider(manager, worker_param):
             host="", port=0, model=f"proxy/openai/{name}", worker_type="llm", params={}
         )
     )
-    assert await client.list_model_names() == [f"proxy/xm4/{name}"]
+    assert await client.list_model_names() == [ids["proxy/xm4"]]
     assert await manager.generate({"model": name}) == ("proxy/xm4", name)
     assert not await manager.get_model_instances("llm", f"proxy/openai/{name}")
 

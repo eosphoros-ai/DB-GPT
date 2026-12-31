@@ -37,6 +37,7 @@ class ModelResponse(BaseModel):
     model: Optional[str] = Field(None, description="Original deployment name")
     provider: Optional[str] = Field(None, description="LLM provider ID")
     provider_name: Optional[str] = Field(None, description="LLM provider display name")
+    provider_name_is_custom: bool = Field(False, description="Use this label verbatim")
     """model_type: model_type"""
     # model_type: str = None
     worker_type: str = Field(description="Worker type")

@@ -172,7 +172,7 @@ class RemoteWorkerManager(LocalWorkerManager):
         if (
             not instances
             and worker_type == WorkerType.LLM
-            and not split_model_id(model_name)[0]
+            and "~" not in (split_model_id(model_name)[0] or "")
         ):
             instances = match_llm_instances(
                 model_name,
@@ -204,7 +204,7 @@ class RemoteWorkerManager(LocalWorkerManager):
         if (
             not instances
             and worker_type == WorkerType.LLM
-            and not split_model_id(model_name)[0]
+            and "~" not in (split_model_id(model_name)[0] or "")
         ):
             instances = match_llm_instances(
                 model_name,

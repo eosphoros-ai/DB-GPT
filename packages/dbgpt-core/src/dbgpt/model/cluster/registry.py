@@ -194,6 +194,7 @@ class EmbeddedModelRegistry(ModelRegistry):
             ins.weight = instance.weight
             ins.healthy = True
             ins.prompt_template = instance.prompt_template
+            ins.provider_info = instance.provider_info
             ins.last_heartbeat = datetime.now()
         else:
             instance.healthy = True

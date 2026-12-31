@@ -738,6 +738,8 @@ class ConfigurationManager:
                     parent_descriptions[parent_param.param_name] = parent_param
 
         for raw_order, fd in enumerate(fields(target_cls)):
+            if fd.metadata.get("exclude_from_description"):
+                continue
             field_type = type_hints[fd.name]
             origin = get_origin(field_type)
             args = get_args(field_type)
