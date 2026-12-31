@@ -225,6 +225,29 @@ test('history restores the model provider and prompts for missing or ambiguous d
   await expect(input).toHaveValue('continue');
 });
 
+test('model cards show the full provider and model version without hovering', async ({ page }) => {
+  await fixture(page);
+  await mockSameNameModels(page);
+  await page.route('**/api/v2/serve/model/models', route =>
+    route.fulfill({
+      json: success([
+        {
+          model_name: `custom/one/${sharedModel}`,
+          model: sharedModel,
+          provider: 'custom/one',
+          provider_name: '内部网关',
+          worker_type: 'llm',
+          healthy: true,
+        },
+      ]),
+    }),
+  );
+  await page.goto('/construct/models/');
+  const label = page.getByText(`内部网关/${sharedModel}`, { exact: true });
+  await expect(label).toBeVisible();
+  expect(await label.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+});
+
 test('builder replaces a model removed from the current server', async ({ page }) => {
   await fixture(page);
   await page.addInitScript(() => localStorage.setItem('dbgpt-selected-model', 'removed-model'));

@@ -147,6 +147,8 @@ function Models() {
         <div className='flex flex-wrap mx-[-8px] '>
           {models.map(item => (
             <BlurredCard
+              wrapName
+              className='!w-full md:!w-1/2 xl:!w-1/3'
               logo={returnLogo(item.model || item.model_name)}
               description={
                 <div className='flex flex-col gap-1 relative text-xs bottom-4'>
