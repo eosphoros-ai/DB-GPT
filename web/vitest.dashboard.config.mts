@@ -28,6 +28,7 @@ export default defineConfig({
       './new-components/chat/content/SemanticProvenance.test.tsx',
       './new-components/chat/content/AgentTimeline.test.tsx',
       './tests/approval-settings.test.tsx',
+      './tests/dbgpts-market.test.tsx',
       './new-components/chat/input/ApprovalModeBadge.test.tsx',
       './new-components/chat/input/ComposerContextMenu.test.tsx',
       './hooks/use-question-session.test.tsx',

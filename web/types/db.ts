@@ -64,7 +64,7 @@ export type IChatDbSupportTypeSchema = {
 
 export type DbSupportTypeResponse = IChatDbSupportTypeSchema[];
 
-export type PostDbParams = Partial<DbListResponse[0] & { file_path: string }>;
+export type PostDbParams = Partial<DbListResponse[0] & { file_path: string; password_changed: boolean }>;
 
 export type ChatFeedBackSchema = {
   conv_uid: string;

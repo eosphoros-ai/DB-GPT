@@ -1,7 +1,8 @@
+import hashlib
 import json
 import logging
 import os
-from typing import Any, Dict, Type, Union
+from typing import Any, Dict, Optional, Tuple, Type
 
 from dbgpt import SystemApp
 from dbgpt.agent.util.api_call import ApiCall
@@ -15,9 +16,26 @@ from dbgpt_app.scene import BaseChat, ChatScene
 from dbgpt_app.scene.base_chat import ChatParam
 from dbgpt_app.scene.chat_data.chat_excel.config import ChatExcelConfig
 from dbgpt_app.scene.chat_data.chat_excel.excel_learning.chat import ExcelLearning
+from dbgpt_app.scene.chat_data.chat_excel.excel_learning.out_parser import (
+    LearningExcelOutputParser,
+)
 from dbgpt_app.scene.chat_data.chat_excel.excel_reader import ExcelReader
 
 logger = logging.getLogger(__name__)
+
+
+def _local_cache_key(path: str, user: Optional[str], session: str) -> str:
+    """Identify an authorized upload without rereading it on every question."""
+    info = os.stat(path)
+    version = (
+        info.st_dev,
+        info.st_ino,
+        info.st_size,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+    )
+    identity = json.dumps([user, session, path, version]).encode("utf-8")
+    return hashlib.sha256(identity).hexdigest()
 
 
 class ChatExcel(BaseChat):
@@ -69,42 +87,55 @@ class ChatExcel(BaseChat):
 
         self.api_call = ApiCall()
         super().__init__(chat_param=chat_param, system_app=system_app)
+        # Existing chats skip learning in prepare(), even after a cache miss.
+        if (
+            database_file_id is None
+            and self.has_history_messages()
+            and not self.excel_reader.has_analysis_table()
+        ):
+            aliases = LearningExcelOutputParser.history_aliases(self.history_messages)
+            self.excel_reader.restore_analysis_table(aliases)
 
     def _resolve_path(
         self, file_param: Any, conv_uid: str, fs_client: FileStorageClient, bucket: str
-    ) -> Union[str, str, str]:
-        if isinstance(file_param, str) and os.path.isabs(file_param):
+    ) -> Tuple[str, str, str, Optional[str]]:
+        raw_path = isinstance(file_param, str) and os.path.isabs(file_param)
+        if raw_path:
             file_path = file_param
-            file_name = os.path.basename(file_param)
         else:
-            if isinstance(file_param, dict):
-                file_path = file_param.get("file_path", None)
-                if not file_path:
-                    raise ValueError("Not find file path!")
-                else:
-                    file_name = os.path.basename(file_path.replace(f"{conv_uid}_", ""))
+            if isinstance(file_param, str):
+                file_param = json.loads(file_param)
+            file_path = (
+                file_param.get("file_path") if isinstance(file_param, dict) else None
+            )
+        if not isinstance(file_path, str) or not file_path or "\x00" in file_path:
+            raise ValueError("Invalid Excel file path")
 
-            else:
-                temp_obj = json.loads(file_param)
-                file_path = temp_obj.get("file_path")
-                if not file_path:
-                    raise ValueError("Not find file path!")
-                file_name = os.path.basename(file_path.replace(f"{conv_uid}_", ""))
-
-        database_root_path = os.path.join(DATA_DIR, "_chat_excel_tmp")
-        os.makedirs(database_root_path, exist_ok=True)
-        database_file_path = os.path.join(
-            database_root_path, f"_chat_excel_{file_name}.duckdb"
-        )
         database_file_id = None
-
-        if file_path.startswith(_SCHEMA):
+        database_root_path = os.path.join(DATA_DIR, "_chat_excel_tmp")
+        if file_path.startswith(f"{_SCHEMA}://"):
             file_path, file_meta = fs_client.download_file(file_path, dest_dir=DATA_DIR)
             file_name = os.path.basename(file_path)
-            database_file_path = os.path.join(
-                database_root_path, f"_chat_excel_{file_name}.duckdb"
-            )
             database_file_id = f"{file_meta.file_id}_{conv_uid}"
+            cache_name = f"_chat_excel_{file_name}.duckdb"
+        else:
+            from dbgpt_app.openapi.api_v1.api_v1 import _authorize_local_user_file
+
+            # Check every local representation before opening even a cached database.
+            file_path = _authorize_local_user_file(
+                conv_uid, file_path, self.chat_param.user_name
+            )
+            file_name = os.path.basename(file_path)
+            if not raw_path:
+                file_name = file_name.replace(f"{conv_uid}_", "")
+            # Old basename-only databases cannot establish which upload they hold.
+            database_root_path = os.path.join(database_root_path, "local")
+            key = _local_cache_key(file_path, self.chat_param.user_name, conv_uid)
+            cache_name = f"{key}.duckdb"
+
+        os.makedirs(database_root_path, exist_ok=True)
+        database_file_path = os.path.join(database_root_path, cache_name)
+        if database_file_id is not None:
             db_files = fs_client.list_files(
                 bucket,
                 filters={

@@ -25,6 +25,98 @@ def install_root(tmp_path, monkeypatch):
     return root
 
 
+@pytest.fixture
+def repo_home(tmp_path, monkeypatch):
+    root = tmp_path / "repos"
+    root.mkdir()
+    monkeypatch.setattr(repo_module, "DBGPTS_REPO_HOME", root)
+    return root
+
+
+@pytest.mark.parametrize("local_link", [False, True])
+def test_resolve_install_source_custom_repo(repo_home, tmp_path, local_link):
+    repo = "team/custom"
+    assert repo not in repo_module.list_repos()
+    root = tmp_path / "local" if local_link else repo_home / repo
+    source = root / "agents" / "Sales-agent_v1.2"
+    source.mkdir(parents=True)
+    (source / "dbgpts.toml").touch()
+    if local_link:
+        repo_module.add_repo(repo, str(root))
+
+    resolved = repo_module.resolve_install_source(repo, "agents", source.name)
+    assert resolved == source.resolve()
+
+
+@pytest.mark.parametrize(
+    "repo, package_type, name, reason",
+    [
+        ("../other", "agents", "demo", "repository"),
+        ("eosphoros/dbgpts", "../agents", "demo", "package type"),
+        ("eosphoros/dbgpts", "agents", "../demo", "package name"),
+        ("eosphoros/dbgpts", "agents", r"group\demo", "package name"),
+        ("eosphoros/dbgpts", "agents", None, "package name"),
+        ("eosphoros/dbgpts", "agents", "demo", "metadata"),
+    ],
+)
+def test_resolve_install_source_rejects_invalid_selection(
+    repo_home, repo, package_type, name, reason
+):
+    (repo_home / "eosphoros/dbgpts/agents/demo").mkdir(parents=True)
+    with pytest.raises(ValueError, match=reason):
+        repo_module.resolve_install_source(repo, package_type, name)
+
+
+@pytest.mark.parametrize(
+    "linked",
+    [
+        "team",
+        "team/custom/agents",
+        "team/custom/agents/demo",
+        "team/custom/agents/demo/dbgpts.toml",
+        "team/custom/agents/demo/lib/data",
+    ],
+)
+def test_resolve_install_source_rejects_symlinks(repo_home, tmp_path, linked):
+    source = repo_home / "team/custom/agents/demo"
+    (source / "lib").mkdir(parents=True)
+    (source / "dbgpts.toml").touch()
+    (source / "lib/data").touch()
+    link = repo_home / linked
+    target = link.rename(tmp_path / "outside")
+    link.symlink_to(target, target_is_directory=target.is_dir())
+
+    with pytest.raises(ValueError):
+        repo_module.resolve_install_source("team/custom", "agents", "demo")
+
+
+def test_inner_copy_and_install_rejects_linked_target(install_root, package_path):
+    (install_root / "demo").symlink_to(package_path, target_is_directory=True)
+    with pytest.raises(ValueError, match="Invalid install directory"):
+        repo_module.inner_copy_and_install("team/custom", "demo", package_path)
+
+
+def test_install_rejects_link_added_after_resolution(
+    repo_home, install_root, tmp_path, monkeypatch
+):
+    source = repo_home / "team/custom/agents/demo"
+    source.mkdir(parents=True)
+    (source / "dbgpts.toml").touch()
+    resolved = repo_module.resolve_install_source("team/custom", "agents", "demo")
+    outside = tmp_path / "outside"
+    outside.write_text("data")
+    (source / "data").symlink_to(outside)
+    build = Mock()
+    monkeypatch.setattr(repo_module, "_build_package", build)
+
+    with pytest.raises(ValueError, match="Symlinks"):
+        repo_module.inner_copy_and_install("team/custom", "demo", resolved)
+
+    build.assert_not_called()
+    assert not (install_root / "demo").exists()
+    assert outside.read_text() == "data"
+
+
 def test_inner_copy_and_install_raises_when_build_fails(
     package_path, install_root, monkeypatch
 ):

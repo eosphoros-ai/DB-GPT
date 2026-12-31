@@ -67,3 +67,21 @@ def test_run_reads_back_an_escape_string(db, literal, body):
     result = db.run(f"INSERT INTO notes (body, day) VALUES ({literal}, '2')")
 
     assert result == [("body", "day"), (body, "2")]
+
+
+@pytest.mark.parametrize(
+    "write_sql, expected_rows",
+    [
+        ("INSERT INTO users (id, name) VALUES (2, 2)", [(1, 1), (2, 2)]),
+        ("UPDATE users SET name = 5 WHERE id = 1", [(1, 5)]),
+        ("DELETE FROM users WHERE id = 1", []),
+    ],
+)
+def test_run_write_does_not_send_mysql_use(db, write_sql, expected_rows):
+    with db.session_scope() as session:
+        session.execute(text("CREATE TABLE users (id INTEGER, name INTEGER)"))
+        session.execute(text("INSERT INTO users (id, name) VALUES (1, 1)"))
+
+    db.run(write_sql)
+
+    assert db.run("SELECT id, name FROM users ORDER BY id")[1:] == expected_rows

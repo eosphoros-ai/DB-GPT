@@ -1,4 +1,3 @@
-import functools
 import importlib.metadata
 import importlib.util
 import logging
@@ -221,7 +220,6 @@ def _install_wheel(
         return False, error_msg
 
 
-@functools.cache
 def list_repos() -> List[str]:
     """List all repos
 
@@ -441,20 +439,51 @@ def reinstall(
     install(name, repo, with_update=with_update)
 
 
-def inner_uninstall(name: str) -> None:
-    """Uninstall a named package from the current environment's dbgpts directory."""
+def _checked_package_dir(parent: Path, name: str) -> Path:
+    """Check a package directory below a canonical parent before reading or writing."""
     # Keep the original spelling for the directory, but only accept distribution names.
-    if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?", name):
+    if not name or not re.fullmatch(
+        r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?", name
+    ):
         raise ValueError(f"Invalid dbgpts package name: {name!r}")
 
-    install_path = INSTALL_DIR.resolve() / name
-    if install_path.is_symlink() or install_path.resolve() != install_path:
+    path = parent / name
+    if path.is_symlink() or path.resolve() != path:
         raise ValueError(f"Invalid install directory for dbgpt {name!r}")
+    if path.exists() and not path.is_dir():
+        raise NotADirectoryError(path)
+    return path
+
+
+def _reject_package_symlinks(directory: Path) -> None:
+    if any(entry.is_symlink() for entry in directory.rglob("*")):
+        raise ValueError("Symlinks are not allowed inside dbgpts packages")
+
+
+def resolve_install_source(repo: str, package_type: str, name: str) -> Path:
+    """Resolve a Hub selection against locally registered repositories."""
+    if repo not in list_repos():
+        raise ValueError("Unknown dbgpts repository")
+    if package_type not in DEFAULT_PACKAGES:
+        raise ValueError("Invalid dbgpts package type")
+
+    # add_repo registers local repositories as symlinks at the repository root.
+    repo_path = _get_repo_path(repo)
+    if repo_path.parent.is_symlink():
+        raise ValueError("Invalid dbgpts repository group")
+    source = _checked_package_dir(repo_path.resolve() / package_type, name)
+    if not (source / DBGPTS_METADATA_FILE).is_file():
+        raise ValueError("Missing dbgpts package metadata")
+    _reject_package_symlinks(source)
+    return source
+
+
+def inner_uninstall(name: str) -> None:
+    """Uninstall a named package from the current environment's dbgpts directory."""
+    install_path = _checked_package_dir(INSTALL_DIR.resolve(), name)
     if not install_path.exists():
         logger.warning(f"The dbgpt '{name}' has not been installed yet.")
         return
-    if not install_path.is_dir():
-        raise NotADirectoryError(install_path)
 
     subprocess.run(["pip", "uninstall", name, "-y"], cwd=install_path, check=True)
     shutil.rmtree(install_path)
@@ -466,7 +495,7 @@ def inner_copy_and_install(repo: str, name: str, package_path: Path):
         raise ValueError(
             f"The specified dbgpt '{name}' does not exist in the {repo} tap."
         )
-    install_path = INSTALL_DIR / name
+    install_path = _checked_package_dir(INSTALL_DIR.resolve(), name)
     if install_path.exists():
         logger.info(
             f"The dbgpt '{name}' has already been installed"
@@ -475,7 +504,9 @@ def inner_copy_and_install(repo: str, name: str, package_path: Path):
         return True
 
     try:
-        shutil.copytree(package_path, install_path)
+        # Never follow links introduced between source validation and the copy.
+        shutil.copytree(package_path, install_path, symlinks=True)
+        _reject_package_symlinks(install_path)
         logger.info(f"Installing dbgpts '{name}' from {repo}...")
 
         # Check if it's a poetry project
