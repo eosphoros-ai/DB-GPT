@@ -22,6 +22,21 @@ Source of truth:
 - [sql_query](./tools/sql-query.md)
 - [html_interpreter](./tools/html-interpreter.md)
 
+## Web search
+
+Agentic Data API agents and subagents also share `web_search` and `web_fetch`.
+To select the optional Context.dev search backend, set
+`DBGPT_WEB_SEARCH_PROVIDER=context` and provide `CONTEXT_DEV_API_KEY` to the
+backend process. A [Context.dev account and credits](https://www.context.dev/pricing)
+are required. The existing default search provider stays unchanged.
+
+Context search requests query-relevant Highlights and returns source URLs and
+snippets through the existing tool output. Unavailable Highlights are labelled
+as search descriptions. The native result limit defaults to 8 and is capped at
+10. Invalid or partial responses fail explicitly; selecting Context does not
+silently fall back to another provider on errors or empty results. `web_fetch`
+keeps its existing page reader.
+
 ## Recommended execution order
 
 ### Skill-driven workflow
