@@ -5,10 +5,13 @@
 import asyncio
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -22,6 +25,12 @@ from .base import (
     SessionConfig,
 )
 from .utils import PathUtils, ProcessManager, SecurityUtils
+
+# A busy default executor must not delay discovery until after the parent
+# exits. Workers start lazily on the first POSIX timeout or cancellation.
+_CLEANUP_EXECUTOR = ThreadPoolExecutor(
+    max_workers=2, thread_name_prefix="sandbox-cleanup"
+)
 
 
 def _bash_executable() -> str:
@@ -39,6 +48,31 @@ def _bash_executable() -> str:
                 if executable.is_file():
                     return str(executable)
     return shutil.which("bash") or "bash"
+
+
+def _kill_descendants(parent: psutil.Process) -> None:
+    # Descendants that started another session are only discoverable while
+    # their parent is alive. Leave reaping the parent to asyncio.
+    with suppress(psutil.Error):
+        for child in parent.children(recursive=True):
+            with suppress(psutil.Error):
+                child.kill()
+
+
+async def _kill_posix_processes(pid: int, parent: Optional[psutil.Process]) -> None:
+    try:
+        if parent is not None:
+            loop = asyncio.get_running_loop()
+            with suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(
+                    loop.run_in_executor(_CLEANUP_EXECUTOR, _kill_descendants, parent),
+                    timeout=1,
+                )
+    finally:
+        # The group may still hold pipes after the parent exits. Signal it
+        # even if the executor is busy or the descendant walk is cancelled.
+        with suppress(ProcessLookupError):
+            os.killpg(pid, signal.SIGKILL)
 
 
 class LocalSandboxSession(SandboxSession):
@@ -145,6 +179,17 @@ class LocalSandboxSession(SandboxSession):
             result = await self._run_with_limits(command)
             execution_time = time.time() - start_time
 
+            if result["returncode"] is None:
+                error = f"执行超时 ({self.config.timeout}秒)"
+                if result["stderr"]:
+                    error += "\n" + result["stderr"]
+                return ExecutionResult(
+                    status=ExecutionStatus.TIMEOUT,
+                    output=result["stdout"],
+                    error=error,
+                    execution_time=execution_time,
+                )
+
             return ExecutionResult(
                 status=ExecutionStatus.SUCCESS
                 if result["returncode"] == 0
@@ -156,11 +201,6 @@ class LocalSandboxSession(SandboxSession):
                 exit_code=result["returncode"],
             )
 
-        except asyncio.TimeoutError:
-            return ExecutionResult(
-                status=ExecutionStatus.TIMEOUT,
-                error=f"执行超时 ({self.config.timeout}秒)",
-            )
         except Exception as e:
             return ExecutionResult(
                 status=ExecutionStatus.ERROR, error=f"执行失败: {str(e)}"
@@ -231,6 +271,8 @@ class LocalSandboxSession(SandboxSession):
     async def _run_with_limits(self, command: List[str]) -> Dict[str, Any]:
         """在资源限制下运行命令"""
         process = None
+        proc_info = None
+        completed = False
         try:
             environment = dict(os.environ, **self.config.environment_vars)
             if (
@@ -254,6 +296,7 @@ class LocalSandboxSession(SandboxSession):
                 stderr=asyncio.subprocess.PIPE,
                 cwd=self.work_dir,
                 env=environment,
+                start_new_session=os.name == "posix",
             )
 
             # 记录进程 PID
@@ -279,17 +322,35 @@ class LocalSandboxSession(SandboxSession):
                 except psutil.NoSuchProcess:
                     pass
 
-            # 等待进程完成（带超时）
-            stdout, stderr = await asyncio.wait_for(
-                process.communicate(), timeout=self.config.timeout
-            )
+            # communicate() loses partial output when cancelled. Drain both
+            # pipes concurrently, with one deadline even if a child inherits
+            # the pipes and the original process has already exited.
+            stdout = bytearray()
+            stderr = bytearray()
+            stdout_pipe, stderr_pipe = process.stdout, process.stderr
+            assert stdout_pipe is not None and stderr_pipe is not None
 
-            # 清理进程记录
-            if process.pid in self.process_pool:
-                self.process_pool.remove(process.pid)
+            async def drain(pipe: asyncio.StreamReader, buffer: bytearray) -> None:
+                while chunk := await pipe.read(65536):
+                    buffer.extend(chunk)
+
+            async def communicate():
+                return await asyncio.gather(
+                    drain(stdout_pipe, stdout),
+                    drain(stderr_pipe, stderr),
+                    process.wait(),
+                )
+
+            try:
+                _, _, returncode = await asyncio.wait_for(
+                    communicate(), timeout=self.config.timeout
+                )
+                completed = True
+            except asyncio.TimeoutError:
+                returncode = None
 
             return {
-                "returncode": process.returncode,
+                "returncode": returncode,
                 "stdout": stdout.decode("utf-8", errors="replace"),
                 "stderr": stderr.decode("utf-8", errors="replace"),
                 "memory_usage": memory_usage,
@@ -298,13 +359,23 @@ class LocalSandboxSession(SandboxSession):
         finally:
             # Also runs on cancellation; never leave a timed-out tool running.
             if process is not None:
-                if process.returncode is None:
-                    await asyncio.to_thread(
-                        self.process_manager.kill_process_tree, process.pid
-                    )
-                    await process.wait()
-                if process.pid in self.process_pool:
-                    self.process_pool.remove(process.pid)
+                try:
+                    if os.name == "posix" and not completed:
+                        await _kill_posix_processes(
+                            process.pid,
+                            proc_info if process.returncode is None else None,
+                        )
+                    elif process.returncode is None:
+                        await asyncio.to_thread(
+                            self.process_manager.kill_process_tree, process.pid
+                        )
+                    if process.returncode is None:
+                        # An inherited pipe can delay wait() past process exit.
+                        with suppress(asyncio.TimeoutError):
+                            await asyncio.wait_for(process.wait(), timeout=1)
+                finally:
+                    if process.pid in self.process_pool:
+                        self.process_pool.remove(process.pid)
 
     async def get_status(self) -> Dict[str, Any]:
         """获取会话状态"""

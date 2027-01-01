@@ -673,8 +673,37 @@ async def test_code_interpreter_without_files_uses_env_for_plot_dir_only(
 
 
 # ---------------------------------------------------------------------------
-# code_interpreter: a timed-out run reports the timeout, never "(no output)"
+# code_interpreter: failed runs must remain visible even after output truncation
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "returncode, stdout, stderr, notice",
+    [
+        (3, b"checked 12 invoices\n", b"", "Python exited with code 3"),
+        (2, b"", b"", "Python exited with code 2"),
+        (4, b"progress\n", b"failed", "Python exited with code 4"),
+        (None, b"step 1 done\n", b"", "Execution timed out (60s limit)"),
+    ],
+)
+async def test_code_interpreter_preserves_progress_and_failure(
+    tmp_path, monkeypatch, returncode, stdout, stderr, notice
+):
+    async def run(script_path, *, cwd, env, timeout):
+        return returncode, stdout, stderr
+
+    monkeypatch.setattr(code_interpreter_module, "_run_python_file", run)
+    monkeypatch.setattr("dbgpt.configs.model_config.PILOT_PATH", str(tmp_path))
+    tool = code_interpreter_module.make_code_interpreter(
+        {"conv_id": "partial-output"}, max_output_chars=6
+    )
+    text = _text(_chunks(await tool(code="print('progress')")))
+    if stdout:
+        assert text.startswith(stdout[:6].decode())
+        assert "Output truncated" in text
+    assert text.endswith(notice)
+    assert "(no output" not in text
 
 
 @pytest.mark.asyncio

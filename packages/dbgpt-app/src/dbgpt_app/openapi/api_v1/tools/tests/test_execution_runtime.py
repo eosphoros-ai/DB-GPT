@@ -130,7 +130,7 @@ async def test_container_session_failure_does_not_execute_or_retry_locally(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("subagent", [False, True])
-@pytest.mark.parametrize("tool_name", ["code_interpreter", "shell_interpreter"])
+@pytest.mark.parametrize("tool_name", ["code", "bash"])
 @pytest.mark.parametrize("failure_stage", ["runtime", "session"])
 async def test_agent_tools_surface_setup_failure_without_local_execution(
     tmp_path, monkeypatch, subagent, tool_name, failure_stage
@@ -148,9 +148,7 @@ async def test_agent_tools_surface_setup_failure_without_local_execution(
         tool = make_react_tools(state)[tool_name]
     else:
         factory = (
-            make_code_interpreter
-            if tool_name == "code_interpreter"
-            else make_shell_interpreter
+            make_code_interpreter if tool_name == "code" else make_shell_interpreter
         )
         tool = factory(state)
 
@@ -343,11 +341,7 @@ async def test_main_and_subagent_python_analyze_upload_and_return_image(
     source = tmp_path / "sales.csv"
     source.write_text("sales\n2\n3\n")
     state = {"conv_id": "analysis", "file_path": str(source)}
-    tool = (
-        make_react_tools(state)["code_interpreter"]
-        if subagent
-        else make_code_interpreter(state)
-    )
+    tool = make_react_tools(state)["code"] if subagent else make_code_interpreter(state)
     output = json.loads(
         await tool(
             code="df = pd.read_csv(FILE_PATH)\nprint(int(df.sales.sum()))\n"
@@ -389,9 +383,7 @@ async def test_main_and_subagent_shell_use_configured_factory(
     monkeypatch.setattr(_execution.RuntimeFactory, "create", create)
     state = {"conv_id": "shell"}
     tool = (
-        make_react_tools(state)["shell_interpreter"]
-        if subagent
-        else make_shell_interpreter(state)
+        make_react_tools(state)["bash"] if subagent else make_shell_interpreter(state)
     )
     output = json.loads(await tool(code="echo test"))
     assert {"output_type": "text", "content": expected} in output["chunks"]

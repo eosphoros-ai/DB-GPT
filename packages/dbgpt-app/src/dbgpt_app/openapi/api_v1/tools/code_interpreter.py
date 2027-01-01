@@ -344,6 +344,7 @@ def make_code_interpreter(
 
         full_code += postamble
         output_text = ""
+        status_notice = ""
         error_text = ""
         returncode: Optional[int] = None
         execution_error: Optional[str] = None
@@ -419,10 +420,12 @@ def make_code_interpreter(
 
             if returncode is None:
                 # ``_run_python_file`` returns ``None`` only on timeout.
-                output_text = (
+                status_notice = (
                     f"Execution timed out ({EXECUTION_TIMEOUT_SECONDS}s limit)"
                 )
-            elif returncode and error_text:
+            elif returncode and not error_text.strip():
+                status_notice = f"Python exited with code {returncode}"
+            elif returncode:
                 output_text = (
                     output_text + "\n[ERROR]\n" + error_text
                     if output_text
@@ -442,7 +445,7 @@ def make_code_interpreter(
         chunks: List[Dict[str, Any]] = [
             {"output_type": "code", "content": code.strip()},
         ]
-        if output_text.strip():
+        if output_text.strip() or status_notice:
             clean_output = output_text.strip()
             # Raised from 2000 to 50_000: data-analysis tasks frequently need
             # more than 2000 chars of output (e.g. DataFrame summaries). Larger
@@ -451,6 +454,8 @@ def make_code_interpreter(
             # the full content.
             max_out_len = max_output_chars
             if len(clean_output) > max_out_len:
+                if returncode:
+                    status_notice = f"Python exited with code {returncode}"
                 if legacy_truncation_notice:
                     truncation_notice = (
                         f"\n\n... [Output truncated, length: {len(clean_output)} chars."
@@ -463,6 +468,13 @@ def make_code_interpreter(
                         f" Only showing first {max_out_len} chars.]"
                     )
                 clean_output = clean_output[:max_out_len] + truncation_notice
+            # Keep the failure visible even when progress fills the output budget.
+            if status_notice:
+                clean_output = (
+                    f"{clean_output}\n[ERROR]\n{status_notice}"
+                    if clean_output
+                    else status_notice
+                )
             chunks.append({"output_type": "text", "content": clean_output})
         else:
             chunks.append(
@@ -488,12 +500,10 @@ def make_code_interpreter(
             artifact_error = execution_error
         elif returncode is None:
             status = "timed_out"
-            artifact_error = output_text
+            artifact_error = status_notice
         elif returncode != 0:
             status = "failed"
-            artifact_error = (
-                error_text.strip() or f"Python exited with code {returncode}"
-            )
+            artifact_error = error_text.strip() or status_notice
         else:
             status = "succeeded"
             artifact_error = None
