@@ -4,6 +4,7 @@ import json
 import os
 from concurrent.futures import Executor, ThreadPoolExecutor
 from typing import List, Optional
+from urllib.parse import urlsplit, urlunsplit
 
 from dbgpt.core import Chunk
 from dbgpt.storage.base import IndexStoreConfig, logger
@@ -16,6 +17,29 @@ from dbgpt.storage.vector_store.filters import (
 from dbgpt.util import string_utils
 from dbgpt.util.executor_utils import blocking_func_to_async
 from dbgpt_ext.storage.vector_store.elastic_store import ElasticsearchStoreConfig
+
+
+def _build_elasticsearch_url(uri: Optional[str], port: Optional[str]) -> str:
+    """Build an Elasticsearch URL, preserving scheme, path prefix and port."""
+    value = (uri or "localhost").strip().rstrip("/")
+    if "://" not in value:
+        value = f"http://{value}"
+
+    parts = urlsplit(value)
+    if parts.port is not None:
+        return urlunsplit(parts)
+
+    host = parts.hostname or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    auth = ""
+    if parts.username is not None:
+        auth = parts.username
+        if parts.password is not None:
+            auth += f":{parts.password}"
+        auth += "@"
+    netloc = f"{auth}{host}:{port}"
+    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
 
 
 class ElasticDocumentStore(FullTextStoreBase):
@@ -42,12 +66,18 @@ class ElasticDocumentStore(FullTextStoreBase):
         from elasticsearch import Elasticsearch
 
         self._es_config = es_config
-        self._es_url = es_config.uri or os.getenv("ELASTICSEARCH_URL", "localhost")
-        self._es_port = es_config.port or os.getenv("ELASTICSEARCH_PORT", "9200")
-        self._es_username = es_config.user or os.getenv("ELASTICSEARCH_USER", "elastic")
-        self._es_password = es_config.password or os.getenv(
-            "ELASTICSEARCH_PASSWORD", "dbgpt"
-        )
+        self._es_url = os.getenv("ELASTICSEARCH_URL") or es_config.uri or "localhost"
+        self._es_port = os.getenv("ELASTICSEARCH_PORT") or es_config.port or "9200"
+        if "ELASTICSEARCH_USERNAME" in os.environ:
+            self._es_username = os.environ["ELASTICSEARCH_USERNAME"]
+        elif "ELASTICSEARCH_USER" in os.environ:
+            self._es_username = os.environ["ELASTICSEARCH_USER"]
+        else:
+            self._es_username = es_config.user or "elastic"
+        if "ELASTICSEARCH_PASSWORD" in os.environ:
+            self._es_password = os.environ["ELASTICSEARCH_PASSWORD"]
+        else:
+            self._es_password = es_config.password or "dbgpt"
         self._index_name = name.lower()
         if string_utils.contains_chinese(name):
             bytes_str = name.encode("utf-8")
@@ -59,14 +89,15 @@ class ElasticDocumentStore(FullTextStoreBase):
         # b (Optional[float]): Controls to what degree document length normalizes
         #             tf values. The default value is 0.75.
         self._b = b or 0.75
+        es_host = _build_elasticsearch_url(self._es_url, self._es_port)
         if self._es_username and self._es_password:
             self._es_client = Elasticsearch(
-                hosts=[f"http://{self._es_url}:{self._es_port}"],
+                hosts=[es_host],
                 basic_auth=(self._es_username, self._es_password),
             )
         else:
             self._es_client = Elasticsearch(
-                hosts=[f"http://{self._es_url}:{self._es_port}"],
+                hosts=[es_host],
             )
         self._es_index_settings = {
             "analysis": {"analyzer": {"default": {"type": "standard"}}},

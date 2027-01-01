@@ -31,7 +31,7 @@ persist_path = "pilot/data"
 
 [rag.storage.full_text]
 type = "elasticsearch"
-host="127.0.0.1"
+uri="127.0.0.1"
 port=9200
 
 
