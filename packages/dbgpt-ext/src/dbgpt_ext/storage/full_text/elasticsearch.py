@@ -26,11 +26,7 @@ def _build_elasticsearch_url(uri: Optional[str], port: Optional[str]) -> str:
         value = f"http://{value}"
 
     parts = urlsplit(value)
-    try:
-        has_port = parts.port is not None
-    except ValueError:
-        has_port = False
-    if has_port:
+    if parts.port is not None:
         return urlunsplit(parts)
 
     host = parts.hostname or ""

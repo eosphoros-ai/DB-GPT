@@ -4,6 +4,8 @@ import sys
 import types
 from unittest.mock import MagicMock
 
+import pytest
+
 from dbgpt_ext.storage.full_text.elasticsearch import ElasticDocumentStore
 from dbgpt_ext.storage.vector_store.elastic_store import ElasticsearchStoreConfig
 
@@ -161,3 +163,12 @@ def test_empty_credentials_disable_basic_auth(monkeypatch):
     )
 
     elasticsearch_cls.assert_called_once_with(hosts=["http://localhost:9200"])
+
+
+@pytest.mark.parametrize("bad_port", ["65536", "not-a-port"])
+def test_invalid_explicit_port_raises_instead_of_falling_back(monkeypatch, bad_port):
+    with pytest.raises(ValueError):
+        _create_store(
+            monkeypatch,
+            env={"ELASTICSEARCH_URL": f"https://es.example.com:{bad_port}"},
+        )
