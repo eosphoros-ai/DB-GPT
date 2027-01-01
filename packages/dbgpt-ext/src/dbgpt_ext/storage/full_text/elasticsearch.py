@@ -18,6 +18,17 @@ from dbgpt.util.executor_utils import blocking_func_to_async
 from dbgpt_ext.storage.vector_store.elastic_store import ElasticsearchStoreConfig
 
 
+def _build_elasticsearch_url(uri: Optional[str], port: Optional[str]) -> str:
+    """Build an Elasticsearch URL while preserving an explicit scheme."""
+    value = (uri or "localhost").strip().rstrip("/")
+    if "://" in value:
+        scheme, host = value.split("://", 1)
+        if ":" in host:
+            return value
+        return f"{scheme}://{host}:{port}"
+    return f"http://{value}:{port}"
+
+
 class ElasticDocumentStore(FullTextStoreBase):
     """Elasticsearch index store."""
 
@@ -42,11 +53,16 @@ class ElasticDocumentStore(FullTextStoreBase):
         from elasticsearch import Elasticsearch
 
         self._es_config = es_config
-        self._es_url = es_config.uri or os.getenv("ELASTICSEARCH_URL", "localhost")
-        self._es_port = es_config.port or os.getenv("ELASTICSEARCH_PORT", "9200")
-        self._es_username = es_config.user or os.getenv("ELASTICSEARCH_USER", "elastic")
-        self._es_password = es_config.password or os.getenv(
-            "ELASTICSEARCH_PASSWORD", "dbgpt"
+        self._es_url = os.getenv("ELASTICSEARCH_URL") or es_config.uri or "localhost"
+        self._es_port = os.getenv("ELASTICSEARCH_PORT") or es_config.port or "9200"
+        self._es_username = (
+            os.getenv("ELASTICSEARCH_USERNAME")
+            or os.getenv("ELASTICSEARCH_USER")
+            or es_config.user
+            or "elastic"
+        )
+        self._es_password = (
+            os.getenv("ELASTICSEARCH_PASSWORD") or es_config.password or "dbgpt"
         )
         self._index_name = name.lower()
         if string_utils.contains_chinese(name):
@@ -59,14 +75,15 @@ class ElasticDocumentStore(FullTextStoreBase):
         # b (Optional[float]): Controls to what degree document length normalizes
         #             tf values. The default value is 0.75.
         self._b = b or 0.75
+        es_host = _build_elasticsearch_url(self._es_url, self._es_port)
         if self._es_username and self._es_password:
             self._es_client = Elasticsearch(
-                hosts=[f"http://{self._es_url}:{self._es_port}"],
+                hosts=[es_host],
                 basic_auth=(self._es_username, self._es_password),
             )
         else:
             self._es_client = Elasticsearch(
-                hosts=[f"http://{self._es_url}:{self._es_port}"],
+                hosts=[es_host],
             )
         self._es_index_settings = {
             "analysis": {"analyzer": {"default": {"type": "standard"}}},

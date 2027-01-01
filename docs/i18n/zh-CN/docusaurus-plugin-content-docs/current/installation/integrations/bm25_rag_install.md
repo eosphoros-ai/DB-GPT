@@ -28,7 +28,7 @@ Set rag storage variables below in `configs/dbgpt-bm25-rag.toml` file, let DB-GP
 
 [rag.storage]
 [rag.storage.full_text]
-type = "ElasticSearch"
+type = "elasticsearch"
 uri = "127.0.0.1"
 port = "9200"
 ```

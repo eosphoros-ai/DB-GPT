@@ -48,7 +48,7 @@ Install Elasticsearch refer https://www.elastic.co/guide/en/elasticsearch/refere
 
 ### Keyword Search Configuration
 
-Set variables below in `.env` file, let DB-GPT know how to connect to Full Text Search Engine Storage.
+Set the environment variables below so DB-GPT knows how to connect to the Full Text Search Engine storage (for Docker Compose deployments, put them in the `.env` file; alternatively configure `[rag.storage.full_text]` in the TOML config file).
 
 ```
 ELASTICSEARCH_URL=localhost
@@ -65,19 +65,20 @@ When using a `Elaticsearch` full text engine as the underlying knowledge storage
 
 The following code demonstrates how to create a connection to the Elasticsearch search engine.
 ```python
-from dbgpt_ext.storage.full_text.elasticsearch import ElasticDocumentConfig, \
-    ElasticDocumentStore
+from dbgpt_ext.storage.full_text.elasticsearch import ElasticDocumentStore
+from dbgpt_ext.storage.vector_store.elastic_store import ElasticsearchStoreConfig
+
+
 def _create_es_connector():
     """Create es connector."""
-    config = ElasticDocumentConfig(
-        name="keyword_rag_test",
+    config = ElasticsearchStoreConfig(
         uri="localhost",
         port="9200",
         user="elastic",
         password="dbgpt",
     )
 
-    return ElasticDocumentStore(config)
+    return ElasticDocumentStore(config, name="keyword_rag_test")
 ```
 
 
