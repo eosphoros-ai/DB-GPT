@@ -4,6 +4,7 @@ import json
 import os
 from concurrent.futures import Executor, ThreadPoolExecutor
 from typing import List, Optional
+from urllib.parse import urlsplit, urlunsplit
 
 from dbgpt.core import Chunk
 from dbgpt.storage.base import IndexStoreConfig, logger
@@ -19,14 +20,30 @@ from dbgpt_ext.storage.vector_store.elastic_store import ElasticsearchStoreConfi
 
 
 def _build_elasticsearch_url(uri: Optional[str], port: Optional[str]) -> str:
-    """Build an Elasticsearch URL while preserving an explicit scheme."""
+    """Build an Elasticsearch URL, preserving scheme, path prefix and port."""
     value = (uri or "localhost").strip().rstrip("/")
-    if "://" in value:
-        scheme, host = value.split("://", 1)
-        if ":" in host:
-            return value
-        return f"{scheme}://{host}:{port}"
-    return f"http://{value}:{port}"
+    if "://" not in value:
+        value = f"http://{value}"
+
+    parts = urlsplit(value)
+    try:
+        has_port = parts.port is not None
+    except ValueError:
+        has_port = False
+    if has_port:
+        return urlunsplit(parts)
+
+    host = parts.hostname or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    auth = ""
+    if parts.username is not None:
+        auth = parts.username
+        if parts.password is not None:
+            auth += f":{parts.password}"
+        auth += "@"
+    netloc = f"{auth}{host}:{port}"
+    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
 
 
 class ElasticDocumentStore(FullTextStoreBase):
@@ -55,15 +72,16 @@ class ElasticDocumentStore(FullTextStoreBase):
         self._es_config = es_config
         self._es_url = os.getenv("ELASTICSEARCH_URL") or es_config.uri or "localhost"
         self._es_port = os.getenv("ELASTICSEARCH_PORT") or es_config.port or "9200"
-        self._es_username = (
-            os.getenv("ELASTICSEARCH_USERNAME")
-            or os.getenv("ELASTICSEARCH_USER")
-            or es_config.user
-            or "elastic"
-        )
-        self._es_password = (
-            os.getenv("ELASTICSEARCH_PASSWORD") or es_config.password or "dbgpt"
-        )
+        if "ELASTICSEARCH_USERNAME" in os.environ:
+            self._es_username = os.environ["ELASTICSEARCH_USERNAME"]
+        elif "ELASTICSEARCH_USER" in os.environ:
+            self._es_username = os.environ["ELASTICSEARCH_USER"]
+        else:
+            self._es_username = es_config.user or "elastic"
+        if "ELASTICSEARCH_PASSWORD" in os.environ:
+            self._es_password = os.environ["ELASTICSEARCH_PASSWORD"]
+        else:
+            self._es_password = es_config.password or "dbgpt"
         self._index_name = name.lower()
         if string_utils.contains_chinese(name):
             bytes_str = name.encode("utf-8")

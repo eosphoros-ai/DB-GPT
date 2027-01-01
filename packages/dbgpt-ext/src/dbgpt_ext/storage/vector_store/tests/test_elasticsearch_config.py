@@ -107,3 +107,57 @@ def test_legacy_elasticsearch_user_env_is_supported(monkeypatch):
         hosts=["http://10.1.2.3:9200"],
         basic_auth=("legacy-user", "legacy-password"),
     )
+
+
+def test_ipv6_uri_gets_configured_port(monkeypatch):
+    elasticsearch_cls = _create_store(
+        monkeypatch,
+        env={
+            "ELASTICSEARCH_URL": "http://[::1]",
+            "ELASTICSEARCH_PORT": "9200",
+        },
+    )
+
+    elasticsearch_cls.assert_called_once_with(
+        hosts=["http://[::1]:9200"],
+        basic_auth=("elastic", "dbgpt"),
+    )
+
+
+def test_path_prefix_uri_gets_port_before_path(monkeypatch):
+    elasticsearch_cls = _create_store(
+        monkeypatch,
+        env={
+            "ELASTICSEARCH_URL": "https://es.example.com/proxy",
+            "ELASTICSEARCH_PORT": "9443",
+        },
+    )
+
+    elasticsearch_cls.assert_called_once_with(
+        hosts=["https://es.example.com:9443/proxy"],
+        basic_auth=("elastic", "dbgpt"),
+    )
+
+
+def test_scheme_less_uri_with_port_is_not_duplicated(monkeypatch):
+    elasticsearch_cls = _create_store(
+        monkeypatch,
+        env={"ELASTICSEARCH_URL": "es.example.com:9443"},
+    )
+
+    elasticsearch_cls.assert_called_once_with(
+        hosts=["http://es.example.com:9443"],
+        basic_auth=("elastic", "dbgpt"),
+    )
+
+
+def test_empty_credentials_disable_basic_auth(monkeypatch):
+    elasticsearch_cls = _create_store(
+        monkeypatch,
+        env={
+            "ELASTICSEARCH_USERNAME": "",
+            "ELASTICSEARCH_PASSWORD": "",
+        },
+    )
+
+    elasticsearch_cls.assert_called_once_with(hosts=["http://localhost:9200"])
