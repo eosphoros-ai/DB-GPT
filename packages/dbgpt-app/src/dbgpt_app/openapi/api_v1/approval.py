@@ -110,7 +110,11 @@ def _sql_text(args: dict) -> str:
 
 def _is_readonly_sql(args: dict) -> bool:
     """Use the executor's SQL boundary, including comments and read-only CTEs."""
-    from .tools.sql_read_only import ReadOnlySqlError, read_only_sql
+    from .tools.sql_read_only import (
+        ReadOnlySqlError,
+        is_executable_comment,
+        read_only_sql,
+    )
 
     sql = _sql_text(args)
     try:
@@ -129,7 +133,9 @@ def _is_readonly_sql(args: dict) -> bool:
     if first is None or first.normalized not in {"SHOW", "DESC", "DESCRIBE"}:
         return False
     return not any(
-        token.ttype in T.Keyword.DDL
+        is_executable_comment(token)
+        or token.ttype in T.Keyword.DDL
+        or token.ttype in T.Keyword.DCL
         or token.ttype in T.Keyword.DML
         or (token.ttype in T.Keyword and token.normalized == "INTO")
         for token in statement.flatten()
