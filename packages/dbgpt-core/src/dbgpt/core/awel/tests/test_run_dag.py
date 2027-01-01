@@ -1,3 +1,6 @@
+import asyncio
+import gc
+import weakref
 from typing import List
 
 import pytest
@@ -184,3 +187,221 @@ async def test_branch_node_shared_join_default_can_skip(
         assert res.current_task_context.current_state == TaskState.SUCCESS
         expect_res = 999 if is_odd else 888
         assert res.current_task_context.task_output.output == expect_res
+
+
+@pytest.mark.asyncio
+async def test_failed_call_releases_intermediates() -> None:
+    """A failed non-streaming call must release its DAG context (issue #3462).
+
+    The DAG stays loaded for later requests, so intermediates of a failed
+    request must be collectible once the call ends, as after a success.
+    """
+
+    class Intermediate:
+        pass
+
+    refs: list[weakref.ReferenceType[Intermediate]] = []
+
+    def allocate(_) -> Intermediate:
+        value = Intermediate()
+        refs.append(weakref.ref(value))
+        return value
+
+    def fail(_) -> None:
+        raise ValueError("map failed")
+
+    with DAG("failed-request") as _dag:
+        first = MapOperator(allocate)
+        last = MapOperator(fail)
+        first >> last
+
+    errors: list[str] = []
+
+    async def request() -> None:
+        try:
+            await last.call("input")
+        except ValueError as e:
+            errors.append(str(e))
+
+    # Via a task, as in the issue repro: the request task's frames must be
+    # able to unwind (and be collected) for the intermediate to be freed.
+    await asyncio.create_task(request())
+    assert len(errors) == 1
+    assert "map failed" in errors[0]
+
+    await asyncio.sleep(0)
+    gc.collect()
+    assert refs[0]() is None
+
+
+@pytest.mark.asyncio
+async def test_cleanup_failure_preserves_execution_error() -> None:
+    """A failing after-dag-end hook must not replace the execution error.
+
+    The hook runs during failure cleanup; its error is logged separately,
+    the original map error reaches the caller, and the DAG context is
+    still deregistered so intermediates are released.
+    """
+
+    def allocate(_) -> str:
+        return "intermediate"
+
+    def fail(_) -> None:
+        raise ValueError("map failed")
+
+    async def failing_hook(_task_id: int) -> None:
+        raise RuntimeError("cleanup hook failed")
+
+    with DAG("failed-request-cleanup") as dag:
+        first = MapOperator(allocate)
+        last = MapOperator(fail)
+        first >> last
+    first.after_dag_end = failing_hook  # type: ignore[method-assign]
+    last.after_dag_end = failing_hook  # type: ignore[method-assign]
+
+    errors: list[str] = []
+
+    async def request() -> None:
+        try:
+            await last.call("input")
+        except ValueError as e:
+            errors.append(str(e))
+
+    await asyncio.create_task(request())
+    assert errors == ["map failed"]
+    # The hook failure is logged separately and must not strand the context:
+    # the DAG deregisters it even though cleanup raised.
+    assert dag._event_loop_task_id_to_ctx == {}
+
+
+@pytest.mark.asyncio
+async def test_successful_call_propagates_cleanup_failure() -> None:
+    async def failing_hook(_task_id: int) -> None:
+        raise RuntimeError("cleanup hook failed")
+
+    with DAG("successful-request-cleanup") as dag:
+        node = MapOperator(lambda value: value)
+    node.after_dag_end = failing_hook  # type: ignore[method-assign]
+
+    # An unrelated caller exception is not a failure of the DAG execution.
+    try:
+        raise LookupError("handled by the caller")
+    except LookupError:
+        with pytest.raises(RuntimeError, match="cleanup hook failed"):
+            await node.call("input")
+
+    assert dag._event_loop_task_id_to_ctx == {}
+
+
+@pytest.mark.asyncio
+async def test_cancelled_call_releases_dag_context() -> None:
+    running = asyncio.Event()
+
+    async def wait_for_cancellation(value: str) -> str:
+        running.set()
+        await asyncio.Event().wait()
+        return value
+
+    async def failing_hook(_task_id: int) -> None:
+        raise RuntimeError("cleanup hook failed")
+
+    with DAG("cancelled-request") as dag:
+        node = MapOperator(wait_for_cancellation)
+    node.after_dag_end = failing_hook  # type: ignore[method-assign]
+
+    request = asyncio.create_task(node.call("input"))
+    try:
+        await asyncio.wait_for(running.wait(), timeout=5)
+    finally:
+        request.cancel()
+    assert dag._event_loop_task_id_to_ctx
+    with pytest.raises(asyncio.CancelledError):
+        await request
+
+    assert dag._event_loop_task_id_to_ctx == {}
+
+
+@pytest.mark.asyncio
+async def test_failing_end_hook_waits_for_sibling_before_releasing_context() -> None:
+    sibling_started = asyncio.Event()
+    failure_started = asyncio.Event()
+    release_sibling = asyncio.Event()
+    sibling_finished = asyncio.Event()
+    context_seen: list[bool] = []
+
+    async def failing_hook(_task_id: int) -> None:
+        await sibling_started.wait()
+        failure_started.set()
+        raise RuntimeError("cleanup hook failed")
+
+    async def sibling_hook(task_id: int) -> None:
+        sibling_started.set()
+        try:
+            await release_sibling.wait()
+            context_seen.append(task_id in dag._event_loop_task_id_to_ctx)
+        finally:
+            sibling_finished.set()
+
+    with DAG("failing-end-hook") as dag:
+        first = MapOperator(lambda value: value)
+        last = MapOperator(lambda value: value)
+        first >> last
+    first.after_dag_end = failing_hook  # type: ignore[method-assign]
+    last.after_dag_end = sibling_hook  # type: ignore[method-assign]
+
+    request = asyncio.create_task(last.call("input"))
+    try:
+        await asyncio.wait_for(failure_started.wait(), timeout=5)
+        # The failed hook has returned, but its sibling still needs the context.
+        done, _ = await asyncio.wait({request}, timeout=0.01)
+        assert not done
+        assert dag._event_loop_task_id_to_ctx
+    finally:
+        release_sibling.set()
+        await asyncio.wait_for(sibling_finished.wait(), timeout=5)
+        with pytest.raises(RuntimeError, match="cleanup hook failed"):
+            await request
+
+    assert context_seen == [True]
+    assert dag._event_loop_task_id_to_ctx == {}
+
+
+@pytest.mark.asyncio
+async def test_end_hook_accepts_future() -> None:
+    with DAG("future-end-hook") as dag:
+        node = MapOperator(lambda value: value)
+
+    def future_hook(_task_id: int) -> asyncio.Future[None]:
+        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        future.set_result(None)
+        return future
+
+    node.after_dag_end = future_hook  # type: ignore[method-assign]
+    assert await node.call("input") == "input"
+    assert dag._event_loop_task_id_to_ctx == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail_workflow", [False, True])
+async def test_cancelled_end_hook_preserves_workflow_failure(
+    fail_workflow: bool,
+) -> None:
+    def execute(value: str) -> str:
+        if fail_workflow:
+            raise ValueError("map failed")
+        return value
+
+    async def cancelled_hook(_task_id: int) -> None:
+        raise asyncio.CancelledError("hook cancelled")
+
+    with DAG("cancelled-end-hook") as dag:
+        node = MapOperator(execute)
+    node.after_dag_end = cancelled_hook  # type: ignore[method-assign]
+
+    if fail_workflow:
+        with pytest.raises(ValueError, match="map failed"):
+            await node.call("input")
+    else:
+        with pytest.raises(asyncio.CancelledError):
+            await node.call("input")
+    assert dag._event_loop_task_id_to_ctx == {}
