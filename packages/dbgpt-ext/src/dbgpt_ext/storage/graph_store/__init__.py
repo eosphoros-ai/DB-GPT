@@ -27,6 +27,15 @@ def _import_neo4j() -> Tuple[Type, Type]:
     return Neo4jStore, Neo4jStoreConfig
 
 
+def _import_hydradb() -> Tuple[Type, Type]:
+    from dbgpt_ext.storage.graph_store.hydradb_store import (
+        HydraDBStore,
+        HydraDBStoreConfig,
+    )
+
+    return HydraDBStore, HydraDBStoreConfig
+
+
 def __getattr__(name: str) -> Tuple[Type, Type]:
     if name == "Memory":
         return _import_memgraph()
@@ -34,8 +43,10 @@ def __getattr__(name: str) -> Tuple[Type, Type]:
         return _import_tugraph()
     elif name == "Neo4j":
         return _import_neo4j()
+    elif name == "HydraDB":
+        return _import_hydradb()
     else:
         raise AttributeError(f"Could not find: {name}")
 
 
-__all__ = ["Memory", "TuGraph", "Neo4j"]
+__all__ = ["Memory", "TuGraph", "Neo4j", "HydraDB"]
