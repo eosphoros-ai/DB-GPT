@@ -50,7 +50,11 @@ class RemoteModelWorker(ModelWorker):
             delimiter = b"\0"
             buffer = b""
             url = self.worker_addr + "/generate_stream"
-            logger.debug(f"Send async_generate_stream to url {url}, params: {params}")
+            logger.debug(
+                "Send async_generate_stream to url %s for model %s",
+                url,
+                params.get("model"),
+            )
             async with client.stream(
                 "POST",
                 url,
@@ -78,7 +82,9 @@ class RemoteModelWorker(ModelWorker):
 
         async with httpx.AsyncClient() as client:
             url = self.worker_addr + "/generate"
-            logger.debug(f"Send async_generate to url {url}, params: {params}")
+            logger.debug(
+                "Send async_generate to url %s for model %s", url, params.get("model")
+            )
             response = await client.post(
                 url,
                 headers=self._get_trace_headers(),

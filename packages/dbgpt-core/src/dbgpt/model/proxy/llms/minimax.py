@@ -1,6 +1,7 @@
 import os
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Dict, Optional, Type, Union, cast
+from concurrent.futures import Executor
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Type, Union, cast
 
 from dbgpt.core import ModelMetadata, ModelRequest
 from dbgpt.core.awel.flow import (
@@ -25,6 +26,16 @@ if TYPE_CHECKING:
     ClientType = Union[AsyncAzureOpenAI, AsyncOpenAI]
 
 _DEFAULT_MODEL = "MiniMax-M3"
+_M4_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+_M4 = ModelMetadata(
+    model="MiniMax-M4",
+    context_length=1_000_000,
+    max_output_length=262_144,
+    description="MiniMax reasoning model with image, video, and tool support.",
+    link="https://platform.minimax.io/docs/api-reference/text-openai-api",
+    function_calling=True,
+    metadata={"reasoning_variants": _M4_EFFORTS},
+)
 
 
 @auto_register_resource(
@@ -56,6 +67,19 @@ class MiniMaxDeployModelParameters(OpenAICompatibleDeployModelParameters):
         },
     )
 
+    reasoning_effort: Optional[str] = field(
+        default=None,
+        metadata={
+            "help": _("MiniMax-M4 thinking effort. Omit to use its default (max)."),
+            "valid_values": _M4_EFFORTS,
+        },
+    )
+
+    def __post_init__(self) -> None:
+        # The worker reads its window from the deployment before requesting inference.
+        if self.real_provider_model_name == _M4.model and self.context_length is None:
+            self.context_length = _M4.context_length
+
 
 async def minimax_generate_stream(
     model: ProxyModel, tokenizer, params, device, context_len=2048
@@ -74,6 +98,8 @@ class MiniMaxLLMClient(OpenAILLMClient):
     API Reference: https://platform.minimax.io/docs/api-reference/text-openai-api
     """
 
+    _tool_reasoning_models = ("MiniMax-M4",)
+
     def __init__(
         self,
         api_key: Optional[str] = None,
@@ -83,7 +109,7 @@ class MiniMaxLLMClient(OpenAILLMClient):
         model: Optional[str] = _DEFAULT_MODEL,
         proxies: Optional["ProxiesTypes"] = None,
         timeout: Optional[int] = 240,
-        model_alias: Optional[str] = _DEFAULT_MODEL,
+        model_alias: Optional[str] = None,
         context_length: Optional[int] = None,
         openai_client: Optional["ClientType"] = None,
         openai_kwargs: Optional[Dict[str, Any]] = None,
@@ -95,7 +121,7 @@ class MiniMaxLLMClient(OpenAILLMClient):
         api_key = api_key or os.getenv("MINIMAX_API_KEY")
         model = model or _DEFAULT_MODEL
         if not context_length:
-            context_length = 204800
+            context_length = _M4.context_length if model == _M4.model else 204800
 
         if not api_key:
             raise ValueError(
@@ -110,12 +136,44 @@ class MiniMaxLLMClient(OpenAILLMClient):
             model=model,
             proxies=proxies,
             timeout=timeout,
-            model_alias=model_alias,
+            model_alias=model_alias if model_alias is not None else model,
             context_length=context_length,
             openai_client=openai_client,
             openai_kwargs=openai_kwargs,
             **kwargs,
         )
+
+    @classmethod
+    def new_client(
+        cls,
+        model_params: MiniMaxDeployModelParameters,
+        default_executor: Optional[Executor] = None,
+    ) -> "MiniMaxLLMClient":
+        effort = model_params.reasoning_effort
+        model = model_params.real_provider_model_name
+        if effort is not None and (model != _M4.model or effort not in _M4_EFFORTS):
+            raise ValueError(
+                f"Unsupported MiniMax reasoning effort {effort!r} for {model}"
+            )
+        client = cast(
+            MiniMaxLLMClient, super().new_client(model_params, default_executor)
+        )
+        if effort is not None:
+            client._openai_kwargs["reasoning_effort"] = effort
+        return client
+
+    async def models(self) -> List[ModelMetadata]:
+        deployed = await super().models()
+        if self.default_model != _M4.model:
+            return deployed
+        return [
+            replace(
+                _M4,
+                model=deployed[0].model,
+                context_length=deployed[0].context_length,
+                metadata={**(_M4.metadata or {}), **(deployed[0].metadata or {})},
+            )
+        ]
 
     def check_sdk_version(self, version: str) -> None:
         if not version >= "1.0":
@@ -165,12 +223,13 @@ register_proxy_model_adapter(
             context_length=204800,
             max_output_length=192000,
             description=(
-                "MiniMax-M3 by MiniMax. Latest flagship model with enhanced "
+                "MiniMax-M3 by MiniMax. Model with enhanced "
                 "reasoning, coding and tool use."
             ),
             link="https://platform.minimax.io/docs/api-reference/text-openai-api",
             function_calling=True,
         ),
+        _M4,
         ModelMetadata(
             model="MiniMax-M2.7",
             context_length=204800,

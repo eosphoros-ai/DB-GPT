@@ -511,11 +511,8 @@ class DefaultModelWorker(ModelWorker):
             model_output = ModelOutput.build(output)
         else:
             raise ValueError(f"Invalid output type: {type(output)}")
-        current_output = ""
-        if model_output.has_thinking:
-            current_output = model_output.thinking_text or ""
-        if model_output.has_text:
-            current_output += model_output.text
+        # Only visible text belongs in the console, request logs, and trace output.
+        current_output = model_output.text if model_output.has_text else ""
         incremental_output = current_output[len(previous_response) :]
         print(incremental_output, end="", flush=True)
 

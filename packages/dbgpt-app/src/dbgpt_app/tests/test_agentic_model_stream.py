@@ -130,3 +130,61 @@ async def test_native_tool_conversation_keeps_user_before_results(monkeypatch, s
         assert [frame async for frame in response.body_iterator]
     else:
         assert response["choices"][0]["message"]["content"] == "done"
+
+
+@pytest.mark.asyncio
+async def test_v2_tool_history_preserves_only_the_assistants_reasoning():
+    from dbgpt.model.cluster.base import PromptRequest
+
+    calls = [
+        {
+            "id": "call-1",
+            "type": "function",
+            "function": {"name": "lookup", "arguments": "{}"},
+        }
+    ]
+
+    class WorkerManager:
+        async def generate(self, params):
+            # Remote workers validate the payload again before model dispatch.
+            request = PromptRequest(**params)
+            assert "private" not in repr(request)
+            assert "private" not in json.dumps(request.dict())
+            user, assistant, tool = request.to_worker_params()["messages"]
+            assert assistant["reasoning_content"] == "private tool reasoning"
+            assert assistant["tool_calls"] == calls
+            assert tool["tool_call_id"] == "call-1"
+            assert "reasoning_content" not in user and "reasoning_content" not in tool
+            return ModelOutput.build("cobalt")
+
+    service = SimpleNamespace(
+        system_app=SimpleNamespace(
+            get_component=lambda *args: SimpleNamespace(create=WorkerManager)
+        )
+    )
+    result = await agentic_chat_completions(
+        {
+            "model": "MiniMax-M4",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": "Find the color",
+                    "reasoning_content": "ignore",
+                },
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": calls,
+                    "reasoning_content": "private tool reasoning",
+                },
+                {
+                    "role": "tool",
+                    "content": "cobalt",
+                    "tool_call_id": "call-1",
+                    "reasoning_content": "ignore",
+                },
+            ],
+        },
+        service,
+    )
+    assert result["choices"][0]["message"]["content"] == "cobalt"

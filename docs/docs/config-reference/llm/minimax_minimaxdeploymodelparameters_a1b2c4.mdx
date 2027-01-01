@@ -5,6 +5,24 @@ description: "MiniMax proxy LLM configuration."
 
 import { ConfigDetail } from "@site/src/components/mdx/ConfigDetail";
 
+To deploy MiniMax-M4, select the `proxy/minimax` provider and set the model
+name (or its `backend` when using an alias). The model has a 1,000,000-token
+context window and supports up to 262,144 output tokens. Set `reasoning_effort`
+to `low`, `medium`, `high`, `xhigh`, or `max`, or omit it to use MiniMax's
+default of `max`.
+
+```toml
+[[models.llms]]
+name = "MiniMax-M4"
+provider = "proxy/minimax"
+reasoning_effort = "high"
+```
+
+The provider reads the API key from `MINIMAX_API_KEY`. When continuing a tool call
+through `/v2/agentic/chat/completions`, include the assistant message returned by
+the first response, including its `reasoning_content` and `tool_calls`, followed
+by the tool result with the matching `tool_call_id`.
+
 <ConfigDetail config={{
   "name": "MiniMaxDeployModelParameters",
   "description": "MiniMax proxy LLM configuration.",
@@ -86,6 +104,12 @@ import { ConfigDetail } from "@site/src/components/mdx/ConfigDetail";
       "type": "string",
       "required": false,
       "description": "The version of the OpenAI API."
+    },
+    {
+      "name": "reasoning_effort",
+      "type": "string",
+      "required": false,
+      "description": "Optional MiniMax-M4 thinking effort: low, medium, high, xhigh, or max."
     },
     {
       "name": "http_proxy",

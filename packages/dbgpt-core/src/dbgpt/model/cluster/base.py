@@ -38,6 +38,14 @@ class PromptRequest(BaseModel):
     """Native function definitions, retained across remote worker requests."""
     tool_choice: Optional[Union[str, Dict[str, Any]]] = None
 
+    def to_worker_params(self) -> Dict[str, Any]:
+        """Forward tool-call replay data without including it in regular dumps."""
+        params = self.dict(exclude_none=True, exclude={"messages"})
+        params["messages"] = [
+            m.to_worker_dict(exclude_none=True) for m in self.messages
+        ]
+        return params
+
 
 class EmbeddingsRequest(BaseModel):
     model: str
