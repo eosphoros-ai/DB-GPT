@@ -1,19 +1,20 @@
 """HydraDB community store adapter.
 
 Writes go through batched ``UNWIND`` statements. HydraDB rejects a lone
-``CREATE``/``MERGE`` of a node, ``SET n += $map``, ``CONTAINS``, ``IN``,
-``IS NULL``, undirected patterns, and ``RETURN`` of a node or a path binding.
-Reads that need whole paths use ``CALL algo.SSpaths``. Reads that need
-properties project ``n.prop`` / ``r.prop`` and rebuild vertices client-side.
+``CREATE``/``MERGE`` of a node and ``SET n += $map``. Reads that need whole
+paths use ``CALL algo.SSpaths``. Reads that need properties project
+``n.prop`` / ``r.prop`` and rebuild vertices client-side.
 
-Keyword search cannot use ``CONTAINS``. Chunk text is fetched with a bounded
-``LIMIT`` and filtered in Python with a case-sensitive substring check, which
-is the same comparison Neo4j ``CONTAINS`` does, over whatever fit in the scan.
+Keyword search still fetches chunk text with a bounded ``LIMIT`` and filters
+in Python with a case-sensitive substring check. HydraDB 0.6.0 experimental
+accepts ``CONTAINS``, but the scan keeps working if a node rejects it.
 """
 
+import asyncio
 import json
 import logging
 import re
+import threading
 from typing import (
     Any,
     AsyncGenerator,
@@ -27,6 +28,7 @@ from typing import (
     Union,
 )
 
+from dbgpt.core import Chunk
 from dbgpt.storage.graph_store.graph import (
     Direction,
     Edge,
@@ -93,6 +95,10 @@ class HydraDBStoreAdapter(GraphStoreAdapter):
 
     def __init__(self, graph_store: HydraDBStore) -> None:
         super().__init__(graph_store)
+        # Serialize writes and deletes in this process so a degree check
+        # cannot race with an include-edge write on the same vertex.
+        self._write_lock = threading.RLock()
+        self._pending_cleanup: List[Tuple[str, str]] = []
         # No indexes to create. HydraDB matches nodes by the integer id.
         self.create_graph(getattr(graph_store.get_config(), "name", "") or "")
 
@@ -126,7 +132,37 @@ class HydraDBStoreAdapter(GraphStoreAdapter):
         return _ident(self.get_graph_config().next_type, "next type")
 
     def _run(self, query: str, **params: Any) -> List[Any]:
-        return self.graph_store.conn.run(query, **params)
+        with self._write_lock:
+            return self.graph_store.conn.run(query, **params)
+
+    def _logical_vertex_type(self, storage_label: Optional[str]) -> Optional[str]:
+        if not storage_label:
+            return storage_label
+        mapping = {
+            self.get_vertex_type(): GraphElemType.ENTITY.value,
+            self._chunk_type(): GraphElemType.CHUNK.value,
+            self._document_type(): GraphElemType.DOCUMENT.value,
+        }
+        return mapping.get(storage_label, storage_label)
+
+    def _logical_edge_type(
+        self, rel_type: str, src_label: Optional[str], dst_label: Optional[str]
+    ) -> str:
+        if rel_type == self.get_edge_type():
+            return GraphElemType.RELATION.value
+        if rel_type == self._next_type():
+            return GraphElemType.CHUNK_NEXT_CHUNK.value
+        if rel_type == self._include_type():
+            src = self._logical_vertex_type(src_label)
+            dst = self._logical_vertex_type(dst_label)
+            if src == GraphElemType.DOCUMENT.value and dst == GraphElemType.CHUNK.value:
+                return GraphElemType.DOCUMENT_INCLUDE_CHUNK.value
+            if src == GraphElemType.CHUNK.value and dst == GraphElemType.CHUNK.value:
+                return GraphElemType.CHUNK_INCLUDE_CHUNK.value
+            if src == GraphElemType.CHUNK.value and dst == GraphElemType.ENTITY.value:
+                return GraphElemType.CHUNK_INCLUDE_ENTITY.value
+            return GraphElemType.INCLUDE.value
+        return rel_type
 
     def _run_batches(self, query: str, rows: List[Dict[str, Any]]) -> None:
         if not rows:
@@ -143,6 +179,9 @@ class HydraDBStoreAdapter(GraphStoreAdapter):
         ``WHERE`` clause can filter.
         """
         del kwargs
+        return await asyncio.to_thread(self._discover_communities)
+
+    def _discover_communities(self) -> List[str]:
         query = (
             f"MATCH (n:{self.get_vertex_type()}) "
             "RETURN DISTINCT n._community_id AS community_id"
@@ -160,6 +199,9 @@ class HydraDBStoreAdapter(GraphStoreAdapter):
 
     async def get_community(self, community_id: str) -> Community:
         """Get one community by the ``_community_id`` property."""
+        return await asyncio.to_thread(self._get_community, community_id)
+
+    def _get_community(self, community_id: str) -> Community:
         entity = self.get_vertex_type()
         relation = self.get_edge_type()
         vertex_query = f"""
@@ -496,12 +538,10 @@ class HydraDBStoreAdapter(GraphStoreAdapter):
             raise ValueError(
                 "Chunk parent ID and name are required (document_include_chunk)"
             )
-        document = Vertex(
-            vid=chunk.chunk_parent_id,
-            name=chunk.chunk_parent_name,
-            vertex_type=GraphElemType.DOCUMENT.value,
-        )
-        self.upsert_documents(iter([document]))
+        # Create the parent if it is missing. Do not rewrite content: the
+        # parent vertex here has no content property, and writing "" would
+        # erase a document that was stored earlier.
+        self._ensure_document(chunk.chunk_parent_id, chunk.chunk_parent_name)
         self.upsert_chunks(iter([chunk]))
         self.upsert_edge(
             iter(
@@ -604,9 +644,18 @@ class HydraDBStoreAdapter(GraphStoreAdapter):
         if not chunk_ids:
             return
         neighbors = self._chunk_neighbors(chunk_ids)
+        seen = set(neighbors)
+        for item in self._pending_cleanup:
+            if item not in seen:
+                neighbors.append(item)
+                seen.add(item)
+        # Keep the neighbor list until cleanup finishes so a retry after a
+        # failed relation delete can still find isolated vertices.
+        self._pending_cleanup = list(neighbors)
         self._delete_vertices(self._chunk_type(), chunk_ids)
         self._delete_relations_by_chunk(chunk_ids)
         self._delete_if_isolated(neighbors)
+        self._pending_cleanup = []
 
     def delete_triplet(self, sub: str, rel: str, obj: str) -> None:
         """Delete one relation edge."""
@@ -742,21 +791,23 @@ class HydraDBStoreAdapter(GraphStoreAdapter):
         fan: Optional[int] = None,
         limit: Optional[int] = None,
     ) -> MemoryGraph:
-        """Return document -include-> chunk -include-> entity chains."""
+        """Return document to chunk to entity chains, including nested chunks.
+
+        Hierarchical ingest writes document -> parent chunk -> leaf chunk ->
+        entity. The leaf is often not a direct document child, so the walk
+        starts at the entity and climbs include edges up to the document.
+        """
         del topk, score_threshold, direct, depth, fan
         graph = MemoryGraph()
         if not subs:
             return graph
         limit = self._limit(limit)
-        document = self._document_type()
         chunk = self._chunk_type()
         entity = self.get_vertex_type()
         include = self._include_type()
-        query = f"""
-        MATCH (d:{document})-[r1:{include}]->(c:{chunk})-[r2:{include}]->
-              (e:{entity} {{id: $id}})
-        RETURN d.vid AS dvid, d.name AS dname,
-               c.vid AS cvid, c.name AS cname, c.content AS content,
+        chunk_query = f"""
+        MATCH (c:{chunk})-[:{include}]->(e:{entity} {{id: $id}})
+        RETURN c.vid AS cvid, c.name AS cname, c.content AS content,
                e.vid AS evid, e.name AS ename
         LIMIT {limit}
         """
@@ -765,12 +816,15 @@ class HydraDBStoreAdapter(GraphStoreAdapter):
                 logger.warning("HydraDB does not support embedding similarity search.")
                 continue
             try:
-                rows = self._run(query, id=vertex_key(entity, str(sub)))
+                rows = self._run(chunk_query, id=vertex_key(entity, str(sub)))
             except Exception as exc:
                 logger.error("Failed to explore docgraph for %s: %s", sub, exc)
                 continue
             for record in rows:
-                self._add_include_chain(graph, record, document, chunk, entity, include)
+                self._add_entity_chunk(graph, record, chunk, entity, include)
+                cvid = record.get("cvid")
+                if cvid:
+                    self._attach_document_chain(graph, str(cvid))
         return graph
 
     def explore_docgraph_without_entities(
@@ -804,8 +858,6 @@ class HydraDBStoreAdapter(GraphStoreAdapter):
             return graph
 
         chunk = self._chunk_type()
-        document = self._document_type()
-        include = self._include_type()
         # Scan bound is independent of how many hits the caller asked for.
         scan = max(limit, self.MAX_QUERY_LIMIT)
         chunk_query = f"""
@@ -813,23 +865,11 @@ class HydraDBStoreAdapter(GraphStoreAdapter):
         RETURN c.vid AS vid, c.name AS name, c.content AS content
         LIMIT {scan}
         """
-        link_query = f"""
-        MATCH (d:{document})-[:{include}]->(c:{chunk})
-        RETURN d.vid AS dvid, d.name AS dname, c.vid AS cvid
-        LIMIT {scan}
-        """
         try:
             chunk_rows = list(self._run(chunk_query))
-            link_rows = list(self._run(link_query))
         except Exception as exc:
             logger.error("Failed to scan chunks for keywords: %s", exc)
             return graph
-
-        links: Dict[str, List[Any]] = {}
-        for record in link_rows:
-            cvid = record.get("cvid")
-            if cvid is not None:
-                links.setdefault(str(cvid), []).append(record)
 
         matched = 0
         for record in chunk_rows:
@@ -848,25 +888,9 @@ class HydraDBStoreAdapter(GraphStoreAdapter):
                     content=content,
                 )
             )
-            for link in links.get(cvid, []):
-                dvid = link.get("dvid")
-                if not dvid:
-                    continue
-                graph.upsert_vertex(
-                    self._typed_vertex(
-                        dvid,
-                        link.get("dname"),
-                        document,
-                    )
-                )
-                graph.append_edge(
-                    Edge(
-                        sid=str(dvid),
-                        tid=cvid,
-                        name=include,
-                        edge_type=GraphElemType.DOCUMENT_INCLUDE_CHUNK.value,
-                    )
-                )
+            # Resolve the document from this chunk, including parent chunks.
+            # A separate global link scan can miss the matching include edge.
+            self._attach_document_chain(graph, cvid)
         return graph
 
     def query(self, query: str, **kwargs) -> MemoryGraph:
@@ -894,7 +918,7 @@ class HydraDBStoreAdapter(GraphStoreAdapter):
         The base method is annotated as a coroutine that returns a generator.
         Callers iterate it, which is what TuGraph does too.
         """
-        yield self.query(query, **kwargs)
+        yield await asyncio.to_thread(self.query, query, **kwargs)
 
     def _node_upsert(self, label: str, extra_assignments: str) -> str:
         # The label has to be in SET, and every value has to be a row field.
@@ -905,15 +929,37 @@ class HydraDBStoreAdapter(GraphStoreAdapter):
         SET n:{label}, n.vid = row.vid, n.name = row.name{extra_assignments}
         """
 
-    def _chunk_row(self, label: str, chunk: Union[Vertex, ParagraphChunk]) -> Dict:
-        if isinstance(chunk, ParagraphChunk):
-            vid = chunk.chunk_id
-            name = chunk.chunk_name or vid
-            content = chunk.content or ""
-        else:
+    def _ensure_document(self, vid: str, name: str) -> None:
+        """Create a document vertex without touching stored content."""
+        label = self._document_type()
+        query = f"""
+        UNWIND $rows AS row
+        MERGE (n {{id: row.id}})
+        SET n:{label}, n.vid = row.vid, n.name = row.name
+        """
+        self._run(
+            query,
+            rows=[
+                {
+                    "id": vertex_key(label, vid),
+                    "vid": _text(vid),
+                    "name": _text(name, vid),
+                }
+            ],
+        )
+
+    def _chunk_row(
+        self, label: str, chunk: Union[Vertex, Chunk, ParagraphChunk]
+    ) -> Dict:
+        if isinstance(chunk, Vertex):
             vid = chunk.vid
             name = chunk.name or vid
             content = chunk.get_prop("content") or ""
+        else:
+            # GraphRAG passes base Chunk objects into upsert_chunk_include_entity.
+            vid = chunk.chunk_id
+            name = chunk.chunk_name or vid
+            content = chunk.content or ""
         return {
             "id": vertex_key(label, vid),
             "vid": _text(vid),
@@ -951,7 +997,7 @@ class HydraDBStoreAdapter(GraphStoreAdapter):
         LIMIT {int(limit)}
         """
         for record in self._run(query):
-            self._append_named_edge(graph, record, rel)
+            self._append_named_edge(graph, record, rel, src, dst)
 
     def _entity_vertex(self, record) -> Optional[Vertex]:
         vid = record.get("vid")
@@ -971,17 +1017,24 @@ class HydraDBStoreAdapter(GraphStoreAdapter):
         if not vid:
             return None
         props = {key: value for key, value in props.items() if value is not None}
-        props["vertex_type"] = vertex_type
+        props["vertex_type"] = self._logical_vertex_type(vertex_type)
         props["id"] = str(vid)
         return Vertex(vid=str(vid), name=_text(name, str(vid)), **props)
 
-    def _append_named_edge(self, graph: MemoryGraph, record, rel_type: str) -> None:
+    def _append_named_edge(
+        self,
+        graph: MemoryGraph,
+        record,
+        rel_type: str,
+        src_label: Optional[str] = None,
+        dst_label: Optional[str] = None,
+    ) -> None:
         svid = record.get("svid")
         tvid = record.get("tvid")
         if not svid or not tvid:
             return
         name = record.get("name") or rel_type
-        props = {"edge_type": rel_type}
+        props = {"edge_type": self._logical_edge_type(rel_type, src_label, dst_label)}
         description = record.get("description")
         chunk_id = record.get("chunk_id")
         if description is not None:
@@ -1027,6 +1080,95 @@ class HydraDBStoreAdapter(GraphStoreAdapter):
                     edge_type=GraphElemType.CHUNK_INCLUDE_ENTITY.value,
                 )
             )
+
+    def _add_entity_chunk(self, graph, record, chunk: str, entity: str, include: str):
+        cvid = record.get("cvid")
+        evid = record.get("evid")
+        if cvid:
+            graph.upsert_vertex(
+                self._typed_vertex(
+                    cvid,
+                    record.get("cname"),
+                    chunk,
+                    content=record.get("content") or "",
+                )
+            )
+        if evid:
+            graph.upsert_vertex(self._typed_vertex(evid, record.get("ename"), entity))
+        if cvid and evid:
+            graph.append_edge(
+                Edge(
+                    sid=str(cvid),
+                    tid=str(evid),
+                    name=include,
+                    edge_type=GraphElemType.CHUNK_INCLUDE_ENTITY.value,
+                )
+            )
+
+    def _attach_document_chain(self, graph: MemoryGraph, chunk_vid: str) -> None:
+        """Walk include parents from ``chunk_vid`` up to the document."""
+        document = self._document_type()
+        chunk = self._chunk_type()
+        include = self._include_type()
+        current = chunk_vid
+        seen = {chunk_vid}
+        for _ in range(self.MAX_HIERARCHY_LEVEL):
+            node_id = vertex_key(chunk, current)
+            doc_rows = self._run(
+                f"""
+                MATCH (d:{document})-[:{include}]->(c:{chunk} {{id: $id}})
+                RETURN d.vid AS dvid, d.name AS dname
+                LIMIT 1
+                """,
+                id=node_id,
+            )
+            if doc_rows:
+                dvid = doc_rows[0].get("dvid")
+                if dvid:
+                    graph.upsert_vertex(
+                        self._typed_vertex(dvid, doc_rows[0].get("dname"), document)
+                    )
+                    graph.append_edge(
+                        Edge(
+                            sid=str(dvid),
+                            tid=current,
+                            name=include,
+                            edge_type=GraphElemType.DOCUMENT_INCLUDE_CHUNK.value,
+                        )
+                    )
+                return
+            parent_rows = self._run(
+                f"""
+                MATCH (p:{chunk})-[:{include}]->(c:{chunk} {{id: $id}})
+                RETURN p.vid AS pvid, p.name AS pname, p.content AS content
+                LIMIT 1
+                """,
+                id=node_id,
+            )
+            if not parent_rows:
+                return
+            pvid = parent_rows[0].get("pvid")
+            if not pvid or str(pvid) in seen:
+                return
+            pvid = str(pvid)
+            seen.add(pvid)
+            graph.upsert_vertex(
+                self._typed_vertex(
+                    pvid,
+                    parent_rows[0].get("pname"),
+                    chunk,
+                    content=parent_rows[0].get("content") or "",
+                )
+            )
+            graph.append_edge(
+                Edge(
+                    sid=pvid,
+                    tid=current,
+                    name=include,
+                    edge_type=GraphElemType.CHUNK_INCLUDE_CHUNK.value,
+                )
+            )
+            current = pvid
 
     def _delete_vertices(self, label: str, vids: Iterable[str]) -> None:
         # A label on the UNWIND node pattern is rejected. The integer id is
@@ -1187,7 +1329,7 @@ class HydraDBStoreAdapter(GraphStoreAdapter):
             return None
         vertex_type = labels[0] if labels else props.get("vertex_type")
         if vertex_type:
-            props["vertex_type"] = vertex_type
+            props["vertex_type"] = self._logical_vertex_type(vertex_type)
         props["id"] = str(vid)
         name = props.pop("name", None) or str(vid)
         props.pop("vid", None)
@@ -1202,16 +1344,21 @@ class HydraDBStoreAdapter(GraphStoreAdapter):
         props = _items(rel)
         rel_type = getattr(rel, "type", None) or props.get("edge_type") or ""
         start, end = _endpoints(rel)
+        src_label = None
+        dst_label = None
         if start is None or end is None:
             svid = props.get("svid")
             tvid = props.get("tvid")
         else:
             svid = _items(start).get("vid") or getattr(start, "element_id", None)
             tvid = _items(end).get("vid") or getattr(end, "element_id", None)
+            start_labels = list(getattr(start, "labels", []) or [])
+            end_labels = list(getattr(end, "labels", []) or [])
+            src_label = start_labels[0] if start_labels else None
+            dst_label = end_labels[0] if end_labels else None
         if not svid or not tvid or not rel_type:
             return None
-        if rel_type:
-            props["edge_type"] = rel_type
+        props["edge_type"] = self._logical_edge_type(rel_type, src_label, dst_label)
         name = props.pop("name", None) or rel_type
         props.pop("svid", None)
         props.pop("tvid", None)

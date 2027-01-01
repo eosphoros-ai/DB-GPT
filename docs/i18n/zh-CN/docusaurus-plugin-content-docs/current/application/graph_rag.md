@@ -11,7 +11,7 @@ Graph RAG 是用 DB-GPT **知识图谱索引**的检索模式。在知识空间�
 | **Markdown 标题图** | `.md` 文件 | `file → H1 → H2 → H3` 标题层级(`contains`) |
 | **代码图谱** | 代码文件 / `GIT_REPO` 空间 | 用 **tree-sitter** 解析的代码 AST → `function`/`class`/`method` 节点 + `file → defines` 边 |
 
-四者共用一条构建链路,写入配置的图存储(TuGraph / Neo4j / Memgraph)。
+四者共用一条构建链路,写入配置的图存储(TuGraph / Neo4j / Memgraph / HydraDB)。HydraDB 把图放在对象存储里。它不做 embedding 相似度检索。Text-to-Cypher 只有在生成的语句落在 HydraDB 的 openCypher 子集里时才能跑通。可运行的检查在 `tests/intetration_tests/graph_store/test_hydradb_graphrag.py`。见 [HydraDB](/docs/installation/integrations/graph_rag_install#hydradb)。
 
 ## 检索原理
 

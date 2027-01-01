@@ -12,6 +12,7 @@ each ``(label, vid)`` to a stable integer and stores the original string on
 the ``vid`` property.
 """
 
+import base64
 import logging
 import os
 from dataclasses import dataclass, field
@@ -47,6 +48,22 @@ def vertex_key(label: str, vid: str) -> int:
     a string id stay distinct nodes.
     """
     return stable_int_id(f"{label}:{vid}")
+
+
+def scoped_database(base: str, space: Optional[str]) -> str:
+    """Return the HydraDB database name for one knowledge space.
+
+    HydraDB tenant names look like ``<base>.scope1.<tenant>._``, with the
+    tenant encoded as URL-safe unpadded base64. A store that already has a
+    tenant name is left alone. Without a space name the base graph id is used.
+    """
+    if not space:
+        return base
+    if ".scope1." in base:
+        return base
+    tenant = base64.urlsafe_b64encode(space.encode("utf-8")).decode("ascii")
+    tenant = tenant.rstrip("=")
+    return f"{base}.scope1.{tenant}._"
 
 
 def edge_key(rel_type: str, src_vid: str, dst_vid: str, name: str) -> int:
@@ -269,19 +286,24 @@ class HydraDBStore(GraphStoreBase):
             or os.getenv("HYDRADB_PASSWORD")
             or ""
         )
-        self._database = config.database or os.getenv("HYDRADB_DATABASE", "default")
+        base_database = config.database or os.getenv("HYDRADB_DATABASE", "default")
+        self._graph_name = getattr(config, "name", None)
+        # Each knowledge space gets its own HydraDB tenant so truncate() on one
+        # space cannot delete another space that shares the same graph id.
+        self._database = scoped_database(base_database, self._graph_name)
         self.enable_summary = bool(config.enable_summary) or (
             os.getenv("GRAPH_COMMUNITY_SUMMARY_ENABLED", "").lower() == "true"
         )
-        self.enable_similarity_search = bool(config.enable_similarity_search) or (
+        requested_similarity = bool(config.enable_similarity_search) or (
             os.getenv("SIMILARITY_SEARCH_ENABLED", "").lower() == "true"
         )
-        self._graph_name = getattr(config, "name", None)
-
-        if self.enable_similarity_search:
+        # HydraDB has no vector index. Leaving this true makes GraphRetriever
+        # send vectors, which the adapter skips, and retrieval comes back empty.
+        self.enable_similarity_search = False
+        if requested_similarity:
             logger.warning(
-                "HydraDB has no vector index. enable_similarity_search does not "
-                "retrieve neighbors. Leave it false."
+                "HydraDB has no vector index. enable_similarity_search and "
+                "SIMILARITY_SEARCH_ENABLED are ignored and stay false."
             )
 
         if connector is not None:
@@ -303,9 +325,8 @@ class HydraDBStore(GraphStoreBase):
         """Report whether this store can see ``name``.
 
         HydraDB does not implement ``SHOW DATABASES``. The Bolt ``database``
-        is the graph id this store already connected to, and a knowledge space
-        is not a separate graph. A live connection means the configured graph
-        is available.
+        is the tenant this store already connected to. A live connection means
+        that tenant is available.
         """
         del name
         return not getattr(self.conn, "_closed", False)

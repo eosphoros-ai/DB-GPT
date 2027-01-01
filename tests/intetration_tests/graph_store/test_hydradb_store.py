@@ -1,8 +1,12 @@
 """HydraDB graph store integration tests.
 
-Skipped unless ``HYDRADB_HOST`` is set. The fixture expects a node started
-the way the HydraDB README starts one (Bolt on that host, token in
-``HYDRADB_TOKEN`` or ``HYDRADB_PASSWORD``).
+Skipped unless ``HYDRADB_HOST`` is set. Truncation also needs
+``HYDRADB_ALLOW_TRUNCATE=true`` and uses the knowledge-space name
+``hydradb_store_itest``, which maps to its own HydraDB tenant. Do not point
+these tests at a graph that holds application data.
+
+The fixture expects a node started the way the HydraDB README starts one
+(Bolt on that host, token in ``HYDRADB_TOKEN`` or ``HYDRADB_PASSWORD``).
 """
 
 import asyncio
@@ -24,9 +28,11 @@ pytestmark = pytest.mark.skipif(
     reason="HYDRADB_HOST is not set",
 )
 
+_TEST_SPACE = "hydradb_store_itest"
+
 
 def _config() -> HydraDBStoreConfig:
-    return HydraDBStoreConfig(
+    config = HydraDBStoreConfig(
         host=os.environ["HYDRADB_HOST"],
         port=int(os.environ.get("HYDRADB_PORT", "7687")),
         username=os.environ.get("HYDRADB_USER", "hydradb"),
@@ -36,10 +42,14 @@ def _config() -> HydraDBStoreConfig:
         enable_summary=False,
         enable_similarity_search=False,
     )
+    config.name = _TEST_SPACE
+    return config
 
 
 @pytest.fixture
 def adapter():
+    if os.getenv("HYDRADB_ALLOW_TRUNCATE", "").lower() != "true":
+        pytest.skip("HYDRADB_ALLOW_TRUNCATE=true is required before truncation")
     store = HydraDBStore(_config())
     graph_adapter = HydraDBStoreAdapter(store)
     graph_adapter.truncate()

@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from dbgpt.core import Chunk
 from dbgpt.storage.graph_store.graph import Direction, Edge, Vertex
 from dbgpt.storage.knowledge_graph.base import ParagraphChunk
 from dbgpt_ext.storage.graph_store.hydradb_store import (
@@ -132,8 +133,8 @@ def test_keyword_search_filters_in_python_and_does_not_use_contains():
         ),
         _Rec({"vid": "c2", "name": "c2", "content": "other text"}),
     ]
-    links = [_Rec({"dvid": "doc", "dname": "Report", "cvid": "c1"})]
-    adapter, conn = _adapter(_Conn(responses=[chunks, links]))
+    doc_link = [_Rec({"dvid": "doc", "dname": "Report"})]
+    adapter, conn = _adapter(_Conn(responses=[chunks, doc_link]))
     graph = adapter.explore_docgraph_without_entities(["Paris", "nope"])
     assert graph.has_vertex("c1")
     assert graph.has_vertex("doc")
@@ -141,10 +142,11 @@ def test_keyword_search_filters_in_python_and_does_not_use_contains():
     assert graph.edge_count == 1
     scan_query = conn.calls[0][0]
     assert "CONTAINS" not in scan_query
-    assert "IS NULL" not in scan_query
     assert "c.content" in scan_query
+    # Document link is resolved from the matched chunk id, not a global scan.
+    assert "c:chunk {id: $id}" in conn.calls[1][0]
     # Same rows, lowercase keyword: the check is case-sensitive.
-    again, _conn2 = _adapter(_Conn(responses=[chunks, links]))
+    again, _conn2 = _adapter(_Conn(responses=[chunks, doc_link]))
     missed = again.explore_docgraph_without_entities(["paris"])
     assert not missed.has_vertex("c1")
 
@@ -283,6 +285,60 @@ def test_stream_query_yields_one_graph():
 
     graphs = asyncio.run(collect())
     assert len(graphs) == 1
+
+
+def test_base_chunk_upsert_uses_chunk_id():
+    adapter, conn = _adapter()
+    chunk = Chunk(chunk_id="leaf-1", chunk_name="leaf", content="Alice knows Bob")
+    adapter.upsert_chunk_include_entity(chunk, Vertex("Alice", "Alice"))
+    chunk_call = conn.calls[0]
+    row = chunk_call[1]["rows"][0]
+    assert row["vid"] == "leaf-1"
+    assert row["content"] == "Alice knows Bob"
+    assert row["id"] == vertex_key("chunk", "leaf-1")
+
+
+def test_doc_include_chunk_does_not_clear_document_content():
+    adapter, conn = _adapter()
+    chunk = ParagraphChunk(
+        chunk_id="c1",
+        chunk_name="c1",
+        content="hello",
+        chunk_parent_id="doc-1",
+        chunk_parent_name="Report",
+        parent_is_document=True,
+    )
+    adapter.upsert_doc_include_chunk(chunk)
+    document_query = conn.calls[0][0]
+    assert "SET n:document" in document_query
+    assert "n.content" not in document_query
+
+
+def test_hierarchical_docgraph_walks_parent_chunks():
+    entity_chunks = [
+        _Rec(
+            {
+                "cvid": "leaf",
+                "cname": "leaf",
+                "content": "Alice knows Bob in Paris",
+                "evid": "Alice",
+                "ename": "Alice",
+            }
+        )
+    ]
+    no_direct_doc = []
+    parent = [_Rec({"pvid": "parent", "pname": "H1", "content": "heading"})]
+    doc_link = [_Rec({"dvid": "Report", "dname": "Report"})]
+    adapter, _conn = _adapter(
+        _Conn(responses=[entity_chunks, no_direct_doc, parent, doc_link])
+    )
+    graph = adapter.explore_docgraph_with_entities(["Alice"], limit=20)
+    assert graph.has_vertex("Alice")
+    assert graph.has_vertex("leaf")
+    assert graph.has_vertex("parent")
+    assert graph.has_vertex("Report")
+    leaf = next(v for v in graph.vertices() if v.vid == "leaf")
+    assert "Paris" in (leaf.get_prop("content") or "")
 
 
 def test_get_full_graph_rejects_non_positive_limit():

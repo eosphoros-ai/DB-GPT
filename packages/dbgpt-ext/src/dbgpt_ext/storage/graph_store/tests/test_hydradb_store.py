@@ -9,6 +9,7 @@ from dbgpt_ext.storage.graph_store.hydradb_store import (
     HydraDBStore,
     HydraDBStoreConfig,
     edge_key,
+    scoped_database,
     stable_int_id,
     vertex_key,
 )
@@ -131,6 +132,31 @@ def test_missing_username_is_rejected(monkeypatch):
 
     with pytest.raises(ValueError, match="non-empty username"):
         HydraDBConnector.connect("127.0.0.1", 7687, "", "token", "default")
+
+
+def test_space_name_selects_a_tenant_database(monkeypatch):
+    monkeypatch.setattr(
+        "dbgpt_ext.storage.graph_store.hydradb_store.HydraDBConnector.connect",
+        _connect,
+    )
+    config = HydraDBStoreConfig(password="t", database="default")
+    config.name = "space-a"
+    store = HydraDBStore(config)
+    assert store._database == scoped_database("default", "space-a")
+    assert store._database != "default"
+    assert _connect.seen["database"] == store._database
+
+
+def test_similarity_search_stays_false_when_env_requests_it(monkeypatch):
+    monkeypatch.setattr(
+        "dbgpt_ext.storage.graph_store.hydradb_store.HydraDBConnector.connect",
+        _connect,
+    )
+    monkeypatch.setenv("SIMILARITY_SEARCH_ENABLED", "true")
+    store = HydraDBStore(
+        HydraDBStoreConfig(password="t", enable_similarity_search=True)
+    )
+    assert store.enable_similarity_search is False
 
 
 def test_password_falls_back_to_hydradb_password(monkeypatch):
