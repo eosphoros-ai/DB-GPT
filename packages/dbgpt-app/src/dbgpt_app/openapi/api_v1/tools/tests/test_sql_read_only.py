@@ -26,6 +26,8 @@ CTE_WRITE = "WITH chosen AS (SELECT 1)\nDELETE FROM accounts\nRETURNING id;"
         "SELECT * FROM changed",
         "SELECT * INTO backup FROM accounts",
         "SELECT * FROM accounts INTO OUTFILE '/tmp/accounts.csv'",
+        "SELECT 'x' /*!50000 INTO OUTFILE '/tmp/accounts.csv' */",
+        "SELECT 1 /*!50000 ; DELETE FROM accounts */",
         "SELECT 1; DELETE FROM accounts",
         "EXPLAIN DELETE FROM accounts",
         "DROP TABLE accounts",
@@ -47,6 +49,8 @@ def test_rejects_non_read_only_statements(sql):
         "select `id` from accounts;",
         "SELECT 'DELETE FROM accounts; INTO backup' AS description",
         'SELECT "delete", "into" FROM accounts -- DELETE FROM accounts',
+        "SELECT '/*!50000 DELETE FROM accounts */' AS marker",
+        "SELECT 1 /* ordinary comment */",
     ],
 )
 def test_accepts_single_read_only_statement(sql):
