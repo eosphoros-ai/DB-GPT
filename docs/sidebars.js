@@ -817,6 +817,7 @@ const sidebars = {
       collapsible: false,
       items: [
         { type: "doc", id: "installation/advanced_usage/More_proxyllms" },
+        { type: "doc", id: "installation/integrations/assetfeed_install" },
         { type: "doc", id: "installation/advanced_usage/ollama" },
         { type: "doc", id: "installation/advanced_usage/vLLM_inference" },
         { type: "doc", id: "installation/advanced_usage/mlx_inference" },
