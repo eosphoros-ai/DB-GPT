@@ -1,0 +1,17 @@
+[system]
+language = "${env:DBGPT_LANG:-en}"
+
+[service.web]
+host = "127.0.0.1"
+port = 5670
+
+[service.web.database]
+type = "sqlite"
+path = "pilot/meta_data/dbgpt.db"
+
+# Chat only. Configure embeddings separately for knowledge bases.
+[models]
+[[models.llms]]
+name = "${env:BF16_MODEL:-qwen/qwen4-35b-a3b-uncensored}"
+provider = "proxy/bf16"
+api_key = "${env:BF16_API_KEY}"

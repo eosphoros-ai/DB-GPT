@@ -227,6 +227,8 @@ export const CommonZh: Resources['translation'] = {
   provider_desc_nvidia: 'NVIDIA 托管的开源模型推理服务',
   provider_label_aimlapi: 'AIML API',
   provider_desc_aimlapi: '多模型聚合 API 网关',
+  provider_label_bf16: 'BF16.ai',
+  provider_desc_bf16: '通过 OpenAI 兼容接口使用 Qwen4 和 DeepSeek V4.1 Flash 的 Uncensored 变体',
   provider_label_burncloud: 'BurnCloud',
   provider_desc_burncloud: 'Claude / GPT 系列聚合网关',
   provider_label_gitee: 'Gitee AI',
