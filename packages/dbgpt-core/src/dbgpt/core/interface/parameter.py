@@ -76,6 +76,14 @@ class LLMDeployModelParameters(BaseDeployModelParameters, RegisterParameters):
 
     __cfg_type__ = "llm"
 
+    provider_name: Optional[str] = field(
+        default=None,
+        kw_only=True,
+        metadata={"help": _("Optional provider name shown with the model.")},
+    )
+    provider_id: Optional[str] = field(
+        default=None, kw_only=True, metadata={"exclude_from_description": True}
+    )
     backend: Optional[str] = field(
         default=None,
         metadata={

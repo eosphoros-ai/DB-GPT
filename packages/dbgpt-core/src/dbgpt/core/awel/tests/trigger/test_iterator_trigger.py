@@ -10,6 +10,7 @@ from dbgpt.core.awel import (
     TransformStreamAbsOperator,
 )
 from dbgpt.core.awel.trigger.iterator_trigger import IteratorTrigger
+from dbgpt.core.awel.util.cache_util import MemoryCacheStorage
 
 
 class NumberProducerOperator(StreamifyAbsOperator[int, int]):
@@ -33,6 +34,46 @@ async def _check_stream_results(stream_results, expected_len):
         async for num in result:
             assert num == i * i
             i += 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interrupt", ["close", "error"])
+async def test_interrupted_stream_is_not_cached(interrupt):
+    class Producer(StreamifyAbsOperator[int, int]):
+        calls = 0
+
+        async def streamify(self, n: int) -> AsyncIterator[int]:
+            self.calls += 1
+            for i in range(n):
+                yield i
+                if self.calls == 1:
+                    raise RuntimeError("stream interrupted")
+
+    with DAG("test_interrupted_stream"):
+        trigger = IteratorTrigger(
+            data=2,
+            streaming_call=True,
+            show_progress=False,
+            cache_storage=MemoryCacheStorage(),
+            cache_key_fn=str,
+            cache_enabled=True,
+        )
+        producer = Producer()
+        trigger >> producer
+
+    [(_, stream)] = await trigger.trigger()
+    assert await anext(stream) == 0
+    if interrupt == "close":
+        await stream.aclose()
+    else:
+        with pytest.raises(RuntimeError, match="stream interrupted"):
+            await anext(stream)
+
+    [(_, retry)] = await trigger.trigger()
+    assert [item async for item in retry] == [0, 1]
+    [(_, replay)] = await trigger.trigger()
+    assert [item async for item in replay] == [0, 1]
+    assert producer.calls == 2
 
 
 @pytest.mark.asyncio

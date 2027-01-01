@@ -11,7 +11,13 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock('@/app/chat-context', async () => {
   const { createContext } = await import('react');
-  return { ChatContext: createContext({ model: 'selected-model', modelList: ['selected-model'] }) };
+  return {
+    ChatContext: createContext({
+      model: 'selected-model',
+      modelList: ['selected-model'],
+      modelOptions: [{ value: 'selected-model', label: 'Provider/selected-model' }],
+    }),
+  };
 });
 vi.mock('@/client/api', () => ({ getDbList: state.getDbList }));
 vi.mock('@/hooks/use-chat', () => ({ default: () => ({ chat: state.chat, pendingQuestion: null }) }));

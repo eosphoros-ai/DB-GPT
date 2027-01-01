@@ -157,7 +157,7 @@ class TuGraphStoreAdapter(GraphStoreAdapter):
 
         # If similarity search enabled, then ready to create vector index
         if enable_similarity_search:
-            # Check wheather the vector index exist
+            # Check whether the vector index exist
             check_entity_vector_query = (
                 "CALL db.showVertexVectorIndex() "
                 "YIELD label_name, field_name "
@@ -238,7 +238,7 @@ class TuGraphStoreAdapter(GraphStoreAdapter):
 
         # If similarity search enabled, then ready to create vector index
         if enable_similarity_search:
-            # Check wheather the vector index exist
+            # Check whether the vector index exist
             check_chunk_vector_query = (
                 "CALL db.showVertexVectorIndex() "
                 "YIELD label_name, field_name "
@@ -782,7 +782,7 @@ class TuGraphStoreAdapter(GraphStoreAdapter):
         # Filter all the properties by with_list
         graph.upsert_graph(self.query(query=chain_query, white_list=[""]))
 
-        # The number of leaf chunks caompared to the `limit`
+        # The number of leaf chunks compared to the `limit`
         if not limit or len(chunk_names) <= limit:
             graph.upsert_graph(graph_of_leaf_chunks)
         else:
@@ -1029,7 +1029,7 @@ class TuGraphStoreAdapter(GraphStoreAdapter):
             """Filter the properties.
 
             It will remove the properties that are not in the white list.
-            The expected propertities are:
+            The expected properties are:
                 entity_properties = ["id", "name", "description", "_document_id",
                                         "_chunk_id", "_community_id"]
                 edge_properties = ["id", "name", "description", "_chunk_id"]

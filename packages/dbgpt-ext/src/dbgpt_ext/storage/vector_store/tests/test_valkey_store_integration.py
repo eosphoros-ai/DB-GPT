@@ -457,7 +457,7 @@ class TestMetadataFiltering:
             index_type="HNSW",
             distance_metric="COSINE",
             key_prefix="inttest_filter:",
-            metadata_schema={"source": "tag", "page": "numeric"},
+            metadata_schema={"source": "tag", "page": "numeric", "chapter": "tag"},
         )
 
         store = ValkeyStore(
@@ -469,17 +469,17 @@ class TestMetadataFiltering:
         chunks = [
             Chunk(
                 content="Python programming tutorial",
-                metadata={"source": "wiki", "page": 1},
+                metadata={"source": "wiki", "page": 1, "chapter": 1},
                 chunk_id="ft1",
             ),
             Chunk(
                 content="Java programming tutorial",
-                metadata={"source": "wiki", "page": 2},
+                metadata={"source": "wiki", "page": 2, "chapter": 2},
                 chunk_id="ft2",
             ),
             Chunk(
                 content="Weather forecast report",
-                metadata={"source": "news", "page": 1},
+                metadata={"source": "news", "page": 1, "chapter": 1},
                 chunk_id="ft3",
             ),
         ]
@@ -526,6 +526,24 @@ class TestMetadataFiltering:
         # Only the news doc should match the filter
         for r in results:
             assert r.metadata.get("source") == "news"
+
+    def test_filter_by_numbers_with_in_and_nin(self, store_with_data):
+        """Test IN and NIN with numbers on a numeric field and on a tag field."""
+
+        def chunk_ids(operator, value, key="page"):
+            filters = MetadataFilters(
+                filters=[MetadataFilter(key=key, operator=operator, value=value)]
+            )
+            results = store_with_data.similar_search(
+                "programming", topk=5, filters=filters
+            )
+            return sorted(r.chunk_id for r in results)
+
+        assert chunk_ids(FilterOperator.IN, [2, 3]) == ["ft2"]
+        assert chunk_ids(FilterOperator.NIN, [2, 3]) == ["ft1", "ft3"]
+        # A tag field holds the numbers as tags
+        assert chunk_ids(FilterOperator.IN, [2], key="chapter") == ["ft2"]
+        assert chunk_ids(FilterOperator.NIN, [2], key="chapter") == ["ft1", "ft3"]
 
 
 # ---------------------------------------------------------------------------

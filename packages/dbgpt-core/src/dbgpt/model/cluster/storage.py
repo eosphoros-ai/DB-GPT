@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 
 from dbgpt.core import QuerySpec, ResourceIdentifier, StorageInterface, StorageItem
 
+from ..model_id import split_model_id
 from ..parameter import WorkerType
 from .base import WorkerStartupRequest
 
@@ -19,6 +20,7 @@ class ModelStorageIdentifier(ResourceIdentifier):
     worker_type: str
     sys_code: Optional[str] = None
     user_name: Optional[str] = None
+    provider: Optional[str] = None
 
     def __post_init__(self):
         """Post init method."""
@@ -31,6 +33,7 @@ class ModelStorageIdentifier(ResourceIdentifier):
             self.identifier_split in key
             for key in [
                 self.model,
+                self.provider,
                 self.sys_code,
                 self.user_name,
                 self.worker_type,
@@ -51,6 +54,8 @@ class ModelStorageIdentifier(ResourceIdentifier):
             self.sys_code or "",
             self.user_name or "",
         ]
+        if self.provider:
+            keys.append(self.provider)
         return self.identifier_split.join(keys)
 
     def to_dict(self) -> Dict:
@@ -61,6 +66,7 @@ class ModelStorageIdentifier(ResourceIdentifier):
         """
         return {
             "model": self.model,
+            "provider": self.provider,
             "worker_type": self.worker_type,
             "sys_code": self.sys_code,
             "user_name": self.user_name,
@@ -109,6 +115,7 @@ class ModelStorageItem(StorageItem):
         """Post init method."""
         self._identifier = ModelStorageIdentifier(
             model=self.model,
+            provider=self.provider if self.worker_type == WorkerType.LLM else None,
             worker_type=self.worker_type,
             sys_code=self.sys_code,
             user_name=self.user_name,
@@ -220,6 +227,10 @@ class ModelStorage:
         Returns:
             List[WorkerStartupRequest]: The list of worker startup requests.
         """
+        if worker_type == WorkerType.LLM:
+            provider, model_name = split_model_id(model_name)
+            if provider:
+                kwargs["provider"] = provider
         conditions = {
             "model": model_name,
             "worker_type": worker_type,

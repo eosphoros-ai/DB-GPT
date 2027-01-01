@@ -1,12 +1,13 @@
 import logging
+from collections import defaultdict
 from functools import cache
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security.http import HTTPAuthorizationCredentials, HTTPBearer
 
 from dbgpt.component import SystemApp
-from dbgpt.model.base import SupportedModel
+from dbgpt.model.base import ModelInstance, SupportedModel
 from dbgpt.model.cluster import (
     WorkerManager,
     WorkerManagerFactory,
@@ -18,6 +19,7 @@ from dbgpt.model.cluster.storage import (
     ModelProviderConfigStorage,
     ModelStorage,
 )
+from dbgpt.model.model_id import qualify_model_id, split_model_id
 from dbgpt.model.parameter import WorkerType
 from dbgpt_serve.core import Result
 
@@ -165,6 +167,10 @@ DEFAULT_ENABLE_MODEL_COUNT = 5
 
 
 _PROVIDER_NAME_OVERRIDES = {
+    "proxy/xm4": "XM4",
+    "proxy/deepseek": "DeepSeek",
+    "proxy/openai": "OpenAI",
+    "proxy/siliconflow": "SiliconFlow",
     "hf": "Hugging Face",
     "vllm": "vLLM",
     "mlx": "Apple MLX",
@@ -179,6 +185,8 @@ _PROVIDER_NAME_OVERRIDES = {
     "tongyi": "Tongyi Qwen",
     "zhipu": "Zhipu AI",
     "orcarouter": "OrcaRouter",
+    "inferencenet": "Inference.net",
+    "proxy/inferencenet": "Inference.net",
 }
 
 
@@ -186,10 +194,81 @@ def _provider_display_name(provider: Optional[str]) -> str:
     """Derive a human-friendly name from the provider id."""
     if not provider:
         return "Unknown"
-    if provider in _PROVIDER_NAME_OVERRIDES:
-        return _PROVIDER_NAME_OVERRIDES[provider]
     name = provider.rsplit("/", 1)[-1]
-    return name[:1].upper() + name[1:] if name else provider
+    return (
+        _PROVIDER_NAME_OVERRIDES.get(provider)
+        or _PROVIDER_NAME_OVERRIDES.get(name)
+        or name[:1].upper() + name[1:]
+    )
+
+
+def describe_llms(
+    model_ids: Iterable[str], instances: Iterable[ModelInstance] = ()
+) -> Dict[str, Dict[str, Any]]:
+    """Describe registered deployments without fetching upstream model catalogs."""
+    deployments = {model_id: split_model_id(model_id) for model_id in model_ids}
+    # Management also lists offline workers. Only live deployments should
+    # disambiguate each other, and a stale replica must not override a live one.
+    live, offline = {}, {}
+    for instance in instances:
+        if not instance.model_name.endswith("@llm"):
+            continue
+        model_id = instance.model_name.removesuffix("@llm")
+        group = live if instance.healthy else offline
+        if instance.provider_info or model_id not in group:
+            group[model_id] = instance.provider_info or {}
+    info = {**offline, **live}
+    labels = {}
+    if any(
+        provider and provider.startswith("custom/")
+        for provider, _ in deployments.values()
+    ):
+        labels = {
+            item.provider: item.label
+            for item in get_provider_config_storage().list_all()
+            if item.is_custom
+        }
+    result = {}
+    groups = defaultdict(list)
+    for model_id, (key, model) in deployments.items():
+        provider = key.partition("~")[0] if key else None
+        label = labels.get(provider) or info.get(model_id, {}).get("name")
+        default = None
+        if provider and provider != "proxy/openai":
+            default = (
+                "Custom"
+                if provider.startswith("custom/")
+                else _provider_display_name(provider)
+            )
+        result[model_id] = {
+            "id": model_id,
+            "model": model,
+            "provider": provider,
+            "provider_name": label or default,
+        }
+        if label and provider and provider.startswith("proxy/"):
+            result[model_id]["provider_name_is_custom"] = True
+        if model_id in live or model_id not in offline:
+            groups[(model, label or default)].append(model_id)
+
+    # Add a hostname only when distinct deployments would look identical.
+    for (_, label), ids in groups.items():
+        if len(ids) < 2:
+            continue
+        by_host = defaultdict(list)
+        for model_id in ids:
+            host = info.get(model_id, {}).get("host")
+            prefix = (
+                f"{label} ({host})" if label and host else label or host or "Gateway"
+            )
+            by_host[prefix].append(model_id)
+        for prefix, names in by_host.items():
+            for index, model_id in enumerate(sorted(names), 1):
+                result[model_id]["provider_name"] = (
+                    prefix if len(names) == 1 else f"{prefix} {index}"
+                )
+                result[model_id]["provider_name_is_custom"] = True
+    return result
 
 
 def _to_provider_model(m: SupportedModel) -> Dict[str, Any]:
@@ -207,9 +286,8 @@ def _to_provider_model(m: SupportedModel) -> Dict[str, Any]:
 
 
 def _model_startup_params(item: ModelProviderConfigItem, model: str) -> Dict[str, Any]:
-    """Build startup params for a model, routing custom providers through the
-    OpenAI-compatible client."""
-    provider = "proxy/openai" if item.is_custom else item.provider
+    """Keep the provider identity separate from its deployment adapter."""
+    provider = item.provider
     params: Dict[str, Any] = {
         "name": model,
         "provider": provider,
@@ -246,6 +324,17 @@ def _default_enable_model_names(provider: str) -> List[str]:
     ]
 
 
+def _shutdown_request(provider: str, model: str) -> WorkerStartupRequest:
+    return WorkerStartupRequest(
+        host="",
+        port=0,
+        model=qualify_model_id(provider, model),
+        worker_type=WorkerType.LLM,
+        delete_after=True,
+        params={},
+    )
+
+
 async def _start_provider_model(
     worker_manager: WorkerManager,
     item: ModelProviderConfigItem,
@@ -265,9 +354,13 @@ async def _start_provider_model(
         if "worker instances is exist" not in str(exc):
             raise
         instances = await worker_manager.get_model_instances(
-            WorkerType.LLM.value, model, healthy_only=False
+            WorkerType.LLM.value,
+            qualify_model_id(item.provider, model),
+            healthy_only=False,
         )
-        expected = ConfigurationManager(params).parse_config(LLMDeployModelParameters)
+        expected = ConfigurationManager(startup_req.deploy_params).parse_config(
+            LLMDeployModelParameters
+        )
         # Only adopt workers whose provider and credentials can be verified.
         # Remote workers without deploy parameters retain the original error.
         if not instances or any(
@@ -287,16 +380,7 @@ async def _start_provider_model(
         ):
             return
         # Reconnecting with another key must not keep using the old key.
-        await worker_manager.model_shutdown(
-            WorkerStartupRequest(
-                host="",
-                port=0,
-                model=model,
-                worker_type=WorkerType.LLM,
-                delete_after=True,
-                params={},
-            )
-        )
+        await worker_manager.model_shutdown(_shutdown_request(item.provider, model))
         await worker_manager.model_startup(startup_req)
 
 
@@ -456,6 +540,7 @@ async def save_provider_config(
         existing = storage.get(provider)
         item = ModelProviderConfigItem(
             provider=provider,
+            label=existing.label if existing else None,
             api_key=request.api_key
             if request.api_key is not None
             else (existing.api_key if existing else None),
@@ -592,16 +677,7 @@ async def _finish_connect(
     if provider == "proxy/xm4" and existing:
         for model in set(existing.enabled_models) - set(model_names):
             try:
-                await worker_manager.model_shutdown(
-                    WorkerStartupRequest(
-                        host="",
-                        port=0,
-                        model=model,
-                        worker_type=WorkerType.LLM,
-                        delete_after=True,
-                        params={},
-                    )
-                )
+                await worker_manager.model_shutdown(_shutdown_request(provider, model))
             except Exception:
                 logger.warning("Unable to stop unavailable XM4 model %s", model)
     item.enabled_models = enabled
@@ -620,6 +696,7 @@ async def save_provider_models(
         existing = storage.get(provider)
         item = ModelProviderConfigItem(
             provider=provider,
+            label=existing.label if existing else None,
             api_key=existing.api_key if existing else None,
             api_base=existing.api_base if existing else None,
             enabled_models=request.enabled_models,
@@ -670,15 +747,9 @@ async def disable_provider_model(
     """Disable a model: stop its proxy worker and drop it from the enabled list."""
     item = storage.get(request.provider)
     try:
-        shutdown_req = WorkerStartupRequest(
-            host="",
-            port=0,
-            model=request.model,
-            worker_type=WorkerType.LLM,
-            delete_after=True,
-            params={},
+        await worker_manager.model_shutdown(
+            _shutdown_request(request.provider, request.model)
         )
-        await worker_manager.model_shutdown(shutdown_req)
     except Exception as e:
         # The worker may not be running (e.g. failed to start); still update the
         # enabled list so the toggle reaches the desired state.
@@ -711,14 +782,7 @@ async def disconnect_provider(
         for model in item.enabled_models:
             try:
                 await worker_manager.model_shutdown(
-                    WorkerStartupRequest(
-                        host="",
-                        port=0,
-                        model=model,
-                        worker_type=WorkerType.LLM,
-                        delete_after=True,
-                        params={},
-                    )
+                    _shutdown_request(request.provider, model)
                 )
             except Exception as e:
                 logger.warning(f"shutdown model {model} on disconnect failed: {e}")
@@ -736,51 +800,37 @@ async def create_custom_provider(
     storage: ModelProviderConfigStorage = Depends(get_provider_config_storage),
     worker_manager: WorkerManager = Depends(get_worker_manager),
 ):
-    """Create (or update) a custom OpenAI-compatible provider and start its models."""
-    import re
+    """Create a custom OpenAI-compatible provider and start its models."""
     from uuid import uuid4
 
     from dbgpt.model.utils.provider_test import test_provider_connection
 
     # Custom providers are OpenAI-compatible; verify the base url + key first.
+    if not request.label.strip():
+        return Result.failed(err_code="E000X", msg="Provider name is required")
     ok, reason = await test_provider_connection(
         "proxy/openai", request.api_key, request.api_base
     )
     if not ok:
         return Result.failed(err_code="E000X", msg=f"connect failed: {reason}")
 
-    slug = re.sub(r"[^a-z0-9]+", "-", request.label.strip().lower()).strip("-")
-    provider_id = f"custom/{slug or uuid4().hex[:8]}"
+    provider_id = f"custom/{uuid4().hex}"
 
     item = ModelProviderConfigItem(
         provider=provider_id,
-        label=request.label,
+        label=request.label.strip(),
         api_key=request.api_key,
         api_base=request.api_base,
         enabled_models=request.models,
     )
     storage.save_or_update(item)
 
-    enabled = []
-    for model in request.models:
-        try:
-            await worker_manager.model_startup(
-                WorkerStartupRequest(
-                    host="",
-                    port=0,
-                    model=model,
-                    worker_type=WorkerType.LLM,
-                    params=_model_startup_params(item, model),
-                )
-            )
-            enabled.append(model)
-        except Exception as e:
-            logger.warning(f"enable custom model {model} failed: {e}")
+    enabled = await _start_provider_models(worker_manager, item, request.models)
 
     item.enabled_models = enabled
     storage.save_or_update(item)
     return Result.succ(
-        {"provider": provider_id, "label": request.label, "enabled_models": enabled}
+        {"provider": provider_id, "label": item.label, "enabled_models": enabled}
     )
 
 
@@ -793,15 +843,30 @@ async def model_list(controller: BaseModelController = Depends(get_model_control
         )
         manager_map = dict(map(lambda manager: (manager.host, manager), managers))
         models = await controller.get_all_instances()
+        llms = describe_llms(
+            (
+                instance.model_name.removesuffix("@llm")
+                for instance in models
+                if instance.model_name.endswith("@llm")
+            ),
+            models,
+        )
         for model in models:
             worker_name, worker_type = model.model_name.split("@")
             if worker_type in WorkerType.values():
+                details = llms.get(worker_name, {}) if worker_type == "llm" else {}
                 manager_host = model.host if manager_map.get(model.host) else ""
                 manager_port = (
                     manager_map[model.host].port if manager_map.get(model.host) else -1
                 )
                 response = ModelResponse(
                     model_name=worker_name,
+                    model=details.get("model", worker_name),
+                    provider=details.get("provider"),
+                    provider_name=details.get("provider_name"),
+                    provider_name_is_custom=details.get(
+                        "provider_name_is_custom", False
+                    ),
                     worker_type=worker_type,
                     host=model.host,
                     port=model.port,
@@ -868,6 +933,13 @@ async def start_model(
             port=request.port,
         )
         if not models:
+            if (
+                request.worker_type == WorkerType.LLM
+                and not request.params
+                and "~" in (split_model_id(request.model)[0] or "")
+            ):
+                await worker_manager.model_startup(request)
+                return Result.succ(True)
             return Result.failed(err_code="E000X", msg="model not found")
         if len(models) > 1:
             return Result.failed(err_code="E000X", msg="multiple models found")

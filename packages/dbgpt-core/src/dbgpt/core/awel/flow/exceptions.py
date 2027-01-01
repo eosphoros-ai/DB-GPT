@@ -30,7 +30,7 @@ class FlowParameterMetadataException(FlowMetadataException):
 class FlowClassMetadataException(FlowMetadataException):
     """The class metadata exception for AWEL flow metadata.
 
-    Allways raise when load class from metadata failed.
+    Always raise when load class from metadata failed.
     """
 
     def __init__(self, message: str, error_type="load_class_metadata_error"):

@@ -58,6 +58,7 @@ const suites = [
     scenario_id: 'analysis',
     version: '1.0.0',
     status: 'enabled',
+    source: 'official',
     manifest_snapshot: {
       display_en: 'Smart Data Analysis',
       commands: [
@@ -96,6 +97,7 @@ const suites = [
     scenario_id: 'expert',
     version: '1.0.0',
     status: 'enabled',
+    source: 'official',
     manifest_snapshot: {
       display_en: 'MySQL Operations Expert',
       package_format: 'dbgpt-plugin',
@@ -130,7 +132,9 @@ function bindingEvent(send: Record<string, any>) {
             sha256: 'b'.repeat(64),
           },
         ]
-      : [],
+      : send.ext_info.suite_command === '/schema'
+        ? [{ path: 'skills/semantic-linking/SKILL.md', status: 'loaded', sha256: 'c'.repeat(64) }]
+        : [],
   };
 }
 
@@ -210,10 +214,34 @@ async function setup(page: Page, availableDatabases = databases, language = 'zh'
     return route.fulfill({ json: { success: true, data } });
   });
   await page.goto('/');
-  await expect(
-    page.getByRole('button', { name: language === 'en' ? 'Smart Data Query' : '智能取数', exact: true }),
-  ).toBeVisible();
+  await expect(page.locator('[data-filter=query]')).toHaveText(language === 'en' ? 'Query' : '智能取数');
   return sends;
+}
+
+async function previewCard(page: Page, tab: string, card: string) {
+  await page.locator(`[data-filter="${tab}"]`).click();
+  await page.locator(`[data-card="${card}"]`).click();
+  const preview = page.locator('#livePreview');
+  await expect(preview).toBeVisible();
+  return preview;
+}
+
+async function applyExample(page: Page, tab: string, card: string) {
+  const preview = await previewCard(page, tab, card);
+  await preview.locator('.live-apply').click();
+  await expect(preview).toBeHidden();
+}
+
+async function chooseQueryDatabase(page: Page) {
+  await applyExample(page, 'query', 'ticket');
+  await page.getByRole('dialog').getByText('Olist_Ecommerce', { exact: true }).click();
+}
+
+async function selectCommand(page: Page, suite: string, skill: string) {
+  const preview = await previewCard(page, 'experts', suite);
+  await preview.locator(`[data-skill="${skill}"]`).click();
+  await preview.locator('.expert-only').click();
+  await expect(preview).toBeHidden();
 }
 
 for (const language of ['zh', 'en']) {
@@ -223,15 +251,7 @@ for (const language of ['zh', 'en']) {
     }, testInfo) => {
       if (narrow) await page.setViewportSize({ width: 390, height: 844 });
       const sends = await setup(page, databases, language);
-      await page
-        .getByRole('button', { name: language === 'en' ? 'Smart Data Query' : '智能取数', exact: true })
-        .click();
-      await page
-        .getByRole('button', {
-          name: language === 'en' ? /Average order value by category/ : /近30天各品类客单价/,
-        })
-        .click();
-      await page.getByRole('dialog').getByText('Olist_Ecommerce', { exact: true }).click();
+      await chooseQueryDatabase(page);
       const input = page.locator('textarea').first();
       await input.fill('/nl2sql Analyze business performance');
       await page.getByTestId('composer-context-trigger').click();
@@ -253,7 +273,7 @@ for (const language of ['zh', 'en']) {
       await analysis.click();
       await expect(input).toHaveValue('Analyze business performance');
       await expect(page.getByTestId('suite-composer-prefix')).toHaveText(
-        language === 'en' ? 'Smart Data Analysis' : '智能分析',
+        language === 'en' ? 'Data Analysis' : '智能数据分析',
       );
       await input.press('Enter');
       await expect.poll(() => sends.length).toBe(1);
@@ -263,7 +283,7 @@ for (const language of ['zh', 'en']) {
       await page.getByTestId('composer-context-trigger').click();
       await page.getByRole('menuitem', { name: language === 'en' ? /Expert suite/ : /专家套件/ }).hover();
       await page.getByTestId('composer-suite-mysql-ops-expert').click();
-      await expect(page.getByTestId('suite-composer-prefix')).toHaveText(
+      await expect(page.getByTestId('suite-composer-prefix').locator('.truncate')).toHaveText(
         language === 'en' ? 'MySQL Operations Expert' : 'MySQL 运维专家',
       );
       await page.locator('textarea').first().fill('Check database health');
@@ -277,7 +297,7 @@ for (const language of ['zh', 'en']) {
         language === 'en' ? 'MySQL Operations Expert' : 'MySQL 运维专家',
       );
       await page.reload();
-      await expect(page.getByTestId('suite-composer-prefix')).toHaveText(
+      await expect(page.getByTestId('suite-composer-prefix').locator('.truncate')).toHaveText(
         language === 'en' ? 'MySQL Operations Expert' : 'MySQL 运维专家',
       );
       await page.evaluate(() => document.documentElement.classList.add('dark'));
@@ -532,13 +552,13 @@ for (const language of ['zh', 'en']) {
 
 test('generic suite examples select a database and send it with the suite', async ({ page }) => {
   const sends = await setup(page);
-  const example = page.getByRole('button', { name: /近30天各品类客单价/ });
-  await expect(example).toContainText('数据库：请选择数据库');
-  await expect(example).toContainText('指令：/nl2sql');
-  await example.click();
-  await expect(page.getByRole('dialog')).toBeVisible();
+  const preview = await previewCard(page, 'query', 'ticket');
+  await expect(preview.locator('.source-text')).toContainText('选择业务数据库');
+  await expect(preview.locator('.binding-command')).toHaveText('/nl2sql');
+  await preview.locator('.live-apply').click();
+  await expect(preview).toBeHidden();
   await page.getByRole('dialog').getByText('Olist_Ecommerce', { exact: true }).click();
-  await expect(example).toContainText('数据库：Olist_Ecommerce');
+  await expect(page.locator('.suite-composer')).toContainText('Olist_Ecommerce');
   await expect(page.getByTestId('suite-composer-prefix')).toHaveText('智能取数 · /nl2sql');
   await expect(page.getByPlaceholder('向您的数据库提问，上传CSV，或生成报告...')).toHaveValue('近30天各品类客单价');
   await page.getByPlaceholder('向您的数据库提问，上传CSV，或生成报告...').press('Enter');
@@ -557,17 +577,13 @@ test('generic suite examples select a database and send it with the suite', asyn
 for (const language of ['zh', 'en']) {
   test(`analysis dashboard example carries command, skill and database (${language})`, async ({ page }) => {
     const sends = await setup(page, databases, language);
-    await page
-      .getByRole('button', {
-        name: language === 'en' ? 'Smart Data Analysis' : '智能分析',
-        exact: true,
-      })
-      .click();
-    const example = page.getByRole('button', {
-      name: language === 'en' ? /Build a Walmart operational dashboard/ : /构建 Walmart 销售经营大盘/,
-    });
-    await expect(example).toContainText('/dashboard');
-    await example.click();
+    const preview = await previewCard(page, 'dashboard', 'walldash');
+    await expect(preview.locator('.binding-command')).toHaveText('/dashboard');
+    await expect(preview.locator('.live-prompt')).toHaveValue(
+      language === 'en' ? 'Build a Walmart operational dashboard' : '构建 Walmart 销售经营大盘',
+    );
+    await preview.locator('.live-apply').click();
+    await expect(preview).toBeHidden();
     await expect(page.getByTestId('suite-composer-prefix')).toContainText('/dashboard');
     await page.locator('textarea').first().press('Enter');
     await expect.poll(() => sends.length).toBe(1);
@@ -582,17 +598,16 @@ for (const language of ['zh', 'en']) {
 
 test('analysis trend and attribution examples each bind their own command', async ({ page }) => {
   await setup(page);
-  await page.getByRole('button', { name: '智能分析', exact: true }).click();
-  for (const [question, command] of [
-    ['对比近 12 周订单占比趋势', '/chart'],
-    ['哪些渠道拉动了增量', '/attribute'],
+  for (const [tab, id, question, command] of [
+    ['dashboard', 'regions', '对比近 12 周订单占比趋势', '/chart'],
+    ['analysis', 'promo', '哪些渠道拉动了增量', '/attribute'],
   ]) {
-    const example = page.getByRole('button', { name: new RegExp(question) });
-    await expect(example).toContainText(command);
-    await example.click();
-    if (await page.getByRole('dialog').isVisible()) {
-      await page.getByRole('dialog').getByText('Olist_Ecommerce', { exact: true }).click();
-    }
+    const preview = await previewCard(page, tab, id);
+    await expect(preview.locator('.binding-command')).toHaveText(command);
+    await expect(preview.locator('.live-prompt')).toHaveValue(question);
+    await preview.locator('.live-apply').click();
+    await expect(preview).toBeHidden();
+    if (id === 'regions') await page.getByRole('dialog').getByText('Olist_Ecommerce', { exact: true }).click();
     await expect(page.getByTestId('suite-composer-prefix')).toContainText(command);
   }
 });
@@ -613,8 +628,7 @@ test('smart query artifacts expose SQL, result and execution record live and aft
       artifact_id: 'test-query-record',
     },
   });
-  await page.getByRole('button', { name: /近30天各品类客单价/ }).click();
-  await page.getByRole('dialog').getByText('Olist_Ecommerce', { exact: true }).click();
+  await chooseQueryDatabase(page);
   await page.locator('textarea').first().press('Enter');
   const artifact = page.getByTestId('query-artifact').first();
   await expect(artifact).toContainText('取数产物');
@@ -681,7 +695,8 @@ for (const path of ['/', '/construct/suites/']) {
     await page.locator('[aria-label="global"]').click();
     await expect.poll(() => requests).toBeGreaterThan(previousRequests);
     if (path === '/') {
-      await expect(page.getByRole('button', { name: /Average order value by category/ })).toBeVisible();
+      const preview = await previewCard(page, 'query', 'ticket');
+      await expect(preview.locator('.live-prompt')).toHaveValue(/Average order value by category/);
     } else {
       await expect(page.getByText('Query data using validated read-only SQL')).toBeVisible();
       await expect(page.getByText('NL2SQL Precision', { exact: true })).toBeVisible();
@@ -692,9 +707,8 @@ for (const path of ['/', '/construct/suites/']) {
 
 test('English examples keep database and canonical command bindings', async ({ page }) => {
   const sends = await setup(page, databases, 'en');
-  await page.getByRole('button', { name: 'Smart Data Analysis', exact: true }).click();
-  await page.getByRole('button', { name: /Generate a Walmart sales analysis report/ }).click();
-  await expect(page.getByTestId('suite-composer-prefix')).toContainText('Smart Data Analysis · /analyze');
+  await applyExample(page, 'analysis', 'wallreport');
+  await expect(page.getByTestId('suite-composer-prefix')).toHaveText('Data Analysis · /analyze');
   await page.locator('textarea').first().press('Enter');
   await expect.poll(() => sends.length).toBe(1);
   expect(sends[0].ext_info).toMatchObject({
@@ -707,9 +721,10 @@ test('English examples keep database and canonical command bindings', async ({ p
 
 test('English native command labels send the original canonical command', async ({ page }) => {
   const sends = await setup(page, [], 'en');
-  await page.getByRole('button', { name: 'MySQL Operations Expert', exact: true }).click();
-  await page.getByRole('button', { name: '/SQL Doctor', exact: true }).click();
-  await expect(page.getByTestId('suite-composer-prefix')).toHaveText('MySQL Operations Expert · /SQL Doctor');
+  await selectCommand(page, 'mysql-ops-expert', 'mysql-sql-doctor');
+  await expect(page.getByTestId('suite-composer-prefix').locator('.truncate')).toHaveText(
+    'MySQL Operations Expert · /SQL Doctor',
+  );
   await page.locator('textarea').first().fill('SELECT * FROM orders');
   await page.locator('textarea').first().press('Enter');
   await expect.poll(() => sends.length).toBe(1);
@@ -718,8 +733,7 @@ test('English native command labels send the original canonical command', async 
 
 test('sent suite references keep their command when editing and reopening history', async ({ page }, testInfo) => {
   await setup(page);
-  await page.getByRole('button', { name: /近30天各品类客单价/ }).click();
-  await page.getByRole('dialog').getByText('Olist_Ecommerce', { exact: true }).click();
+  await chooseQueryDatabase(page);
   await page.getByPlaceholder('向您的数据库提问，上传CSV，或生成报告...').press('Enter');
   const reference = page.getByTestId('message-suite-reference');
   await expect(reference).toContainText('智能取数 · /nl2sql');
@@ -737,13 +751,12 @@ test('sent suite references keep their command when editing and reopening histor
 
 test('named examples switch away from the previous database before sending', async ({ page }) => {
   const sends = await setup(page);
-  await page.getByRole('button', { name: /近30天各品类客单价/ }).click();
-  await page.getByRole('dialog').getByText('Olist_Ecommerce', { exact: true }).click();
-  await page.getByRole('button', { name: '智能分析', exact: true }).click();
-  const example = page.getByRole('button', { name: /生成 Walmart 销售分析报告/ });
-  await expect(example).toContainText('数据库：Walmart_Sales');
-  await example.click();
-  await expect(page.getByTestId('suite-composer-prefix')).toHaveText('智能分析 · /analyze');
+  await chooseQueryDatabase(page);
+  const preview = await previewCard(page, 'analysis', 'wallreport');
+  await expect(preview.locator('.source-text')).toContainText('Walmart_Sales');
+  await preview.locator('.live-apply').click();
+  await expect(preview).toBeHidden();
+  await expect(page.getByTestId('suite-composer-prefix')).toHaveText('智能数据分析 · /analyze');
   await page.getByPlaceholder('向您的数据库提问，上传CSV，或生成报告...').press('Enter');
   await expect.poll(() => sends.length).toBe(1);
   expect(sends[0].ext_info).toMatchObject({
@@ -757,9 +770,8 @@ test('named examples switch away from the previous database before sending', asy
 
 test('a selected shortcut persists while editing and reaches the send payload', async ({ page }) => {
   const sends = await setup(page);
-  await page.getByRole('button', { name: /近30天各品类客单价/ }).click();
-  await page.getByRole('dialog').getByText('Olist_Ecommerce', { exact: true }).click();
-  await page.getByRole('button', { name: '/schema', exact: true }).click();
+  await chooseQueryDatabase(page);
+  await selectCommand(page, 'db-query', 'semantic-linking');
   const input = page.getByPlaceholder('向您的数据库提问，上传CSV，或生成报告...');
   await input.fill('查看 orders 表结构');
   await expect(page.getByTestId('suite-composer-prefix')).toHaveText('智能取数 · /schema');
@@ -767,15 +779,17 @@ test('a selected shortcut persists while editing and reaches the send payload', 
   await expect.poll(() => sends.length).toBe(1);
   expect(sends[0].ext_info).toMatchObject({ suite: 'db-query', suite_command: '/schema' });
   expect(sends[0].user_input).toBe('[Database: Olist_Ecommerce] 查看 orders 表结构');
-  await expect(page.getByText('指令 /schema · 知识技能 semantic-linking 已加载')).toBeVisible();
+  await expect(page.getByTestId('message-suite-reference')).toContainText('智能取数 · /schema');
+  await expect(page.getByRole('button', { name: /读取技能 semantic-linking/ })).toBeVisible();
 });
 
 test('an export example replaces a previous command without another command click', async ({ page }) => {
   const sends = await setup(page);
-  await page.getByRole('button', { name: '/schema', exact: true }).click();
-  const example = page.getByRole('button', { name: /导出订单明细/ });
-  await expect(example).toContainText('指令：/export');
-  await example.click();
+  await selectCommand(page, 'db-query', 'semantic-linking');
+  const preview = await previewCard(page, 'query', 'export');
+  await expect(preview.locator('.binding-command')).toHaveText('/export');
+  await preview.locator('.live-apply').click();
+  await expect(preview).toBeHidden();
   await page.getByRole('dialog').getByText('Olist_Ecommerce', { exact: true }).click();
   await expect(page.getByTestId('suite-composer-prefix')).toHaveText('智能取数 · /export');
   await page.getByPlaceholder('向您的数据库提问，上传CSV，或生成报告...').press('Enter');
@@ -794,39 +808,45 @@ test('suite detail shortcut opens the composer with the command selected', async
   await expect(page.getByTestId('suite-composer-prefix')).toHaveText('智能取数 · /schema');
 });
 
-test('a missing named database clears the stale selection and blocks sending', async ({ page }) => {
+test('a missing named database blocks the example and keeps the prior draft intact', async ({ page }) => {
   const sends = await setup(page, [databases[0]]);
-  await page.getByRole('button', { name: /近30天各品类客单价/ }).click();
-  await page.getByRole('dialog').getByText('Olist_Ecommerce', { exact: true }).click();
-  await page.getByRole('button', { name: '智能分析', exact: true }).click();
-  await page.getByRole('button', { name: /生成 Walmart 销售分析报告/ }).click();
-  await expect(page.getByRole('dialog')).toBeVisible();
-  await expect(page.getByText('示例数据库“Walmart_Sales”尚未连接，请先连接该数据库')).toBeVisible();
-  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
-  await page.getByPlaceholder('向您的数据库提问，上传CSV，或生成报告...').press('Enter');
-  await expect(page.getByRole('dialog')).toBeVisible();
+  await chooseQueryDatabase(page);
+  const preview = await previewCard(page, 'analysis', 'wallreport');
+  await preview.locator('.live-apply').click();
+  await expect(preview.getByRole('alert')).toContainText('示例数据库“Walmart_Sales”尚未连接，请先连接该数据库');
+  await preview.locator('.dialog-close').click();
+  await expect(page.locator('.suite-composer')).toContainText('Olist_Ecommerce');
+  await expect(page.getByTestId('suite-composer-prefix')).toHaveText('智能取数 · /nl2sql');
+  await expect(page.locator('textarea').first()).toHaveValue('近30天各品类客单价');
   expect(sends).toHaveLength(0);
 });
 
 test('native plugin supports spaced aliases without a database and restores loaded references', async ({ page }) => {
   const sends = await setup(page, []);
-  await page.getByRole('button', { name: 'MySQL 运维专家', exact: true }).click();
-  await expect(page.getByRole('button', { name: '/SQL 体检', exact: true })).toBeVisible();
+  const preview = await previewCard(page, 'experts', 'mysql-ops-expert');
+  await expect(preview.locator('[data-skill=mysql-sql-doctor]')).toHaveAttribute('title', /SQL 体检/);
+  await preview.locator('.live-apply').click();
+  await expect(preview).toBeHidden();
   const input = page.getByPlaceholder('向您的数据库提问，上传CSV，或生成报告...');
   await input.fill('/SQL Doctor SELECT * FROM orders');
-  await expect(page.getByTestId('suite-composer-prefix')).toHaveText('MySQL 运维专家 · /SQL 体检');
+  await expect(page.getByTestId('suite-composer-prefix').locator('.truncate')).toHaveText('MySQL 运维专家 · /SQL 体检');
   await input.press('Enter');
   await expect.poll(() => sends.length).toBe(1);
   expect(sends[0].ext_info).toMatchObject({ suite: 'mysql-ops-expert', suite_command: '/SQL 体检' });
   expect(sends[0].ext_info.database_name).toBeUndefined();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.getByTestId('suite-loaded-document')).toHaveCount(2);
-  await expect(page.getByText('指令 /SQL 体检 · 知识技能 mysql-sql-doctor 已加载')).toBeVisible();
+  // Suite load evidence is rendered as an expandable read in the timeline.
+  const checkDocuments = async () => {
+    await expect(page.getByTestId('message-suite-reference')).toContainText('/SQL 体检');
+    await page.getByRole('button', { name: /读取技能 mysql-sql-doctor/ }).click();
+    const output = page.locator('pre').filter({ hasText: 'safe-execution-rules.md' });
+    await expect(output).toContainText('skills/mysql-sql-doctor/SKILL.md');
+    await expect(output).toContainText('skills/mysql-ops-knowledge/references/safe-execution-rules.md');
+  };
+  await checkDocuments();
   await expect(page).toHaveURL(/\bid=/);
   await page.reload();
-  await expect(page.getByTestId('suite-loaded-document')).toHaveCount(2);
-  await expect(page.getByTestId('suite-loaded-document').last()).toContainText('safe-execution-rules.md');
-  await expect(page.getByText('指令 /SQL 体检 · 知识技能 mysql-sql-doctor 已加载')).toBeVisible();
+  await checkDocuments();
 });
 
 for (const language of ['zh', 'en']) {
@@ -836,30 +856,26 @@ for (const language of ['zh', 'en']) {
     }) => {
       if (narrow) await page.setViewportSize({ width: 390, height: 844 });
       const sends = await setup(page, databases, language);
-      const scene = page.getByRole('button', {
-        name: language === 'en' ? 'Smart Data Query' : '智能取数',
-        exact: true,
-      });
+      const scene = page.locator('[data-filter=query]');
+      const bind = async () => {
+        const preview = await previewCard(page, 'query', 'ticket');
+        await preview.locator('.scene-only').click();
+        await expect(preview).toBeHidden();
+      };
       const prefix = page.getByTestId('suite-composer-prefix');
       const input = page.locator('textarea').first();
       await expect(prefix).toHaveCount(0);
-      await scene.click();
-      await page
-        .getByRole('button', {
-          name: language === 'en' ? /Average order value by category/ : /近30天各品类客单价/,
-        })
-        .click();
-      await page.getByRole('dialog').getByText('Olist_Ecommerce', { exact: true }).click();
+      await chooseQueryDatabase(page);
       await input.fill('/schema suite-routing-test keep this question');
       await page.getByTestId('suite-composer-remove').click();
       await expect(prefix).toHaveCount(0);
-      await expect(scene).toHaveAttribute('aria-pressed', 'false');
+      await expect(scene).toHaveAttribute('aria-pressed', 'true');
       await expect(input).toHaveValue('suite-routing-test keep this question');
       await scene.click();
       await scene.click();
       await expect(prefix).toHaveCount(0);
 
-      await scene.click();
+      await bind();
       await input.fill('suite-routing-test text');
       await input.press('End');
       await input.press('Backspace');
@@ -876,11 +892,11 @@ for (const language of ['zh', 'en']) {
       await expect(prefix).toHaveCount(0);
       await expect(input).toHaveValue('-routing-test tex');
 
-      await scene.click();
+      await bind();
       await input.fill('');
       await input.press('Delete');
       await expect(prefix).toHaveCount(0);
-      await scene.click();
+      await bind();
       await page.getByTestId('suite-composer-remove').focus();
       await page.getByTestId('suite-composer-remove').press('Enter');
       await expect(prefix).toHaveCount(0);

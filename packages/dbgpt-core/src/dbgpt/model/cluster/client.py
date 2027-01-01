@@ -90,17 +90,37 @@ class DefaultLLMClient(LLMClient):
         async for output in self.worker_manager.generate_stream(request.to_dict()):
             yield output
 
-    async def models(self) -> List[ModelMetadata]:
+    async def list_model_names(self) -> List[str]:
+        """List healthy deployments without querying their workers for metadata."""
         instances = await self.worker_manager.get_all_model_instances(
             WorkerType.LLM.value, healthy_only=True
         )
-        query_metadata_task = []
-        for instance in instances:
-            worker_name, _ = WorkerType.parse_worker_key(instance.worker_key)
-            query_metadata_task.append(
-                self.worker_manager.get_model_metadata({"model": worker_name})
+        names = {
+            WorkerType.parse_worker_key(instance.worker_key)[0]
+            for instance in instances
+        }
+        return sorted(names)
+
+    async def _load_model_metadata(self, model: str) -> Optional[ModelMetadata]:
+        """Fetch and cache metadata from the requested deployment."""
+        key = f"worker_metadata:{model}"
+        metadata = self.cache.get(key)
+        if metadata is None:
+            manager = self.worker_manager
+            instances = await manager.get_model_instances(
+                WorkerType.LLM.value, model, healthy_only=True
             )
-        models: List[ModelMetadata] = await asyncio.gather(*query_metadata_task)
+            if all(instance.stopped for instance in instances):
+                return None
+            metadata = await manager.get_model_metadata({"model": model})
+            self.cache[key] = metadata
+        return metadata
+
+    async def models(self) -> List[ModelMetadata]:
+        names = await self.list_model_names()
+        models: List[ModelMetadata] = await asyncio.gather(
+            *(self.worker_manager.get_model_metadata({"model": name}) for name in names)
+        )
         model_map = {}
         for single_model in models:
             model_map[single_model.model] = single_model

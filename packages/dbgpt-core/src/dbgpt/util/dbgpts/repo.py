@@ -1,8 +1,8 @@
-import functools
 import importlib.metadata
 import importlib.util
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -99,12 +99,14 @@ def _build_package(
         tuple: (success, error_message)
     """
     python_executable = sys.executable
-    os.chdir(install_path)
 
     if is_poetry and shutil.which("poetry"):
         log_func("Building with poetry...")
         process = subprocess.Popen(
-            ["poetry", "build"], stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            ["poetry", "build"],
+            cwd=install_path,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
         )
     else:
         # Check if build module is available
@@ -112,6 +114,7 @@ def _build_package(
             log_func("Building with python -m build...")
             process = subprocess.Popen(
                 [python_executable, "-m", "build", "--wheel"],
+                cwd=install_path,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
             )
@@ -121,6 +124,7 @@ def _build_package(
                 log_func("Building with setuptools directly...")
                 process = subprocess.Popen(
                     [python_executable, "setup.py", "bdist_wheel"],
+                    cwd=install_path,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                 )
@@ -142,7 +146,11 @@ def _build_package(
 
 
 def _install_wheel(
-    wheel_path: str, log_func=logger.info, error_func=logger.error
+    wheel_path: str,
+    log_func=logger.info,
+    error_func=logger.error,
+    *,
+    cwd: Path | None = None,
 ) -> tuple[bool, str]:
     """Install wheel file using the best available method
 
@@ -150,17 +158,20 @@ def _install_wheel(
         wheel_path (str): Path to the wheel file
         log_func: Function to use for logging info
         error_func: Function to use for logging errors
+        cwd: Working directory for the installer subprocess
 
     Returns:
         tuple: (success, error_message)
     """
     python_executable = sys.executable
+    wheel_path = os.path.abspath(wheel_path)
 
     # Try uv first if available (faster)
     if shutil.which("uv"):
         log_func(f"Installing wheel with uv: {wheel_path}")
         process = subprocess.Popen(
             ["uv", "pip", "install", wheel_path],
+            cwd=cwd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
@@ -175,6 +186,7 @@ def _install_wheel(
         log_func(f"Installing wheel with pip: {wheel_path}")
         process = subprocess.Popen(
             [python_executable, "-m", "pip", "install", wheel_path],
+            cwd=cwd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
@@ -208,7 +220,6 @@ def _install_wheel(
         return False, error_msg
 
 
-@functools.cache
 def list_repos() -> List[str]:
     """List all repos
 
@@ -428,25 +439,55 @@ def reinstall(
     install(name, repo, with_update=with_update)
 
 
-def inner_uninstall(name: str):
-    """Uninstall the specified dbgpt
+def _checked_package_dir(parent: Path, name: str) -> Path:
+    """Check a package directory below a canonical parent before reading or writing."""
+    # Keep the original spelling for the directory, but only accept distribution names.
+    if not name or not re.fullmatch(
+        r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?", name
+    ):
+        raise ValueError(f"Invalid dbgpts package name: {name!r}")
 
-    Args:
-        name (str): The name of the dbgpt
-    """
-    install_path = INSTALL_DIR / name
+    path = parent / name
+    if path.is_symlink() or path.resolve() != path:
+        raise ValueError(f"Invalid install directory for dbgpt {name!r}")
+    if path.exists() and not path.is_dir():
+        raise NotADirectoryError(path)
+    return path
+
+
+def _reject_package_symlinks(directory: Path) -> None:
+    if any(entry.is_symlink() for entry in directory.rglob("*")):
+        raise ValueError("Symlinks are not allowed inside dbgpts packages")
+
+
+def resolve_install_source(repo: str, package_type: str, name: str) -> Path:
+    """Resolve a Hub selection against locally registered repositories."""
+    if repo not in list_repos():
+        raise ValueError("Unknown dbgpts repository")
+    if package_type not in DEFAULT_PACKAGES:
+        raise ValueError("Invalid dbgpts package type")
+
+    # add_repo registers local repositories as symlinks at the repository root.
+    repo_path = _get_repo_path(repo)
+    if repo_path.parent.is_symlink():
+        raise ValueError("Invalid dbgpts repository group")
+    source = _checked_package_dir(repo_path.resolve() / package_type, name)
+    if not (source / DBGPTS_METADATA_FILE).is_file():
+        raise ValueError("Missing dbgpts package metadata")
+    _reject_package_symlinks(source)
+    return source
+
+
+def inner_uninstall(name: str) -> None:
+    """Uninstall a named package from the current environment's dbgpts directory."""
+    install_path = _checked_package_dir(INSTALL_DIR.resolve(), name)
     if not install_path.exists():
         logger.warning(f"The dbgpt '{name}' has not been installed yet.")
         return
-    os.chdir(install_path)
-    # subprocess.run(["pip", "uninstall", name, "-y"], check=True)
-    process = subprocess.Popen(
-        ["pip", "uninstall", name, "-y"], stdout=subprocess.PIPE, stderr=subprocess.PIPE
-    )
-    out, err = process.communicate()
-    logger.info(f"{out},{err}")
+
+    subprocess.run(["pip", "uninstall", name, "-y"], cwd=install_path, check=True)
     shutil.rmtree(install_path)
-    logger.info(f"Uninstalling dbgpt '{name}'...")
+    logger.info("Uninstalled dbgpt %r", name)
 
 
 def inner_copy_and_install(repo: str, name: str, package_path: Path):
@@ -454,7 +495,7 @@ def inner_copy_and_install(repo: str, name: str, package_path: Path):
         raise ValueError(
             f"The specified dbgpt '{name}' does not exist in the {repo} tap."
         )
-    install_path = INSTALL_DIR / name
+    install_path = _checked_package_dir(INSTALL_DIR.resolve(), name)
     if install_path.exists():
         logger.info(
             f"The dbgpt '{name}' has already been installed"
@@ -463,7 +504,9 @@ def inner_copy_and_install(repo: str, name: str, package_path: Path):
         return True
 
     try:
-        shutil.copytree(package_path, install_path)
+        # Never follow links introduced between source validation and the copy.
+        shutil.copytree(package_path, install_path, symlinks=True)
+        _reject_package_symlinks(install_path)
         logger.info(f"Installing dbgpts '{name}' from {repo}...")
 
         # Check if it's a poetry project
@@ -485,7 +528,9 @@ def inner_copy_and_install(repo: str, name: str, package_path: Path):
             f"Installing dbgpts '{name}' wheel file {_print_path(wheel_file)}..."
         )
 
-        install_success, install_error = _install_wheel(str(wheel_file))
+        install_success, install_error = _install_wheel(
+            str(wheel_file), cwd=install_path
+        )
         if not install_success:
             raise ValueError(
                 f"Failed to install wheel file: {wheel_file}: {install_error}"
@@ -547,7 +592,7 @@ def copy_and_install(repo: str, name: str, package_path: Path):
         cl.info(f"Installing dbgpts '{name}' wheel file {_print_path(wheel_file)}...")
 
         install_success, install_error = _install_wheel(
-            str(wheel_file), log_func=cl.info, error_func=cl.error
+            str(wheel_file), log_func=cl.info, error_func=cl.error, cwd=install_path
         )
 
         if not install_success:

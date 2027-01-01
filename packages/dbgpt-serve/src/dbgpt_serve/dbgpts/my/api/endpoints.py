@@ -174,7 +174,9 @@ async def query_page(
     return Result.succ(service.get_list_by_page(request, page, page_size))
 
 
-@router.post("/uninstall", response_model=Result[str])
+@router.post(
+    "/uninstall", response_model=Result[str], dependencies=[Depends(check_api_key)]
+)
 async def agent_uninstall(
     name: str,
     type=str,
@@ -192,7 +194,7 @@ async def agent_uninstall(
         )
         return Result.succ(None)
     except Exception as e:
-        logger.error("Plugin Uninstall Error!", e)
+        logger.error("Plugin Uninstall Error: %s", e)
         return Result.failed(err_code="E0022", msg=f"Plugin Uninstall Error {e}")
 
 

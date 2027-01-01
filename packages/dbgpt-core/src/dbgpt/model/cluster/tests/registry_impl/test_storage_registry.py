@@ -1,12 +1,16 @@
 import asyncio
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
+from sqlalchemy import event, inspect, text
 
 from dbgpt.core.interface.storage import InMemoryStorage
+from dbgpt.storage.metadata.db_manager import DatabaseManager
 from dbgpt.util.serialization.json_serialization import JsonSerializer
 
+from ...registry_impl.db_storage import ModelInstanceEntity
 from ...registry_impl.storage import (
     ModelInstance,
     ModelInstanceStorageItem,
@@ -82,6 +86,88 @@ def model_instance_3():
 @pytest.fixture
 def model_instance_storage_item(model_instance):
     return ModelInstanceStorageItem.from_model_instance(model_instance)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("legacy_column", [False, True])
+async def test_sql_provider_info_is_runtime_only(
+    tmp_path, monkeypatch, model_instance, model_instance_2, legacy_column
+):
+    db = DatabaseManager()
+    url = f"sqlite:///{tmp_path}/registry.db"
+    db.init_db(url)
+    table = ModelInstanceEntity.__table__
+    table.create(db.engine)
+    assert "provider_info" not in table.columns
+    if legacy_column:
+        with db.engine.begin() as conn:
+            conn.execute(
+                text(f"ALTER TABLE {table.name} ADD COLUMN provider_info JSON")
+            )
+
+    def authorize(action, *_):
+        if action == sqlite3.SQLITE_ALTER_TABLE:
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    @event.listens_for(db.engine, "checkout")
+    def deny_alter_table(conn, *_):
+        conn.set_authorizer(authorize)
+
+    monkeypatch.setattr(
+        "dbgpt.storage.metadata.db_manager.initialize_db", lambda *a, **kw: db
+    )
+    # Polling threads must not outlive the temporary registry.
+    monkeypatch.setattr(StorageModelRegistry, "_heartbeat_checker", lambda self: None)
+    registry = StorageModelRegistry.from_url(url, "registry")
+    model_instance.provider_info = {"name": "Gateway A", "host": "one.example"}
+    model_instance_2.provider_info = {"name": "Gateway B", "host": "two.example"}
+    for worker in (model_instance, model_instance_2):
+        await registry.register_instance(worker)
+
+    def labels():
+        return {w.port: w.provider_info for w in registry.sync_get_all_instances(None)}
+
+    assert labels() == {
+        8080: model_instance.provider_info,
+        8081: model_instance_2.provider_info,
+    }
+    # A late expiry pass must not overwrite a heartbeat received since its scan.
+    stale = ModelInstanceStorageItem.from_model_instance(model_instance)
+    stale.last_heartbeat = datetime.now() - timedelta(minutes=10)
+    registry._storage.update(stale)
+    await registry.send_heartbeat(model_instance)
+    registry._expire_instance(stale)
+    assert labels()[8080] == model_instance.provider_info
+    registry._storage.update(stale)
+    registry._expire_instance(stale)
+    assert labels()[8080] is None
+    await registry.send_heartbeat(model_instance)
+
+    # A fresh controller can read the same rows before the first heartbeat.
+    registry = StorageModelRegistry.from_url(url, "registry")
+    assert labels() == {8080: None, 8081: None}
+    model_instance.provider_info = {"name": "Renamed", "host": "one.example"}
+    await registry.send_heartbeat(model_instance)
+    assert labels() == {8080: model_instance.provider_info, 8081: None}
+    model_instance.provider_info = None
+    await registry.register_instance(model_instance)
+    assert labels()[8080] is None
+    model_instance.provider_info = {"name": "New name"}
+    await registry.send_heartbeat(model_instance)
+    await registry.deregister_instance(model_instance)
+    assert labels()[8080] is None
+    model_instance.provider_info = None
+    await registry.send_heartbeat(model_instance)
+    assert labels()[8080] is None
+    columns = {c["name"] for c in inspect(db.engine).get_columns(table.name)}
+    assert ("provider_info" in columns) is legacy_column
+    if legacy_column:
+        with db.engine.connect() as conn:
+            assert not conn.scalar(
+                text(f"SELECT count(provider_info) FROM {table.name}")
+            )
+    db.engine.dispose()
 
 
 @pytest.mark.asyncio
@@ -207,14 +293,22 @@ async def test_heartbeat_checker(
         updated_instance = instances[0]
         assert updated_instance.healthy == expected_healthy
 
+    model_instance.provider_info = {"name": "Test"}
     await registry.register_instance(model_instance)
     # First heartbeat should be successful
     await check_heartbeat(model_instance.model_name, True)
     # Wait heartbeat timeout
     await asyncio.sleep(heartbeat_timeout_secs + 0.5)
     await check_heartbeat(model_instance.model_name, False)
+    assert (await registry.get_all_instances(model_instance.model_name))[
+        0
+    ].provider_info is None
 
-    # Send heartbeat again
+    # Restoring health without metadata must not revive the expired name.
+    model_instance.provider_info = None
     await registry.send_heartbeat(model_instance)
     # Should be healthy again
     await check_heartbeat(model_instance.model_name, True)
+    assert (await registry.get_all_instances(model_instance.model_name))[
+        0
+    ].provider_info is None

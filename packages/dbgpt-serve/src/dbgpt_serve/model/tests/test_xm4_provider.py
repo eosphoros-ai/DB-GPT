@@ -44,7 +44,7 @@ async def test_connect_uses_authorized_models_and_stops_old_group(monkeypatch):
     assert [
         call.args[0].model for call in manager.model_startup.call_args_list
     ] == enabled
-    assert manager.model_shutdown.call_args.args[0].model == "gpt-6"
+    assert manager.model_shutdown.call_args.args[0].model == "proxy/xm4/gpt-6"
     assert storage.save_or_update.call_args.args[0].enabled_models == enabled
 
 

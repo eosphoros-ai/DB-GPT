@@ -1,3 +1,4 @@
+import { ChatContext } from '@/app/chat-context';
 import ModelIcon from '@/new-components/chat/content/ModelIcon';
 import MarkdownContext from '@/new-components/common/MarkdownContext';
 import { IChatDialogueMessageSchema } from '@/types/chat';
@@ -21,6 +22,8 @@ const ChatDialog: React.FC<{
 }> = ({ message, index }) => {
   const { scene } = useContext(MobileChatContext);
   const { context, model_name, role, thinking } = message;
+  const { modelOptions } = useContext(ChatContext);
+  const deployment = modelOptions.find(item => item.value === model_name);
   // GPT回复
   const isRobot = useMemo(() => role === 'view', [role]);
 
@@ -114,8 +117,8 @@ const ChatDialog: React.FC<{
             <Feedback content={message} index={index} chatDialogRef={chatDialogRef} />
             {scene !== 'chat_agent' && (
               <div className='flex gap-1 items-center'>
-                <ModelIcon width={14} height={14} model={model_name} />
-                <span className='text-xs text-gray-500'>{model_name}</span>
+                <ModelIcon width={14} height={14} model={deployment?.model ?? model_name} />
+                <span className='text-xs text-gray-500'>{deployment?.label ?? model_name}</span>
               </div>
             )}
           </div>

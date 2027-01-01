@@ -10,6 +10,8 @@ import DatabaseTypeIcon from './database-type-icon';
 import styles from './database.module.css';
 import { isBasicParameter, parameterLabel, useDatabaseCopy } from './presentation';
 
+const MASKED_PASSWORD = '******';
+
 interface DatabaseFormProps {
   onCancel: () => void;
   onSuccess: () => void;
@@ -88,11 +90,16 @@ function DatabaseForm({
     params.forEach(param => {
       if (values[param.param_name] !== undefined) parameters[param.param_name] = values[param.param_name];
     });
+    // Distinguish a literal six-star password from the unchanged server mask.
+    const literalMask = ['password', 'access_key'].some(
+      key => parameters[key] === MASKED_PASSWORD && form.isFieldTouched(key),
+    );
     return {
       type: selectedType,
       params: parameters as PostDbParams['params'],
       description: values.description || '',
       ...(editValue ? { id: editValue } : {}),
+      ...(literalMask ? { password_changed: true } : {}),
     };
   };
 
@@ -202,6 +209,9 @@ function DatabaseForm({
             <Input.Password
               disabled={fixed}
               autoComplete='new-password'
+              onFocus={event => {
+                if (event.target.value === MASKED_PASSWORD) event.target.select();
+              }}
               placeholder={copy('输入凭据', 'Enter credential')}
             />
           );

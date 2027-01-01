@@ -59,6 +59,8 @@ CREATE TABLE IF NOT EXISTS `dbgpt_cluster_registry_instance` (
 
 ```
 
+Worker 注册和心跳会携带供应商展示名称和网关主机名。每个 Controller 在内存中保存这些信息。旧表中已有的 `provider_info` 列可以保留。Controller 收到注册或心跳前，同名网关可能临时显示为编号，模型路由不受影响。
+
 ### Start Model Controller With Storage Model Registry
 
 We need to start the model controllers on two machines(`server1` and `server2`), and 

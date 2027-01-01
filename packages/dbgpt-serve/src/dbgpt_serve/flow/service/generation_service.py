@@ -19,6 +19,7 @@ from fastapi import HTTPException
 from sqlalchemy import Column, Integer, String, Text
 
 from dbgpt._private.pydantic import BaseModel, ConfigDict, Field
+from dbgpt.model.model_id import resolve_model_id, split_model_id
 from dbgpt.storage.metadata import Model, db
 
 logger = logging.getLogger(__name__)
@@ -625,11 +626,12 @@ class GenerationService:
         )
         models = [m.model for m in await client.models()]
         # These services are instance-scoped in the existing API, not per-user.
-        datasource_items = Datasources.get_instance(self.system_app).get_list()
+        datasource_service = Datasources.get_instance(self.system_app)
+        datasource_revisions = datasource_service.get_connection_revisions()
         knowledge_items = Knowledge.get_instance(self.system_app).get_list(
             SpaceServeRequest()
         )
-        datasources = [d.db_name for d in datasource_items if d.db_name]
+        datasources = [name for name in datasource_revisions if name]
         knowledge = [k.name for k in knowledge_items]
         with db.session() as session:
             provider_revisions = [
@@ -649,7 +651,7 @@ class GenerationService:
             "knowledge": knowledge,
             "resource_revisions": {
                 "datasources": [
-                    [d.db_name, fingerprint(d.params)] for d in datasource_items
+                    [name, revision] for name, revision in datasource_revisions.items()
                 ],
                 "knowledge": [
                     [k.name, str(getattr(k, "gmt_modified", ""))]
@@ -771,6 +773,7 @@ class GenerationService:
         client = DefaultLLMClient(
             WorkerManagerFactory.get_instance(self.system_app).create()
         )
+        supports_tools = not split_model_id(model)[1].startswith("deepseek-r1")
         output = await client.generate(
             ModelRequest.build_request(
                 model,
@@ -793,13 +796,13 @@ class GenerationService:
                         },
                     }
                 ]
-                if not model.startswith("deepseek-r1")
+                if supports_tools
                 else None,
                 tool_choice={
                     "type": "function",
                     "function": {"name": "emit_generation_result"},
                 }
-                if not model.startswith("deepseek-r1")
+                if supports_tools
                 else None,
             )
         )
@@ -820,8 +823,12 @@ class GenerationService:
         try:
             async with generation_budget(180):
                 catalog = await self.catalog()
-                model = request.model or next(iter(catalog["models"]), None)
-                if model not in catalog["models"]:
+                model = (
+                    resolve_model_id(request.model, catalog["models"])
+                    if request.model
+                    else next(iter(catalog["models"]), None)
+                )
+                if not model:
                     raise ValueError("请选择已启用的生成模型")
                 check_model_context(base["snapshot"])
                 context = {

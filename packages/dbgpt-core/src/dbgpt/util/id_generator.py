@@ -1,6 +1,12 @@
 from typing import Optional
 
-from snowflake import Snowflake, SnowflakeGenerator
+try:
+    from snowflake_id import Snowflake, SnowflakeGenerator
+except ModuleNotFoundError as exc:
+    if exc.name != "snowflake_id":
+        raise
+    # snowflake-id 1.x uses the original module name.
+    from snowflake import Snowflake, SnowflakeGenerator
 
 _GLOBAL_GENERATOR = SnowflakeGenerator(42)
 

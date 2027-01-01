@@ -6,6 +6,7 @@ import threading
 import time
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple, Type
 
+from dbgpt._private.pydantic import model_to_dict
 from dbgpt.component import BaseComponent, ComponentType, SystemApp
 from dbgpt.core.awel.flow import ResourceMetadata
 from dbgpt.datasource.base import BaseConnector, BaseDatasourceParameters
@@ -17,8 +18,8 @@ from dbgpt_ext.datasource.schema import DBType
 from dbgpt_serve.core import ResourceParameters, ResourceTypes
 
 from ..api.schemas import DatasourceCreateRequest
-from .connect_config_db import ConnectConfigDao
-from .db_conn_info import DBConfig
+from .connect_config_db import ConnectConfigDao, ConnectConfigEntity
+from .db_conn_info import MASKED_PASSWORD, DBConfig
 
 if TYPE_CHECKING:
     # TODO: Don't depend on the rag module.
@@ -360,6 +361,49 @@ class ConnectorManager(BaseComponent):
         """Create a new connector instance."""
         return param.create_connector()
 
+    def saved_password(
+        self,
+        saved: Optional[ConnectConfigEntity],
+        state: dict,
+        datasource_id: Optional[int] = None,
+    ) -> str:
+        """Only reuse a stored password for the same connection target."""
+        if (
+            not saved
+            or not saved.db_pwd
+            or (datasource_id is not None and saved.id != datasource_id)
+        ):
+            raise ValueError("Enter the password for this datasource.")
+        # Ports are stored as strings. MaxCompute has no port at all.
+        for key in ("db_type", "db_name", "db_host", "db_port", "db_user"):
+            if key not in state:
+                continue
+            value, expected = state[key], getattr(saved, key)
+            if key == "db_port":
+                value, expected = str(value), str(expected)
+            if value != expected:
+                raise ValueError("Connection target changed. Re-enter the password.")
+        if "ext_config" in state:
+            # Some connectors keep parts of the target in their extra parameters.
+            cls = self._get_param_cls(saved.db_type)
+            previous = cls.from_persisted_state(
+                model_to_dict(self.storage.to_response(saved))
+            )
+            current = cls.from_persisted_state(state)
+            target_fields = ("driver", "username", "auth", "service_name", "sid")
+            if any(
+                getattr(previous, k, None) != getattr(current, k, None)
+                for k in target_fields
+            ):
+                raise ValueError("Connection target changed. Re-enter the password.")
+        return saved.db_pwd
+
+    def _legacy_password(self, db_info: DBConfig) -> str:
+        if not db_info.reuse_password:
+            return db_info.db_pwd
+        saved = self.storage.get_by_names(db_info.db_name)
+        return self.saved_password(saved, model_to_dict(db_info))
+
     @Deprecated(
         version="0.7.0",
         remove_version="0.8.0",
@@ -379,6 +423,7 @@ class ConnectorManager(BaseComponent):
         Raises:
             ValueError: Test connect Failure.
         """
+        password = self._legacy_password(db_info)
         try:
             db_type = DBType.of_db_type(db_info.db_type)
             if not db_type:
@@ -392,15 +437,18 @@ class ConnectorManager(BaseComponent):
                 db_host = db_info.db_host
                 db_port = db_info.db_port
                 db_user = db_info.db_user
-                db_pwd = db_info.db_pwd
                 return connect_instance.from_uri_db(  # type: ignore
                     host=db_host,
                     port=db_port,
                     user=db_user,
-                    pwd=db_pwd,
+                    pwd=_resolve_env_vars(password)
+                    if db_info.reuse_password
+                    else password,
                     db_name=db_name,
                 )
         except Exception as e:
+            if db_info.reuse_password:
+                raise ValueError("Check the connection target and password.") from None
             logger.error(f"{db_info.db_name} Test connect Failure!{str(e)}")
             raise ValueError(f"{db_info.db_name} Test connect Failure!{str(e)}")
 
@@ -413,15 +461,25 @@ class ConnectorManager(BaseComponent):
         Returns:
             bool: True if connection is successful.
         """
+        param = self._create_parameters(request)
+        reuse = False
+        for key, column in param._persisted_state_mapping().items():
+            if column != "db_pwd" or not request.params.get(key):
+                continue
+            pwd = request.params[key]
+            reuse = pwd == MASKED_PASSWORD and not request.password_changed
+            if reuse:
+                state = param.persisted_state()
+                saved = self.storage.get_by_names(state["db_name"])
+                pwd = self.saved_password(saved, state, request.id)
+            # Resolve the temporary connector only. The same request may be saved.
+            setattr(param, key, _resolve_env_vars(pwd))
         try:
-            pwd = request.params.get("password")
-            if pwd:
-                request.params["password"] = _resolve_env_vars(pwd)
-
-            param = self._create_parameters(request)
             _connector = self.create_connector(param)
             return True
         except Exception as e:
+            if reuse:
+                raise ValueError("Check the connection target and password.") from None
             logger.error(f"Test connection Failure!{str(e)}")
             raise ValueError(f"Test connection Failure!{str(e)}")
 
@@ -450,7 +508,7 @@ class ConnectorManager(BaseComponent):
             db_info.db_host,
             db_info.db_port,
             db_info.db_user,
-            db_info.db_pwd,
+            self._legacy_password(db_info),
             db_info.comment,
         )
 
@@ -472,7 +530,9 @@ class ConnectorManager(BaseComponent):
         Args:
             db_info (DBConfig): db connect info.
         """
-        logger.info(f"add_db:{db_info.__dict__}")
+        logger.info("Adding datasource %s", db_info.db_name)
+        if db_info.reuse_password:
+            raise ValueError("Enter a password for the new datasource.")
         try:
             db_type = DBType.of_db_type(db_info.db_type)
             if not db_type:

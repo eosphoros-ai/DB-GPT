@@ -1,4 +1,4 @@
-import { renderModelIcon } from '@/components/chat/header/model-selector';
+import { useModelSelectOptions } from '@/components/chat/header/model-selector';
 import type { GenerationSession } from '@/types/taskflow-generation';
 import { Button, Input, Select, Spin, Tag } from 'antd';
 import { useEffect, useRef, useState } from 'react';
@@ -9,7 +9,6 @@ interface Props {
   busy: boolean;
   error: string | null;
   selectedId: string | null;
-  models: string[];
   defaultModel: string;
   onRefreshModels?: () => void;
   onSend: (
@@ -28,7 +27,6 @@ export default function ConversationPanel({
   busy,
   error,
   selectedId,
-  models,
   defaultModel,
   onRefreshModels,
   onSend,
@@ -36,6 +34,7 @@ export default function ConversationPanel({
   onSelect,
 }: Props) {
   const { i18n } = useTranslation();
+  const modelOptions = useModelSelectOptions();
   const zh = i18n.language?.startsWith('zh');
   const text = (cn: string, en: string) => (zh ? cn : en);
   const [input, setInput] = useState('');
@@ -273,16 +272,7 @@ export default function ConversationPanel({
             aria-label={text('生成模型', 'Generation model')}
             value={model || undefined}
             placeholder={text('选择模型', 'Select model')}
-            options={models.map(value => ({
-              value,
-              title: value,
-              label: (
-                <div className='flex items-center min-w-0'>
-                  <span className='flex flex-none'>{renderModelIcon(value)}</span>
-                  <span className='ml-2 truncate'>{value}</span>
-                </div>
-              ),
-            }))}
+            options={modelOptions}
             onChange={setModel}
             onDropdownVisibleChange={open => {
               if (open) onRefreshModels?.();

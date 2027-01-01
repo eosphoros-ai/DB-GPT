@@ -87,6 +87,10 @@ class PromptTemplateRegistry:
             registry = scene_registry.get(proxyllm_backend)
         if not registry:
             registry = scene_registry.get(model_name)
+        if not registry and model_name and "/" in model_name:
+            from dbgpt.model.model_id import split_model_id
+
+            registry = scene_registry.get(split_model_id(model_name)[1])
         if not registry:
             registry = scene_registry.get(_DEFAULT_MODEL_KEY)
             if not registry:

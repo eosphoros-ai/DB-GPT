@@ -6,7 +6,7 @@ from enum import Enum
 from typing import Any, Dict, List, Optional, Type
 
 from dbgpt._private.pydantic import BaseModel, ConfigDict, Field
-from dbgpt.core import LLMClient, ModelMetadata, ModelRequest
+from dbgpt.core import LLMClient, ModelRequest
 
 logger = logging.getLogger(__name__)
 
@@ -84,17 +84,17 @@ class LLMStrategy:
 
     def _excluded_models(
         self,
-        all_models: List[ModelMetadata],
+        all_models: List[str],
         excluded_models: List[str],
         need_uses: Optional[List[str]] = None,
-    ):
+    ) -> List[str]:
         if not need_uses:
             need_uses = []
-        can_uses = []
-        for item in all_models:
-            if item.model in need_uses and item.model not in excluded_models:
-                can_uses.append(item)
-        return can_uses
+        return [
+            name
+            for name in all_models
+            if name in need_uses and name not in excluded_models
+        ]
 
     async def next_llm(self, excluded_models: Optional[List[str]] = None):
         """Return next available llm model name.
@@ -108,10 +108,10 @@ class LLMStrategy:
         if not excluded_models:
             excluded_models = []
         try:
-            all_models = await self._llm_client.models()
+            all_models = await self._llm_client.list_model_names()
             available_llms = self._excluded_models(all_models, excluded_models, None)
             if available_llms and len(available_llms) > 0:
-                return available_llms[0].model
+                return available_llms[0]
             else:
                 raise ValueError("No model service available!")
 

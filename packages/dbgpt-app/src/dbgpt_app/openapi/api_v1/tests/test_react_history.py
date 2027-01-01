@@ -1,9 +1,11 @@
 """Snapshots must survive a new conversation object, without duplicate turns."""
 
 import json
+from unittest.mock import Mock
 
 import pytest
 
+from dbgpt.component import SystemApp
 from dbgpt.core import StorageConversation
 from dbgpt.core.interface.storage import InMemoryStorage
 from dbgpt_app.openapi.api_v1 import agentic_data_api
@@ -12,6 +14,9 @@ from dbgpt_app.openapi.api_v1.react_history import (
     ReactHistoryCheckpoint,
     save_history_view,
 )
+from dbgpt_serve.conversation.api.schemas import ServeRequest
+from dbgpt_serve.conversation.config import ServeConfig
+from dbgpt_serve.conversation.service.service import Service
 
 
 @pytest.fixture
@@ -26,6 +31,38 @@ def conversation_factory():
         )
 
     return create
+
+
+def test_history_preserves_the_model_selected_for_each_round(monkeypatch):
+    conversations, messages = InMemoryStorage(), InMemoryStorage()
+    request = ServeRequest(conv_uid="test-model-selection")
+    for model_id in ("", "proxy/xm4/shared", "custom/one/shared"):
+        conv = StorageConversation(
+            conv_uid=request.conv_uid,
+            model_name=model_id,
+            conv_storage=conversations,
+            message_storage=messages,
+        )
+        conv.start_new_round()
+        conv.add_user_message("Hi")
+        save_history_view(conv, "Hello")
+    service = Service(
+        SystemApp(),
+        ServeConfig(default_model="legacy"),
+        storage=conversations,
+        message_storage=messages,
+    )
+    monkeypatch.setattr("dbgpt_serve.file.serve.Serve.get_instance", Mock())
+    monkeypatch.setattr(
+        "dbgpt_serve.conversation.service.service.get_service",
+        Mock(return_value=Mock(list_conv_feedbacks=Mock(return_value=[]))),
+    )
+    history = service.get_history_messages(request)
+    assert [msg.model_name for msg in history if msg.role == "view"] == [
+        "legacy",
+        "proxy/xm4/shared",
+        "custom/one/shared",
+    ]
 
 
 def test_running_progress_and_final_replace_one_persisted_view(conversation_factory):

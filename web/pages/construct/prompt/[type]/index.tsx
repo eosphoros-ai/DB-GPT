@@ -7,8 +7,8 @@ import {
   promptTypeTarget,
   updatePrompt,
 } from '@/client/api';
+import { useModelSelectOptions } from '@/components/chat/header/model-selector';
 import useUser from '@/hooks/use-user';
-import ModelIcon from '@/new-components/chat/content/ModelIcon';
 import { DebugParams, OperatePromptParams } from '@/types/prompt';
 import { getUserId } from '@/utils';
 import { HEADER_USER_ID_KEY } from '@/utils/constants/index';
@@ -94,7 +94,7 @@ const AddOrEditPrompt: React.FC = () => {
   const { type = '' } = router.query;
   const { t } = useTranslation();
 
-  const { modelList, model, mode } = useContext(ChatContext);
+  const { model, mode } = useContext(ChatContext);
   const theme = mode === 'dark' ? githubDarkTheme : githubLightTheme;
 
   const { message } = App.useApp();
@@ -122,19 +122,7 @@ const AddOrEditPrompt: React.FC = () => {
 
   const promptType = Form.useWatch('prompt_type', topForm);
 
-  const modelOptions = useMemo(() => {
-    return modelList.map(item => {
-      return {
-        value: item,
-        label: (
-          <div className='flex items-center'>
-            <ModelIcon model={item} />
-            <span className='ml-2'>{item}</span>
-          </div>
-        ),
-      };
-    });
-  }, [modelList]);
+  const modelOptions = useModelSelectOptions();
 
   // md编辑器变化
   const onChange = useCallback((props: any) => {
@@ -495,7 +483,13 @@ const AddOrEditPrompt: React.FC = () => {
                 }}
               >
                 <Form.Item label={t('model')} name='model'>
-                  <Select className='h-8 rounded-3xl' options={modelOptions} allowClear showSearch />
+                  <Select
+                    className='h-8 rounded-3xl'
+                    options={modelOptions}
+                    optionFilterProp='title'
+                    allowClear
+                    showSearch
+                  />
                 </Form.Item>
                 <Form.Item label={t('temperature')} name='temperature'>
                   <TemperatureItem />

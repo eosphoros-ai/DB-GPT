@@ -8,9 +8,10 @@ from dbgpt.model.cluster.base import (
     WorkerApplyRequest,
     WorkerStartupRequest,
 )
-from dbgpt.model.cluster.registry import ModelRegistry
+from dbgpt.model.cluster.registry import ModelRegistry, match_llm_instances
 from dbgpt.model.cluster.worker.manager import LocalWorkerManager, WorkerRunData, logger
 from dbgpt.model.cluster.worker.remote_worker import RemoteModelWorker
+from dbgpt.model.model_id import split_model_id
 from dbgpt.model.parameter import WorkerType
 
 
@@ -168,6 +169,15 @@ class RemoteWorkerManager(LocalWorkerManager):
         instances: List[ModelInstance] = await self.model_registry.get_all_instances(
             worker_key, healthy_only
         )
+        if (
+            not instances
+            and worker_type == WorkerType.LLM
+            and "~" not in (split_model_id(model_name)[0] or "")
+        ):
+            instances = match_llm_instances(
+                model_name,
+                await self.model_registry.get_all_model_instances(healthy_only),
+            )
         return self._build_worker_instances(model_name, instances)
 
     async def get_all_model_instances(
@@ -191,6 +201,15 @@ class RemoteWorkerManager(LocalWorkerManager):
         instances: List[ModelInstance] = self.model_registry.sync_get_all_instances(
             worker_key, healthy_only
         )
+        if (
+            not instances
+            and worker_type == WorkerType.LLM
+            and "~" not in (split_model_id(model_name)[0] or "")
+        ):
+            instances = match_llm_instances(
+                model_name,
+                self.model_registry.sync_get_all_instances(None, healthy_only),
+            )
         return self._build_worker_instances(model_name, instances)
 
     async def worker_apply(self, apply_req: WorkerApplyRequest) -> WorkerApplyOutput:

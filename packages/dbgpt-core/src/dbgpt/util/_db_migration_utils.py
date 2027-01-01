@@ -3,12 +3,32 @@ import os
 from typing import Optional
 
 from alembic import command
+from alembic.autogenerate import rewriter
 from alembic.config import Config as AlembicConfig
+from alembic.operations import ops
 from alembic.util.exc import CommandError
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import DeclarativeMeta, Session
 
 logger = logging.getLogger(__name__)
+_preserve_legacy_columns = rewriter.Rewriter()
+
+
+@_preserve_legacy_columns.rewrites(ops.ModifyTableOps)
+def _preserve_registry_provider_info(context, revision, changes):
+    """Leave the retired registry column untouched on upgrade and downgrade."""
+    if changes.table_name == "dbgpt_cluster_registry_instance":
+        changes.ops = [
+            op
+            for op in changes.ops
+            if not (
+                isinstance(op, (ops.DropColumnOp, ops.AddColumnOp))
+                and op.to_column().name == "provider_info"
+            )
+        ]
+        if not changes.ops:
+            return None
+    return changes
 
 
 def create_alembic_config(
@@ -91,7 +111,12 @@ def create_migration_script(
     if should_create_revision:
         with engine.connect() as connection:
             alembic_cfg.attributes["connection"] = connection
-            revision = command.revision(alembic_cfg, message=message, autogenerate=True)
+            revision = command.revision(
+                alembic_cfg,
+                message=message,
+                autogenerate=True,
+                process_revision_directives=_preserve_legacy_columns,
+            )
             # Return the path of the generated migration script
             return revision.path
     elif current_rev == head_rev:

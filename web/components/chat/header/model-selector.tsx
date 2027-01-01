@@ -3,10 +3,11 @@
  */
 
 import { ChatContext } from '@/app/chat-context';
+import { fallbackModelName, resolveModelValue } from '@/lib/model-runtime';
 import { MODEL_ICON_MAP } from '@/utils/constants';
 import { Select } from 'antd';
 import Image from 'next/image';
-import { useContext } from 'react';
+import { useContext, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 interface Props {
@@ -32,31 +33,46 @@ export function renderModelIcon(model?: string, props?: { width: number; height:
   );
 }
 
+export function ModelLabel({ model }: { model: string }) {
+  const { modelOptions } = useContext(ChatContext);
+  const id = resolveModelValue(model, modelOptions);
+  return <>{modelOptions.find(option => option.value === id)?.label ?? fallbackModelName(model)}</>;
+}
+
+export function useModelSelectOptions() {
+  const { modelOptions } = useContext(ChatContext);
+  return useMemo(
+    () =>
+      (modelOptions ?? []).map(({ value, model, label }) => ({
+        value,
+        title: label,
+        label: (
+          <div className='flex min-w-0 items-center' title={label}>
+            <span className='flex flex-none'>{renderModelIcon(model)}</span>
+            <span className='ml-2 truncate'>{label}</span>
+          </div>
+        ),
+      })),
+    [modelOptions],
+  );
+}
+
 function ModelSelector({ onChange }: Props) {
   const { t } = useTranslation();
-  const { modelList, model } = useContext(ChatContext);
-  if (!modelList || modelList.length <= 0) {
+  const { model } = useContext(ChatContext);
+  const options = useModelSelectOptions();
+  if (!options.length) {
     return null;
   }
   return (
     <Select
-      value={model}
+      value={options.some(option => option.value === model) ? model : undefined}
       placeholder={t('choose_model')}
-      className='min-w-[120px]'
+      className='min-w-[120px] max-w-[min(440px,48vw)]'
+      options={options}
       popupMatchSelectWidth={false}
-      onChange={val => {
-        onChange?.(val);
-      }}
-    >
-      {modelList.map(item => (
-        <Select.Option key={item} title={item}>
-          <div className='flex items-center'>
-            {renderModelIcon(item)}
-            <span className='ml-2'>{item}</span>
-          </div>
-        </Select.Option>
-      ))}
-    </Select>
+      onChange={onChange}
+    />
   );
 }
 

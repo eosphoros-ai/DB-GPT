@@ -28,6 +28,7 @@ from urllib.parse import quote_plus as urlquote
 import sqlalchemy
 import sqlparse
 from sqlalchemy import MetaData, Table, create_engine, inspect, select, text
+from sqlalchemy.dialects.mysql.base import MySQLDialect
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
 from sqlalchemy.orm import scoped_session, sessionmaker
@@ -441,7 +442,11 @@ class RDBMSConnector(BaseConnector):
             session.commit()
             # TODO  Subsequent optimization of dynamically specified database submission
             #  loss target problem
-            session.execute(text(f"use `{db_cache}`"))
+            # "USE `db`" is MySQL syntax. Other dialects reject it, and by now the
+            # write is already committed, so the caller would get an error for a
+            # write that succeeded.
+            if db_cache and isinstance(self._engine.dialect, MySQLDialect):
+                session.execute(text(f"use `{db_cache}`"))
             logger.info(f"SQL[{write_sql}], result:{result.rowcount}")
             return result.rowcount
 

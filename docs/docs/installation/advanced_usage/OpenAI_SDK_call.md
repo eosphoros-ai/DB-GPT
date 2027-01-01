@@ -31,6 +31,47 @@ curl http://127.0.0.1:8100/api/v1/models \
 -H "Content-Type: application/json"
 ```
 
+Use the full `id` returned by the list as the chat request's `model`. For example,
+`proxy/xm4/DeepSeek-V4.1-Flash-1214` and `custom/team/DeepSeek-V4.1-Flash-1214`
+select different providers. Replicas of the same provider and model share one
+entry. A legacy name works when it identifies a single deployment. If several
+providers serve that name, choose one of the returned IDs.
+
+The DB-GPT web server also exposes `GET /api/v1/model/types` for a list of LLM
+IDs. Add `?details=true` to get `id`, `model`, `provider` and `provider_name` for
+each entry. Use the provider's display name and the original model name in the
+selector and save the ID for subsequent requests.
+
+### Two OpenAI-compatible gateways serving the same model
+
+Set an optional `provider_name` to display `Gateway A/DeepSeek-V4.1-Flash-1214`
+in the selector. An unnamed OpenAI-compatible model appears without a prefix.
+When two entries would look identical, DB-GPT adds the gateway host and, if
+needed, a number.
+
+```toml
+[[models.llms]]
+name = "DeepSeek-V4.1-Flash-1214"
+provider = "proxy/openai"
+provider_name = "Gateway A"
+api_base = "https://a.example.com/v1"
+api_key = "${env:GATEWAY_A_KEY}"
+
+[[models.llms]]
+name = "DeepSeek-V4.1-Flash-1214"
+provider = "proxy/openai"
+provider_name = "Gateway B"
+api_base = "https://b.example.com/v1"
+api_key = "${env:GATEWAY_B_KEY}"
+```
+
+DB-GPT derives the routing ID from the adapter and normalized endpoint.
+Renaming a gateway or rotating its API key preserves the ID. Changing the
+endpoint changes it. For a planned endpoint migration or multiple accounts
+at the same endpoint, you can assign a stable, distinct `provider_id` in TOML
+before first use. Custom providers created in the UI keep their stored IDs.
+Each gateway receives the original model name.
+
 :::tip
 Chat
 :::

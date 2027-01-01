@@ -1,0 +1,392 @@
+.editor {
+  --se-surface: #fff;
+  --se-soft: #f7f9fc;
+  --se-text: #202938;
+  --se-muted: #778397;
+  --se-border: #e8ecf2;
+  --se-accent: #2563eb;
+  --se-accent-soft: #eef4ff;
+  color: var(--se-text);
+}
+:global(.dark) .editor {
+  --se-surface: #1c212b;
+  --se-soft: #222834;
+  --se-text: #e3e8f0;
+  --se-muted: #99a5b6;
+  --se-border: #303847;
+  --se-accent: #8aafff;
+  --se-accent-soft: #26344d;
+}
+.editor :global(.ant-modal-content) {
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--se-border);
+  border-radius: 18px;
+  background: var(--se-surface);
+  box-shadow: 0 24px 80px #10182826;
+}
+.editor :global(.ant-modal-header) {
+  margin: 0;
+  padding: 25px 30px 22px;
+  background: var(--se-surface);
+  border-bottom: 1px solid var(--se-border);
+}
+.editor :global(.ant-modal-close) {
+  top: 26px;
+  right: 25px;
+  border-radius: 8px;
+  color: var(--se-muted);
+}
+.editor :global(.ant-modal-body) {
+  max-height: calc(100dvh - 240px);
+  min-height: 180px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.editor :global(.ant-modal-footer) {
+  margin: 0;
+  padding: 17px 30px;
+  border-top: 1px solid var(--se-border);
+  background: var(--se-surface);
+}
+.heading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-right: 28px;
+}
+.assetIcon {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  border: 1px solid var(--se-border);
+  border-radius: 12px;
+  color: var(--se-accent);
+  background: var(--se-accent-soft);
+  font-size: 21px;
+}
+.heading h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--se-text);
+}
+.context {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  font-weight: 400;
+  color: var(--se-muted);
+}
+.context > span[title] {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.contextDot {
+  opacity: 0.5;
+}
+.form {
+  padding: 0 30px 24px;
+}
+.section {
+  padding-top: 24px;
+}
+.section + .section {
+  border-top: 1px solid var(--se-border);
+  margin-top: 4px;
+}
+.sectionHeading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-bottom: 18px;
+}
+.sectionNumber {
+  color: var(--se-muted);
+  font-size: 11px;
+  letter-spacing: 0.8px;
+  font-variant-numeric: tabular-nums;
+}
+.sectionHeading h3 {
+  margin: 0;
+  color: var(--se-text);
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 600;
+}
+.sectionHint {
+  color: var(--se-muted);
+  font-size: 12px;
+  margin-left: auto;
+}
+.twoColumns,
+.nameAndType {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.nameAndType {
+  grid-template-columns: minmax(0, 1fr) 220px;
+}
+.editor :global(.ant-form-item) {
+  margin-bottom: 20px;
+}
+.editor :global(.ant-form-item-label) {
+  padding-bottom: 7px;
+}
+.editor :global(.ant-form-item-label > label) {
+  color: var(--se-text);
+  font-size: 13px;
+  font-weight: 500;
+}
+.editor :global(.ant-form-item-optional) {
+  font-size: 11px;
+  color: var(--se-muted);
+  font-weight: 400;
+}
+.editor :global(.ant-form-item-extra) {
+  min-height: 0;
+  padding-top: 5px;
+  color: var(--se-muted);
+  font-size: 11px;
+}
+.editor :global(.ant-input),
+.editor :global(.ant-input-number),
+.editor :global(.ant-select-selector) {
+  border-color: var(--se-border) !important;
+  border-radius: 8px !important;
+  background: var(--se-surface) !important;
+  color: var(--se-text);
+  font-size: 13px;
+}
+.editor :global(.ant-input:not(textarea)),
+.editor :global(.ant-input-number-input) {
+  height: 38px;
+}
+.editor :global(.ant-select-single) {
+  height: 40px;
+}
+.editor :global(.ant-select-multiple .ant-select-selector) {
+  min-height: 40px;
+  padding: 4px 8px;
+}
+.editor :global(.ant-select-multiple .ant-select-selection-item) {
+  background: var(--se-accent-soft);
+  border: 0;
+  border-radius: 5px;
+  color: var(--se-accent);
+  font-size: 12px;
+}
+.editor :global(.ant-input:hover),
+.editor :global(.ant-input-number:hover),
+.editor :global(.ant-select:not(.ant-select-disabled):hover .ant-select-selector) {
+  border-color: var(--se-accent) !important;
+}
+.editor :global(.ant-input:focus),
+.editor :global(.ant-select-focused .ant-select-selector) {
+  border-color: var(--se-accent) !important;
+  box-shadow: 0 0 0 3px var(--se-accent-soft) !important;
+}
+.editor :global(.ant-input::placeholder),
+.editor :global(.ant-select-selection-placeholder) {
+  color: var(--se-muted) !important;
+  opacity: 0.75;
+}
+.editor :global(.ant-select-arrow),
+.editor :global(.ant-select-clear) {
+  color: var(--se-muted) !important;
+}
+.editor :global(.ant-select-single .ant-select-selection-item),
+.editor :global(.ant-select-selection-search-input),
+.editor :global(.ant-input-number-input) {
+  color: var(--se-text) !important;
+}
+.editor textarea:global(.ant-input) {
+  padding: 10px 12px;
+  line-height: 1.7;
+}
+.codeInput:global(.ant-input) {
+  background: var(--se-soft) !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  tab-size: 2;
+}
+.relationship {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 28px minmax(0, 1fr);
+  gap: 14px;
+  margin-bottom: 20px;
+}
+.objectCard {
+  padding: 18px 18px 0;
+  background: var(--se-soft);
+  border: 1px solid var(--se-border);
+  border-radius: 12px;
+}
+.objectHeading {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 18px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--se-accent);
+}
+.relationshipArrow {
+  display: grid;
+  place-items: center;
+  color: var(--se-muted);
+  font-size: 18px;
+}
+.joinToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.joinToolbar > span {
+  font-size: 12px;
+  color: var(--se-muted);
+}
+.editor .joinToolbar :global(.ant-btn) {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+  color: var(--se-accent);
+  background: var(--se-accent-soft);
+  border-color: transparent;
+}
+.compactField {
+  max-width: 240px;
+}
+.option {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+}
+.option small {
+  font-size: 11px;
+  color: #8792a3;
+  max-width: 45%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.advanced :global(.ant-collapse-header) {
+  padding: 0 0 18px !important;
+  color: var(--se-muted) !important;
+  font-size: 12px;
+}
+.advanced :global(.ant-collapse-content-box) {
+  padding: 0 !important;
+}
+.impact {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  padding: 12px 14px;
+  background: var(--se-soft);
+  border-radius: 8px;
+  color: var(--se-muted);
+}
+.impact > span {
+  padding-top: 3px;
+  color: var(--se-accent);
+}
+.impact p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  text-align: left;
+}
+.footerNote {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--se-muted);
+  font-size: 12px;
+}
+.footerActions {
+  display: flex;
+  gap: 9px;
+  flex-shrink: 0;
+}
+.editor :global(.ant-btn) {
+  border-radius: 8px;
+  box-shadow: none;
+  font-size: 13px;
+  height: 36px;
+}
+.editor :global(.ant-btn-default) {
+  border-color: var(--se-border);
+  color: var(--se-text);
+  background: var(--se-surface);
+}
+.editor :global(.ant-btn-primary) {
+  background: #2563eb;
+  color: #fff;
+  padding: 0 18px;
+}
+@media (max-width: 640px) {
+  .editor :global(.ant-modal-header) {
+    padding: 20px;
+  }
+  .editor :global(.ant-modal-footer) {
+    padding: 14px 20px;
+  }
+  .editor :global(.ant-modal-body) {
+    max-height: calc(100dvh - 205px);
+  }
+  .form {
+    padding: 0 20px 20px;
+  }
+  .twoColumns,
+  .nameAndType {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .relationship {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .relationshipArrow {
+    transform: rotate(90deg);
+    height: 20px;
+  }
+  .sectionHint {
+    width: 100%;
+    margin-left: 24px;
+  }
+  .footerNote {
+    max-width: 45%;
+    font-size: 11px;
+  }
+  .context > span[title] {
+    max-width: 160px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .editor :global(*) {
+    transition: none !important;
+    animation: none !important;
+  }
+}

@@ -78,7 +78,7 @@ function TaskflowEditor() {
   const router = useRouter();
   const { t, i18n } = useTranslation();
   const isZh = i18n.language?.startsWith('zh');
-  const { model, modelList, refreshModelList } = useContext(ChatContext);
+  const { model, refreshModelList } = useContext(ChatContext);
 
   const [dsl, setDsl] = useState<ITaskflowDSL>(() => emptyDSL());
   const [flowMeta, setFlowMeta] = useState<{
@@ -463,7 +463,6 @@ function TaskflowEditor() {
           busy={conversation.busy}
           error={conversation.error}
           selectedId={selectedId}
-          models={modelList ?? []}
           defaultModel={model}
           onRefreshModels={refreshModelList}
           onSend={(text, chosenModel, local, replace, answers) =>

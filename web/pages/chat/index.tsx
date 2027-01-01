@@ -2,6 +2,7 @@ import { ChatContext } from '@/app/chat-context';
 import { apiInterceptors, getAppInfo, getChatHistory, getDialogueList } from '@/client/api';
 import PromptBot from '@/components/common/prompt-bot';
 import useChat, { ChatContextStatus, PendingQuestionEvent } from '@/hooks/use-chat';
+import { resolveModelValue } from '@/lib/model-runtime';
 import ChatContentContainer from '@/new-components/chat/ChatContentContainer';
 import ChatDefault from '@/new-components/chat/content/ChatDefault';
 import QuestionDock from '@/new-components/chat/content/QuestionDock';
@@ -93,7 +94,7 @@ export const ChatContentContext = createContext<ChatContentProps>({
 });
 
 const Chat: React.FC = () => {
-  const { model, currentDialogInfo } = useContext(ChatContext);
+  const { model, modelOptions, currentDialogInfo } = useContext(ChatContext);
   const { isContract, setIsContract, setIsMenuExpand } = useContext(ChatContext);
   const { chat, ctrl, contextStatus, pendingQuestion, replyQuestion, rejectQuestion } = useChat({
     app_code: currentDialogInfo.app_code || '',
@@ -125,16 +126,21 @@ const Chat: React.FC = () => {
   const [maxNewTokensValue, setMaxNewTokensValue] = useState();
   const [resourceValue, setResourceValue] = useState<any>();
   const [knowledgeValue, setKnowledgeValue] = useState<string | null>(null);
-  const [modelValue, setModelValue] = useState<string>('');
+  const [selectedModel, setModelValue] = useState('');
+  const modelValue = resolveModelValue(selectedModel, modelOptions);
 
   useEffect(() => {
     setTemperatureValue(appInfo?.param_need?.filter(item => item.type === 'temperature')[0]?.value || 0.6);
     setMaxNewTokensValue(appInfo?.param_need?.filter(item => item.type === 'max_new_tokens')[0]?.value || 4000);
-    setModelValue(appInfo?.param_need?.filter(item => item.type === 'model')[0]?.value || model);
     setResourceValue(
       knowledgeId || dbName || appInfo?.param_need?.filter(item => item.type === 'resource')[0]?.bind_value,
     );
-  }, [appInfo, dbName, knowledgeId, model]);
+  }, [appInfo, dbName, knowledgeId]);
+
+  useEffect(() => {
+    const preferred = appInfo?.param_need?.find(item => item.type === 'model')?.value || model;
+    setModelValue(preferred);
+  }, [appInfo, model]);
 
   useEffect(() => {
     // 仅初始化执行，防止dashboard页面无法切换状态

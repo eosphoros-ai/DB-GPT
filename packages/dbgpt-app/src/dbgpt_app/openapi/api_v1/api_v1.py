@@ -32,6 +32,7 @@ from dbgpt.core.schema.api import (
 )
 from dbgpt.model.base import FlatSupportedModel
 from dbgpt.model.cluster import BaseModelController, WorkerManager, WorkerManagerFactory
+from dbgpt.model.model_id import split_model_id
 from dbgpt.util.executor_utils import (
     DefaultExecutorFactory,
     ExecutorFactory,
@@ -49,9 +50,14 @@ from dbgpt_app.openapi.api_view_model import (
 from dbgpt_app.scene import BaseChat, ChatFactory, ChatParam, ChatScene
 from dbgpt_serve.agent.db.gpts_app import UserRecentAppsDao, adapt_native_app_model
 from dbgpt_serve.core import blocking_func_to_async
-from dbgpt_serve.datasource.manages.db_conn_info import DBConfig, DbTypeInfo
+from dbgpt_serve.datasource.manages.db_conn_info import (
+    MASKED_PASSWORD,
+    DBConfig,
+    DbTypeInfo,
+)
 from dbgpt_serve.datasource.service.db_summary_client import DBSummaryClient
 from dbgpt_serve.flow.service.service import Service as FlowService
+from dbgpt_serve.model.api.endpoints import describe_llms
 from dbgpt_serve.utils.auth import UserRequest, get_user_from_headers
 
 router = APIRouter()
@@ -76,27 +82,22 @@ def _authorize_local_user_file(conv_uid: str, file_key: str, user_id: str) -> st
     safe_user = _resolve_user_id(user_id)
     owner_root = Path(_resolve_upload_dir(str(upload_work_dir()), safe_user)).resolve()
     resolved = Path(file_key).resolve()
-    try:
-        resolved.relative_to(owner_root)
-        authorized = True
-    except ValueError:
-        authorized = False
+    authorized = resolved.is_relative_to(owner_root)
     if (
         not authorized
         and conv_uid
-        and not any(c in conv_uid for c in ("/", "\\"))
+        and not any(c in conv_uid for c in ("/", "\\", "\x00"))
         and conv_uid not in {".", ".."}
     ):
         from dbgpt.configs.model_config import KNOWLEDGE_UPLOAD_ROOT_PATH
 
-        conversation = ChatHistoryDao().get_by_uid(conv_uid)
-        if conversation is not None and conversation.user_name == safe_user:
-            legacy_root = (Path(KNOWLEDGE_UPLOAD_ROOT_PATH) / conv_uid).resolve()
-            try:
-                resolved.relative_to(legacy_root)
-                authorized = True
-            except ValueError:
-                pass
+        # Only the configured root is trusted, not a symlink named after a chat.
+        legacy_root = Path(KNOWLEDGE_UPLOAD_ROOT_PATH).resolve() / conv_uid
+        if resolved.is_relative_to(legacy_root):
+            conversation = ChatHistoryDao().get_by_uid(conv_uid)
+            authorized = (
+                conversation is not None and conversation.user_name == safe_user
+            )
     if not authorized or not resolved.is_file():
         from fastapi import HTTPException
 
@@ -224,7 +225,7 @@ async def db_connect_list(
     # 排除部分数据库不允许用户访问
     if results and len(results):
         results = [
-            {key: value for key, value in d.items() if key != "db_pwd"}
+            {**d, "db_pwd": MASKED_PASSWORD} if d.get("db_pwd") else d
             for d in results
             if d.get("db_name") not in ["auth", "dbgpt", "test", "public"]
         ]
@@ -253,11 +254,6 @@ async def db_connect_edit(
     user_token: UserRequest = Depends(get_user_from_headers),
 ):
     try:
-        if not db_config.db_pwd:
-            # /v1/chat/db/list no longer returns db_pwd, so a client that edits a
-            # listed datasource sends an empty password: keep the stored one.
-            stored = CFG.local_db_manager.storage.get_db_config(db_config.db_name)
-            db_config.db_pwd = stored.get("db_pwd") or ""
         return Result.succ(CFG.local_db_manager.edit_db(db_config))
     except Exception as e:
         return Result.failed(code="E000X", msg=f"edit db connect info error: {e}")
@@ -710,19 +706,25 @@ async def terminate_topic(
 
 
 @router.get("/v1/model/types")
-async def model_types(controller: BaseModelController = Depends(get_model_controller)):
-    logger.info("/controller/model/types")
+async def model_types(
+    controller: BaseModelController = Depends(get_model_controller),
+    details: bool = False,
+):
+    """List healthy LLM routing IDs, optionally including provider display names."""
     try:
-        types = set()
+        model_ids = set()
         models = await controller.get_all_instances(healthy_only=True)
         for model in models:
             worker_name, worker_type = model.model_name.split("@")
-            if worker_type == "llm" and worker_name not in [
+            if worker_type == "llm" and split_model_id(worker_name)[1] not in [
                 "codegpt_proxyllm",
                 "text2sql_proxyllm",
             ]:
-                types.add(worker_name)
-        return Result.succ(list(types))
+                model_ids.add(worker_name)
+        ids = sorted(model_ids)
+        if details:
+            return Result.succ(list(describe_llms(ids, models).values()))
+        return Result.succ(ids)
 
     except Exception as e:
         return Result.failed(code="E000X", msg=f"controller model types error {e}")

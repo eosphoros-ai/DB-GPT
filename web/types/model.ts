@@ -1,8 +1,20 @@
 import { ConfigurableParams } from '@/types/common';
 
+export type UsableModel = {
+  id: string;
+  model: string;
+  provider: string | null;
+  provider_name: string | null;
+  provider_name_is_custom?: boolean;
+};
+
 export type IModelData = {
   chat_scene: string;
   model_name: string;
+  model?: string;
+  provider?: string | null;
+  provider_name?: string | null;
+  provider_name_is_custom?: boolean;
   worker_type: string;
   host: string;
   port: number;

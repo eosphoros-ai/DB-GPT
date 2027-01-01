@@ -1,9 +1,11 @@
 import { apiInterceptors, getModelList, startModel, stopModel } from '@/client/api';
 import ModelForm from '@/components/model/model-form';
+import { modelOption } from '@/lib/model-runtime';
 import BlurredCard, { InnerDropdown } from '@/new-components/common/blurredCard';
 import ConstructLayout from '@/new-components/layout/Construct';
 import { IModelData } from '@/types/model';
 import { getModelIcon } from '@/utils/constants';
+import { notifyModelsChanged } from '@/utils/events';
 import { PlusOutlined } from '@ant-design/icons';
 import { Button, Modal, Tag, message } from 'antd';
 import moment from 'moment';
@@ -21,9 +23,21 @@ function Models() {
     setModels(res ?? []);
   }
 
+  const displayName = (item: IModelData) =>
+    modelOption(
+      {
+        id: item.model_name,
+        model: item.model || item.model_name,
+        provider: item.provider ?? null,
+        provider_name: item.provider_name ?? null,
+        provider_name_is_custom: item.provider_name_is_custom,
+      },
+      t,
+    ).label;
+
   async function startTheModel(info: IModelData) {
     if (loading) return;
-    const content = t(`confirm_start_model`) + info.model_name;
+    const content = t(`confirm_start_model`) + displayName(info);
 
     showConfirm(t('start_model'), content, async () => {
       setLoading(true);
@@ -40,6 +54,7 @@ function Models() {
       setLoading(false);
       if (res?.success) {
         message.success(t('start_model_success'));
+        notifyModelsChanged();
         await getModels();
       }
     });
@@ -49,7 +64,7 @@ function Models() {
     if (loading) return;
 
     const action = delete_after ? 'stop_and_delete' : 'stop';
-    const content = t(`confirm_${action}_model`) + info.model_name;
+    const content = t(`confirm_${action}_model`) + displayName(info);
     showConfirm(t(`${action}_model`), content, async () => {
       setLoading(true);
       const [, , res] = await apiInterceptors(
@@ -65,6 +80,7 @@ function Models() {
       setLoading(false);
       if (res?.success === true) {
         message.success(t(`${action}_model_success`));
+        notifyModelsChanged();
         await getModels();
       }
     });
@@ -132,7 +148,9 @@ function Models() {
         <div className='flex flex-wrap mx-[-8px] '>
           {models.map(item => (
             <BlurredCard
-              logo={returnLogo(item.model_name)}
+              wrapName
+              className='!w-full md:!w-1/2 xl:!w-1/3'
+              logo={returnLogo(item.model || item.model_name)}
               description={
                 <div className='flex flex-col gap-1 relative text-xs bottom-4'>
                   <div className='flex overflow-hidden'>
@@ -151,8 +169,8 @@ function Models() {
                   </div>
                 </div>
               }
-              name={item.model_name}
-              key={item.model_name}
+              name={displayName(item)}
+              key={`${item.model_name}@${item.worker_type}:${item.host}:${item.port}`}
               RightTop={
                 <InnerDropdown
                   menu={{
@@ -210,6 +228,7 @@ function Models() {
             }}
             onSuccess={() => {
               setIsModalOpen(false);
+              notifyModelsChanged();
               getModels();
             }}
           />

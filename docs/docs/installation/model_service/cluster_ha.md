@@ -59,6 +59,8 @@ CREATE TABLE IF NOT EXISTS `dbgpt_cluster_registry_instance` (
 
 ```
 
+Each controller keeps provider labels and gateway hosts in memory from worker registrations and heartbeats. Existing databases can keep the unused `provider_info` column. Until a controller receives an update, it may display numbered gateways for duplicate names. Routing still uses the full model ID.
+
 ### Start Model Controller With Storage Model Registry
 
 We need to start the model controllers on two machines(`server1` and `server2`), and 
