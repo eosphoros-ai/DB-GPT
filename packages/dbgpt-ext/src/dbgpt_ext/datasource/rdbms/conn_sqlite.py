@@ -14,7 +14,7 @@ from dbgpt.core.awel.flow import (
     auto_register_resource,
 )
 from dbgpt.datasource.parameter import BaseDatasourceParameters
-from dbgpt.datasource.rdbms.base import RDBMSConnector
+from dbgpt.datasource.rdbms.base import RDBMSConnector, text_without_params
 from dbgpt.util.i18n_utils import _
 
 logger = logging.getLogger(__name__)
@@ -189,7 +189,7 @@ class SQLiteConnector(RDBMSConnector):
     def _write(self, write_sql):
         logger.info(f"Write[{write_sql}]")
         with self.session_scope() as session:
-            result = session.execute(text(write_sql))
+            result = session.execute(text_without_params(write_sql))
             # TODO  Subsequent optimization of dynamically specified database submission
             #  loss target problem
             logger.info(f"SQL[{write_sql}], result:{result.rowcount}")
