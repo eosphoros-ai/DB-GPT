@@ -1,6 +1,16 @@
 import json
+import math
 import sys
 from datetime import datetime
+
+
+def _finite_float(value):
+    """Return a finite float, or None when the input is not a usable number."""
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return result if math.isfinite(result) else None
 
 
 def format_amount(value):
@@ -9,11 +19,8 @@ def format_amount(value):
     Returns a formatted string like "105.00亿元", "1050.50万元", or "3500.00元".
     Returns "N/A" when *value* is ``None`` or not a valid number.
     """
+    value = _finite_float(value)
     if value is None:
-        return "N/A"
-    try:
-        value = float(value)
-    except (TypeError, ValueError):
         return "N/A"
 
     abs_val = abs(value)
@@ -31,12 +38,9 @@ def format_growth(current, previous):
     * Returns ("-5.2%", "highlight-negative") when growth < 0.
     * Returns ("N/A", "") when either value is missing or previous is zero.
     """
+    current = _finite_float(current)
+    previous = _finite_float(previous)
     if current is None or previous is None:
-        return "N/A", ""
-    try:
-        current = float(current)
-        previous = float(previous)
-    except (TypeError, ValueError):
         return "N/A", ""
 
     if previous == 0:
@@ -54,11 +58,8 @@ def format_pct(value):
     Assumes *value* is on a 0-1 scale (e.g. 0.2857 → "28.57%").
     Returns "N/A" when *value* is ``None``.
     """
+    value = _finite_float(value)
     if value is None:
-        return "N/A"
-    try:
-        value = float(value)
-    except (TypeError, ValueError):
         return "N/A"
     return f"{value * 100:.2f}%"
 
@@ -70,12 +71,9 @@ def format_pp_change(current, previous):
     Returns ("+2.3pp", "highlight-positive") or ("-1.5pp", "highlight-negative").
     Returns ("N/A", "") when either value is missing.
     """
+    current = _finite_float(current)
+    previous = _finite_float(previous)
     if current is None or previous is None:
-        return "N/A", ""
-    try:
-        current = float(current)
-        previous = float(previous)
-    except (TypeError, ValueError):
         return "N/A", ""
 
     change = (current - previous) * 100  # convert to percentage points
@@ -102,13 +100,8 @@ def calculate_template_data(data):
     # ------------------------------------------------------------------ helpers
     def _get(key, default=None):
         """Fetch a numeric value, returning *default* for None / missing."""
-        v = data.get(key)
-        if v is None:
-            return default
-        try:
-            return float(v)
-        except (TypeError, ValueError):
-            return default
+        v = _finite_float(data.get(key))
+        return default if v is None else v
 
     # ----------------------------------------------------------- raw values
     revenue = _get("revenue")

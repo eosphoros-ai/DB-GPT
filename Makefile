@@ -2,6 +2,8 @@
 
 SHELL=/bin/bash
 VENV = .venv.make
+PYTHON ?= python3
+FINANCIAL_RATIO_CLI_TEST := packages/dbgpt-app/src/dbgpt_app/openapi/api_v1/tests/test_financial_ratio_cli.py
 
 # Detect the operating system and set the virtualenv bin directory
 ifeq ($(OS),Windows_NT)
@@ -86,7 +88,13 @@ fmt-check: setup ## Check Python code formatting and style without making change
 pre-commit: fmt-check test test-doc mypy ## Run formatting and unit tests before committing
 
 test: $(VENV)/.testenv ## Run unit tests
-	$(VENV_BIN)/pytest --pyargs dbgpt
+	$(VENV_BIN)/pytest --pyargs dbgpt "$(FINANCIAL_RATIO_CLI_TEST)"
+
+.PHONY: test-financial-ratio-cli
+test-financial-ratio-cli: ## Run the financial ratios CLI regression tests
+	$(PYTHON) -m unittest discover \
+		-s "$(dir $(FINANCIAL_RATIO_CLI_TEST))" \
+		-p "$(notdir $(FINANCIAL_RATIO_CLI_TEST))" -v
 
 .PHONY: test-doc
 test-doc: $(VENV)/.testenv ## Run doctests
