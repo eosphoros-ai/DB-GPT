@@ -43,6 +43,18 @@ const options: DBOption[] = [
       parameter('driver', false, 'odps'),
     ],
   },
+  {
+    value: 'mysql',
+    label: 'MySQL',
+    icon: '',
+    parameters: [
+      parameter('host', true),
+      parameter('port', true),
+      parameter('user', true),
+      parameter('password', true),
+      parameter('database', true),
+    ],
+  },
 ];
 
 beforeEach(() => {
@@ -110,6 +122,35 @@ describe('data source connection form', () => {
       }),
     );
     expect(api.postDbAdd).toHaveBeenCalledWith(api.postDbTestConnect.mock.calls[0][0]);
+  });
+
+  it('disables the database name field when editing and keeps its value in the payload', async () => {
+    render(
+      <DatabaseForm
+        dbTypeList={options}
+        choiceDBType='mysql'
+        editValue='7'
+        initialParams={{
+          host: 'db.local',
+          port: 3306,
+          user: 'reader',
+          password: '******',
+          database: 'sales',
+        }}
+        onCancel={vi.fn()}
+        onSuccess={vi.fn()}
+      />,
+    );
+    const input = screen.getByLabelText('数据库名称') as HTMLInputElement;
+    expect(input.disabled).toBe(true);
+    expect(input.value).toBe('sales');
+    expect(screen.queryByText('数据库名称创建后不可修改。')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
+    await waitFor(() => expect(api.postDbEdit).toHaveBeenCalledOnce());
+    expect(api.postDbEdit.mock.calls[0][0]).toMatchObject({
+      id: '7',
+      params: { database: 'sales' },
+    });
   });
 
   it('preserves false edit values and never changes the shared connector schema', async () => {

@@ -3,6 +3,7 @@
 from unittest.mock import Mock
 
 import pytest
+from fastapi import HTTPException
 
 from dbgpt.storage.metadata.db_manager import DatabaseManager
 from dbgpt_ext.datasource.rdbms.conn_maxcompute import MaxComputeConnector
@@ -54,6 +55,17 @@ def test_list_test_edit_preserves_password(service):
     config = service.dao.get_db_config("sales")
     assert config["db_pwd"] == "original"
     assert config["comment"] == "Updated sales"
+
+
+def test_update_rejects_renaming_database(service):
+    source = service.get_list()[0]
+    source.params["database"] = "renamed"
+    with pytest.raises(HTTPException) as error:
+        service.update(source)
+    assert error.value.status_code == 400
+    assert "cannot be changed" in error.value.detail
+    assert service.dao.get_db_config("sales")["db_name"] == "sales"
+    assert service.dao.get_by_names("renamed") is None
 
 
 def test_new_password_allows_change_of_target(service):

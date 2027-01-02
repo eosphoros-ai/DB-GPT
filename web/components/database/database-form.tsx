@@ -173,7 +173,8 @@ function DatabaseForm({
       {fields.map(param => {
         const label = parameterLabel(param, zh);
         const type = param.param_type?.toLowerCase();
-        const fixed = param.ext_metadata?.tags?.includes('fixed');
+        const immutable = !!editValue && ['database', 'db_name'].includes(param.param_name);
+        const fixed = immutable || param.ext_metadata?.tags?.includes('fixed');
         const secret =
           param.ext_metadata?.tags?.includes('privacy') || /password|pwd|access_key|secret/i.test(param.param_name);
         const boolean = type === 'bool' || type === 'boolean';
@@ -244,6 +245,10 @@ function DatabaseForm({
                     '填写 DB-GPT 服务所在机器可访问的文件路径。',
                     'Use a file path accessible from the DB-GPT server.',
                   )}
+                </span>
+              ) : immutable ? (
+                <span className={styles.fieldHint}>
+                  {copy('数据库名称创建后不可修改。', 'The database name cannot be changed after creation.')}
                 </span>
               ) : undefined
             }
