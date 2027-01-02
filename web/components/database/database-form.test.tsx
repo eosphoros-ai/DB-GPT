@@ -195,7 +195,11 @@ describe('data source connection form', () => {
     const input = screen.getByLabelText('数据库文件路径') as HTMLInputElement;
     expect(input.disabled).toBe(false);
     expect(input.value).toBe('/data/sales.db');
-    expect(screen.queryByText('文件型数据源的数据源名称由文件名生成，编辑时请保持文件名不变。')).not.toBeNull();
+    expect(
+      screen.queryByText(
+        '填写 DB-GPT 服务所在机器可访问的文件路径。文件型数据源的数据源名称由文件名生成，编辑时请保持文件名不变。',
+      ),
+    ).not.toBeNull();
   });
 
   it('preserves false edit values and never changes the shared connector schema', async () => {
