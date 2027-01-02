@@ -427,8 +427,12 @@ def _parse_args_from_schema(args_schema: Type[BaseModel]) -> Dict[str, ToolParam
                 param_type = json.dumps({"anyOf": value["anyOf"]}, ensure_ascii=False)
         elif "$ref" in value:
             param_type = "object"
+        elif "enum" in value:
+            # Mixed-type literals have no type, but ReAct still needs the choices.
+            param_type = json.dumps({"enum": value["enum"]}, ensure_ascii=False)
         else:
-            raise ValueError(f"Invalid schema for {key}")
+            # A valid schema can omit type; json_schema retains its constraints.
+            param_type = "any"
         param_description = value.get("description", param_title)
         param_default = value.get("default", _MISSING)
         param_required = key in full_schema.get("required", [])
