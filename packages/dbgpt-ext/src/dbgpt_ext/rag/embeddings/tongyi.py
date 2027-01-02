@@ -112,6 +112,11 @@ class TongYiEmbeddings(BaseModel, Embeddings):
             Embedded texts as List[List[float]], where each inner List[float]
                 corresponds to a single input text.
         """
+        return self._embed(texts, "document", max_batch_chunks_size)
+
+    def _embed(
+        self, texts: List[str], text_type: str, max_batch_chunks_size: int = 25
+    ) -> List[List[float]]:
         from dashscope import TextEmbedding
 
         embeddings = []
@@ -124,7 +129,10 @@ class TongYiEmbeddings(BaseModel, Embeddings):
         for i in range(0, len(texts), max_batch_chunks_size):
             batch_texts = texts[i : i + max_batch_chunks_size]
             resp = TextEmbedding.call(
-                model=self.model_name, input=batch_texts, api_key=self._api_key
+                model=self.model_name,
+                input=batch_texts,
+                api_key=self._api_key,
+                text_type=text_type,
             )
             if "output" not in resp:
                 raise RuntimeError(resp["message"])
@@ -145,7 +153,9 @@ class TongYiEmbeddings(BaseModel, Embeddings):
         Returns:
             Embeddings for the text.
         """
-        return self.embed_documents([text])[0]
+        # DashScope recommends text_type="query" for retrieval queries and
+        # "document" (its default) for the texts they are matched against.
+        return self._embed([text], "query")[0]
 
 
 register_embedding_adapter(

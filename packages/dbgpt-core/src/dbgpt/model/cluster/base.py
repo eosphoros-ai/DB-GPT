@@ -46,6 +46,8 @@ class EmbeddingsRequest(BaseModel):
     span_id: Optional[str] = None
     query: Optional[str] = None
     """For rerank model, query is required"""
+    is_query: Optional[bool] = None
+    """For embedding model, whether the inputs are search queries"""
 
 
 class CountTokenRequest(BaseModel):

@@ -17,7 +17,8 @@ class RemoteEmbeddings(Embeddings):
 
     def embed_query(self, text: str) -> List[float]:
         """Embed query text."""
-        return self.embed_documents([text])[0]
+        params = {"model": self.model_name, "input": [text], "is_query": True}
+        return self.worker_manager.sync_embeddings(params)[0]
 
     async def aembed_documents(self, texts: List[str]) -> List[List[float]]:
         """Asynchronous Embed search docs."""
@@ -26,7 +27,8 @@ class RemoteEmbeddings(Embeddings):
 
     async def aembed_query(self, text: str) -> List[float]:
         """Asynchronous Embed query text."""
-        result = await self.aembed_documents([text])
+        params = {"model": self.model_name, "input": [text], "is_query": True}
+        result = await self.worker_manager.embeddings(params)
         return result[0]
 
 

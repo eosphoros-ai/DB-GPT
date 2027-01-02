@@ -117,6 +117,8 @@ class EmbeddingsModelWorker(ModelWorker):
             query = params["query"]
             scores: List[float] = self._embeddings_impl.predict(query, textx)
             return [scores]
+        elif params.get("is_query"):
+            return [self._embeddings_impl.embed_query(text) for text in textx]
         else:
             return self._embeddings_impl.embed_documents(textx)
 
