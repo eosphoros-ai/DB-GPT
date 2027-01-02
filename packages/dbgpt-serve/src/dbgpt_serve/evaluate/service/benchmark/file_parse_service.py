@@ -108,6 +108,14 @@ class FileParseService(ABC):
                 for col_idx, header in enumerate(headers, 1):
                     worksheet.cell(row=1, column=col_idx, value=header)
 
+            # Preserve existing column positions, including in older workbooks.
+            columns = [cell.value for cell in worksheet[1]]
+            if "roundId" in columns:
+                round_column = columns.index("roundId") + 1
+            else:
+                round_column = worksheet.max_column + 1
+                worksheet.cell(row=1, column=round_column, value="roundId")
+
             # Determine start row to append
             start_row = worksheet.max_row + 1 if worksheet.max_row else 2
 
@@ -133,6 +141,7 @@ class FileParseService(ABC):
                 ]
                 for col_idx, value in enumerate(row_data, 1):
                     worksheet.cell(row=start_row + idx, column=col_idx, value=value)
+                worksheet.cell(row=start_row + idx, column=round_column, value=round_id)
 
             # Autosize columns (simple strategy)
             for column in worksheet.columns:
@@ -162,9 +171,9 @@ class FileParseService(ABC):
     ) -> str:
         """Compute summary from the Excel file grouped by llmCode and return JSON list.
 
-        It reads the '<base>_round{round_id}.xlsx' file and sheet
-        'benchmark_compare_result', then for each llmCode counts the compareResult
-         column (RIGHT/WRONG/FAILED/EXCEPTION) to build summary list.
+        Each round appends to the same 'benchmark_compare_result' sheet.
+        Count only the requested round, retaining whole-sheet summaries for
+        legacy files without a roundId column.
         """
         try:
             base_name = Path(output_path).stem
@@ -177,6 +186,8 @@ class FileParseService(ABC):
                 return json.dumps([], ensure_ascii=False)
 
             df = pd.read_excel(str(excel_file), sheet_name="benchmark_compare_result")
+            if "roundId" in df.columns:
+                df = df[df["roundId"] == round_id]
             if "compareResult" not in df.columns:
                 logger.warning("compareResult column missing in excel")
                 return json.dumps([], ensure_ascii=False)
