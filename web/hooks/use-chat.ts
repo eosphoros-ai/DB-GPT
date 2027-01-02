@@ -9,7 +9,7 @@ import { getUserId } from '@/utils';
 import { HEADER_USER_ID_KEY } from '@/utils/constants/index';
 import type { PendingQuestion } from '@/utils/question-session';
 import { decodeFinalEvent } from '@/utils/react-agent-final';
-import { EventStreamContentType, fetchEventSource } from '@microsoft/fetch-event-source';
+import { EventStreamContentType, fetchEventSource } from 'fetch-sse-kit';
 import { message } from 'antd';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 
