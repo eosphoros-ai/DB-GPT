@@ -8,6 +8,7 @@ from fastapi import APIRouter, Body, Depends
 
 from dbgpt._private.config import Config
 from dbgpt.core.interface.message import OnceConversation
+from dbgpt_app.openapi.api_v1.datasource_access import _require_database_access
 from dbgpt_app.openapi.api_v1.editor._chat_history.chat_hisotry_factory import (
     ChatHistory,
 )
@@ -28,6 +29,7 @@ from dbgpt_app.openapi.editor_view_model import (
 from dbgpt_app.scene import ChatFactory
 from dbgpt_app.scene.chat_dashboard.data_loader import DashboardDataLoader
 from dbgpt_serve.conversation.serve import Serve as ConversationServe
+from dbgpt_serve.utils.auth import UserRequest, get_user_from_headers
 
 router = APIRouter()
 CFG = Config()
@@ -76,10 +78,19 @@ def resolve_editor_db_name(
 
 @router.get("/v1/editor/db/tables", response_model=Result[DataNode])
 async def get_editor_tables(
-    db_name: str, page_index: int, page_size: int, search_str: str = ""
+    db_name: str,
+    page_index: int,
+    page_size: int,
+    search_str: str = "",
+    user_info: UserRequest = Depends(get_user_from_headers),
 ):
     logger.info(f"get_editor_tables:{db_name},{page_index},{page_size},{search_str}")
-    db_conn = CFG.local_db_manager.get_connector(db_name)
+    manager = CFG.local_db_manager
+    try:
+        _require_database_access(manager, db_name, user_info.user_id)
+    except (PermissionError, ValueError) as e:
+        return Result.failed(msg=str(e))
+    db_conn = manager.get_connector(db_name)
     tables = db_conn.get_table_names()
     db_node: DataNode = DataNode(title=db_name, key=db_name, type="db")
     for table in tables:
