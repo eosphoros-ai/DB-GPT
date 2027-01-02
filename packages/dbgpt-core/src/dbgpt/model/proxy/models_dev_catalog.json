@@ -5316,5 +5316,389 @@
         "last_updated": ""
       }
     ]
+  },
+  "proxy/hips": {
+    "models": [
+      {
+        "model": "deepseek-v4.1-flash",
+        "name": "DeepSeek V4.1 Flash",
+        "description": "DeepSeek V4.1 Flash on HIPS, takes text and images.",
+        "context_length": 1048576,
+        "max_output_length": 393216,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "glm-5.4",
+        "name": "GLM 5.4",
+        "description": "GLM 5.4 on HIPS, takes text and images.",
+        "context_length": 1000000,
+        "max_output_length": 131072,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "kimi-k3.1-pro",
+        "name": "Kimi K3.1 Pro",
+        "description": "Kimi K3.1 Pro on HIPS, takes text and images.",
+        "context_length": 1048576,
+        "max_output_length": 1048576,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "qwen3.8-27b",
+        "name": "Qwen3.8 27B",
+        "description": "Qwen3.8 27B on HIPS, takes text and images.",
+        "context_length": 262144,
+        "max_output_length": 32768,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "gpt-oss-120b",
+        "name": "gpt oss 120b",
+        "description": "gpt oss 120b on HIPS.",
+        "context_length": 131072,
+        "max_output_length": 32768,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "deepseek-v4.1-flash-uncensored-fast",
+        "name": "deepseek v4.1 flash uncensored fast",
+        "description": "deepseek v4.1 flash uncensored fast on HIPS.",
+        "context_length": 1048576,
+        "max_output_length": 393216,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "hy4.1-flash",
+        "name": "Hy4.1 flash",
+        "description": "Hy4.1 flash on HIPS, takes text and images.",
+        "context_length": 1048576,
+        "max_output_length": 131072,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "qwen4-35b-a3b",
+        "name": "Qwen4 35B A3B",
+        "description": "Qwen4 35B A3B on HIPS, takes text and images.",
+        "context_length": 1048576,
+        "max_output_length": 32768,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "agent-venus-35ba3b-57b",
+        "name": "Agent Venus 35BA3B",
+        "description": "Agent Venus 35BA3B on HIPS, takes text and images.",
+        "context_length": 1048576,
+        "max_output_length": 32768,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "gemini-neon-latest",
+        "name": "Gemini Neon Latest",
+        "description": "Gemini Neon Latest on HIPS, takes text and images.",
+        "context_length": 1048576,
+        "max_output_length": 65536,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "gemini-nano-banana-3",
+        "name": "Nano Banana 3",
+        "description": "Nano Banana 3 on HIPS, takes text and images.",
+        "context_length": 131072,
+        "max_output_length": 65536,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "gemini-helium",
+        "name": "Gemini Helium",
+        "description": "Gemini Helium on HIPS, takes text and images.",
+        "context_length": 1048576,
+        "max_output_length": 65536,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "gemini-carbon-latest",
+        "name": "Gemini Carbon Latest",
+        "description": "Gemini Carbon Latest on HIPS, takes text and images.",
+        "context_length": 1048576,
+        "max_output_length": 65536,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "deepseek-v4.1-flash-1214-uncensored",
+        "name": "DeepSeek V4.1 Flash 1214 Uncensored",
+        "description": "DeepSeek V4.1 Flash 1214 Uncensored on HIPS.",
+        "context_length": 1048576,
+        "max_output_length": 393216,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "mimo-v2.6-pro",
+        "name": "MiMo V2.6 Pro",
+        "description": "MiMo V2.6 Pro on HIPS, takes text and images.",
+        "context_length": 1048576,
+        "max_output_length": 131072,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "claude-sonnet-5-5",
+        "name": "Claude Sonnet 5.5",
+        "description": "Claude Sonnet 5.5 on HIPS, takes text and images.",
+        "context_length": 1000000,
+        "max_output_length": 128000,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "claude-opus-5-5",
+        "name": "Claude Opus 5.5",
+        "description": "Claude Opus 5.5 on HIPS, takes text and images.",
+        "context_length": 1000000,
+        "max_output_length": 128000,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "deepseek-v4.1-flash-1214",
+        "name": "DeepSeek V4.1 Flash 1214",
+        "description": "DeepSeek V4.1 Flash 1214 on HIPS, takes text and images.",
+        "context_length": 1048576,
+        "max_output_length": 393216,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "devstral-small-2-24b-instruct-2512",
+        "name": "Devstral Small 2 24B Instruct 2512",
+        "description": "Devstral Small 2 24B Instruct 2512 on HIPS, takes text and images.",
+        "context_length": 393216,
+        "max_output_length": 32768,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "nvidia-nemotron-3.5-lightning-30b-a3b",
+        "name": "NVIDIA Nemotron 3.5 Lightning 30B A3B",
+        "description": "NVIDIA Nemotron 3.5 Lightning 30B A3B on HIPS.",
+        "context_length": 262144,
+        "max_output_length": 32768,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "nvidia-nemotron-3-nano-30b-a3b",
+        "name": "NVIDIA Nemotron 3 Nano 30B A3B",
+        "description": "NVIDIA Nemotron 3 Nano 30B A3B on HIPS.",
+        "context_length": 262144,
+        "max_output_length": 32768,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "muse-glimmer-30b",
+        "name": "Muse Glimmer 30B",
+        "description": "Muse Glimmer 30B on HIPS, takes text and images.",
+        "context_length": 131072,
+        "max_output_length": 32768,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "qwen3.6-35b-a3b",
+        "name": "Qwen3.6 35B A3B",
+        "description": "Qwen3.6 35B A3B on HIPS, takes text and images.",
+        "context_length": 262144,
+        "max_output_length": 32768,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "ministral-3-14b-instruct-2512",
+        "name": "Ministral 3 14B Instruct 2512",
+        "description": "Ministral 3 14B Instruct 2512 on HIPS, takes text and images.",
+        "context_length": 262144,
+        "max_output_length": 32768,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "ministral-3-8b-instruct-2512",
+        "name": "Ministral 3 8B Instruct 2512",
+        "description": "Ministral 3 8B Instruct 2512 on HIPS, takes text and images.",
+        "context_length": 262144,
+        "max_output_length": 32768,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "qwen3.5-9b",
+        "name": "Qwen3.5 9B",
+        "description": "Qwen3.5 9B on HIPS, takes text and images.",
+        "context_length": 262144,
+        "max_output_length": 32768,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "north-mini-code-1.0-30b",
+        "name": "North Mini Code 1.0",
+        "description": "North Mini Code 1.0 on HIPS.",
+        "context_length": 500000,
+        "max_output_length": 32768,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "huihui-qwen3.8-27b-abliterated",
+        "name": "Huihui Qwen3.8 27B abliterated",
+        "description": "Huihui Qwen3.8 27B abliterated on HIPS, takes text and images.",
+        "context_length": 262144,
+        "max_output_length": 32768,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "glm-5.3",
+        "name": "GLM 5.3",
+        "description": "GLM 5.3 on HIPS.",
+        "context_length": 1048576,
+        "max_output_length": 131072,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "deepseek-v4-pro-0813",
+        "name": "DeepSeek V4 Pro 0813",
+        "description": "DeepSeek V4 Pro 0813 on HIPS.",
+        "context_length": 1048576,
+        "max_output_length": 393216,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "deepseek-v4-pro",
+        "name": "DeepSeek V4 Pro",
+        "description": "DeepSeek V4 Pro on HIPS.",
+        "context_length": 1048576,
+        "max_output_length": 393216,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "deepseek-v4.1-flash-1017",
+        "name": "DeepSeek V4.1 Flash 1017",
+        "description": "DeepSeek V4.1 Flash 1017 on HIPS, takes text and images.",
+        "context_length": 1048576,
+        "max_output_length": 393216,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "qwen3.6-40b-uncensor",
+        "name": "Qwen3.6 40B Uncensored Thinking",
+        "description": "Qwen3.6 40B Uncensored Thinking on HIPS, takes text and images.",
+        "context_length": 262144,
+        "max_output_length": 32768,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "qwen3-30b-a3b-instruct-2507",
+        "name": "Qwen3 30B A3B Instruct 2507",
+        "description": "Qwen3 30B A3B Instruct 2507 on HIPS.",
+        "context_length": 262144,
+        "max_output_length": 32768,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "granite-4.2-8b",
+        "name": "granite 4.2 8b",
+        "description": "granite 4.2 8b on HIPS.",
+        "context_length": 131072,
+        "max_output_length": 32768,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "gpt-oss-20b",
+        "name": "gpt oss 20b",
+        "description": "gpt oss 20b on HIPS.",
+        "context_length": 131072,
+        "max_output_length": 32768,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "gemma-4-e4b-it-8b",
+        "name": "gemma 4 E4B it",
+        "description": "gemma 4 E4B it on HIPS, takes text and images.",
+        "context_length": 131072,
+        "max_output_length": 32768,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      },
+      {
+        "model": "gemma-4-31b-it",
+        "name": "gemma 4 31B it",
+        "description": "gemma 4 31B it on HIPS, takes text and images.",
+        "context_length": 262144,
+        "max_output_length": 32768,
+        "function_calling": true,
+        "status": null,
+        "last_updated": ""
+      }
+    ]
   }
 }
