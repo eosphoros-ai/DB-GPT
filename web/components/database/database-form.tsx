@@ -244,10 +244,15 @@ function DatabaseForm({
             extra={
               param.param_name === 'path' ? (
                 <span className={styles.fieldHint}>
-                  {copy(
-                    '填写 DB-GPT 服务所在机器可访问的文件路径。',
-                    'Use a file path accessible from the DB-GPT server.',
-                  )}
+                  {editValue && ['sqlite', 'duckdb', 'spark'].includes(String(selectedType).toLowerCase())
+                    ? copy(
+                        '文件型数据源的数据源名称由文件名生成，编辑时请保持文件名不变。',
+                        'The datasource name is derived from the file name. Keep the file name unchanged when editing.',
+                      )
+                    : copy(
+                        '填写 DB-GPT 服务所在机器可访问的文件路径。',
+                        'Use a file path accessible from the DB-GPT server.',
+                      )}
                 </span>
               ) : immutable ? (
                 <span className={styles.fieldHint}>
