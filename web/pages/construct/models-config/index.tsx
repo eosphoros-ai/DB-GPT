@@ -51,6 +51,7 @@ const POPULAR_PROVIDERS: Array<{ id: string }> = [
   { id: 'proxy/wenxin' },
   { id: 'proxy/orcarouter' },
   { id: 'proxy/inferencenet' },
+  { id: 'proxy/hips' },
   { id: 'proxy/siliconflow' },
   { id: 'proxy/litellm' },
   { id: 'proxy/groq' },
@@ -110,6 +111,7 @@ const PROVIDER_ICONS: Record<string, string> = {
   'proxy/wenxin': '/models/ernie.png',
   'proxy/litellm': '/models/litellm.jpg',
   'proxy/orcarouter': '/models/orcarouter.png',
+  'proxy/hips': '/models/hips.svg',
 };
 
 // Pastel backgrounds for providers without an icon asset (deterministic by id).

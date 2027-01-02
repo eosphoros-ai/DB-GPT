@@ -187,6 +187,8 @@ _PROVIDER_NAME_OVERRIDES = {
     "orcarouter": "OrcaRouter",
     "inferencenet": "Inference.net",
     "proxy/inferencenet": "Inference.net",
+    "hips": "HIPS",
+    "proxy/hips": "HIPS",
 }
 
 
