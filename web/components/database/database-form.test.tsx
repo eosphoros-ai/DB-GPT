@@ -153,6 +153,34 @@ describe('data source connection form', () => {
     });
   });
 
+  it('disables the MaxCompute project field when editing and keeps its value in the payload', async () => {
+    render(
+      <DatabaseForm
+        dbTypeList={options}
+        choiceDBType='maxcompute'
+        editValue='9'
+        initialParams={{
+          project: 'sales',
+          access_id: 'user',
+          access_key: '******',
+          endpoint: 'https://service.example/api',
+        }}
+        onCancel={vi.fn()}
+        onSuccess={vi.fn()}
+      />,
+    );
+    const input = screen.getByLabelText('项目名称') as HTMLInputElement;
+    expect(input.disabled).toBe(true);
+    expect(input.value).toBe('sales');
+    expect(screen.queryByText('项目名称创建后不可修改。')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
+    await waitFor(() => expect(api.postDbEdit).toHaveBeenCalledOnce());
+    expect(api.postDbEdit.mock.calls[0][0]).toMatchObject({
+      id: '9',
+      params: { project: 'sales' },
+    });
+  });
+
   it('preserves false edit values and never changes the shared connector schema', async () => {
     render(
       <DatabaseForm

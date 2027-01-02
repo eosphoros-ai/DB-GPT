@@ -173,7 +173,10 @@ function DatabaseForm({
       {fields.map(param => {
         const label = parameterLabel(param, zh);
         const type = param.param_type?.toLowerCase();
-        const immutable = !!editValue && ['database', 'db_name'].includes(param.param_name);
+        const immutable =
+          !!editValue &&
+          (['database', 'db_name'].includes(param.param_name) ||
+            (String(selectedType).toLowerCase() === 'maxcompute' && param.param_name === 'project'));
         const fixed = immutable || param.ext_metadata?.tags?.includes('fixed');
         const secret =
           param.ext_metadata?.tags?.includes('privacy') || /password|pwd|access_key|secret/i.test(param.param_name);
@@ -248,7 +251,9 @@ function DatabaseForm({
                 </span>
               ) : immutable ? (
                 <span className={styles.fieldHint}>
-                  {copy('数据库名称创建后不可修改。', 'The database name cannot be changed after creation.')}
+                  {param.param_name === 'project'
+                    ? copy('项目名称创建后不可修改。', 'The project name cannot be changed after creation.')
+                    : copy('数据库名称创建后不可修改。', 'The database name cannot be changed after creation.')}
                 </span>
               ) : undefined
             }
