@@ -8,7 +8,7 @@ vi.mock('@/app/chat-context', async () => ({
   ChatContext: (await import('react')).createContext({ scene: 'chat_react_agent' }),
 }));
 vi.mock('@/app/i18n', () => ({ default: { t: (key: string) => key } }));
-vi.mock('@microsoft/fetch-event-source', () => ({
+vi.mock('fetch-sse-kit', () => ({
   EventStreamContentType: 'text/event-stream',
   fetchEventSource: vi.fn(async (_url, options) => {
     transport.onmessage = options.onmessage;

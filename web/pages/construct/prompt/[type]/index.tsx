@@ -13,7 +13,7 @@ import { DebugParams, OperatePromptParams } from '@/types/prompt';
 import { getUserId } from '@/utils';
 import { HEADER_USER_ID_KEY } from '@/utils/constants/index';
 import { LeftOutlined } from '@ant-design/icons';
-import { EventStreamContentType, fetchEventSource } from '@microsoft/fetch-event-source';
+import { EventStreamContentType, fetchEventSource } from 'fetch-sse-kit';
 import JsonView from '@uiw/react-json-view';
 import { githubDarkTheme } from '@uiw/react-json-view/githubDark';
 import { githubLightTheme } from '@uiw/react-json-view/githubLight';
