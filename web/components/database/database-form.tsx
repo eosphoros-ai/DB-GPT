@@ -173,7 +173,11 @@ function DatabaseForm({
       {fields.map(param => {
         const label = parameterLabel(param, zh);
         const type = param.param_type?.toLowerCase();
-        const fixed = param.ext_metadata?.tags?.includes('fixed');
+        const immutable =
+          !!editValue &&
+          (['database', 'db_name'].includes(param.param_name) ||
+            (String(selectedType).toLowerCase() === 'maxcompute' && param.param_name === 'project'));
+        const fixed = immutable || param.ext_metadata?.tags?.includes('fixed');
         const secret =
           param.ext_metadata?.tags?.includes('privacy') || /password|pwd|access_key|secret/i.test(param.param_name);
         const boolean = type === 'bool' || type === 'boolean';
@@ -240,10 +244,21 @@ function DatabaseForm({
             extra={
               param.param_name === 'path' ? (
                 <span className={styles.fieldHint}>
-                  {copy(
-                    '填写 DB-GPT 服务所在机器可访问的文件路径。',
-                    'Use a file path accessible from the DB-GPT server.',
-                  )}
+                  {editValue && ['sqlite', 'duckdb', 'spark'].includes(String(selectedType).toLowerCase())
+                    ? copy(
+                        '填写 DB-GPT 服务所在机器可访问的文件路径。文件型数据源的数据源名称由文件名生成，编辑时请保持文件名不变。',
+                        'Use a file path accessible from the DB-GPT server. The datasource name is derived from the file name, so keep the file name unchanged when editing.',
+                      )
+                    : copy(
+                        '填写 DB-GPT 服务所在机器可访问的文件路径。',
+                        'Use a file path accessible from the DB-GPT server.',
+                      )}
+                </span>
+              ) : immutable ? (
+                <span className={styles.fieldHint}>
+                  {param.param_name === 'project'
+                    ? copy('项目名称创建后不可修改。', 'The project name cannot be changed after creation.')
+                    : copy('数据库名称创建后不可修改。', 'The database name cannot be changed after creation.')}
                 </span>
               ) : undefined
             }

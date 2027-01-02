@@ -210,6 +210,13 @@ class Service(
         db_name = persisted_state.get("db_name")
         if not db_name:
             raise HTTPException(status_code=400, detail="datasource name is required")
+        if request.id is not None:
+            datasource_by_id = self._dao.get_one({"id": request.id})
+            if datasource_by_id is not None and datasource_by_id.db_name != db_name:
+                raise HTTPException(
+                    status_code=400,
+                    detail="datasource name cannot be changed after creation",
+                )
         datasources = self._dao.get_by_names(db_name)
         if datasources is None:
             raise HTTPException(

@@ -43,6 +43,18 @@ const options: DBOption[] = [
       parameter('driver', false, 'odps'),
     ],
   },
+  {
+    value: 'mysql',
+    label: 'MySQL',
+    icon: '',
+    parameters: [
+      parameter('host', true),
+      parameter('port', true),
+      parameter('user', true),
+      parameter('password', true),
+      parameter('database', true),
+    ],
+  },
 ];
 
 beforeEach(() => {
@@ -110,6 +122,84 @@ describe('data source connection form', () => {
       }),
     );
     expect(api.postDbAdd).toHaveBeenCalledWith(api.postDbTestConnect.mock.calls[0][0]);
+  });
+
+  it('disables the database name field when editing and keeps its value in the payload', async () => {
+    render(
+      <DatabaseForm
+        dbTypeList={options}
+        choiceDBType='mysql'
+        editValue='7'
+        initialParams={{
+          host: 'db.local',
+          port: 3306,
+          user: 'reader',
+          password: '******',
+          database: 'sales',
+        }}
+        onCancel={vi.fn()}
+        onSuccess={vi.fn()}
+      />,
+    );
+    const input = screen.getByLabelText('数据库名称') as HTMLInputElement;
+    expect(input.disabled).toBe(true);
+    expect(input.value).toBe('sales');
+    expect(screen.queryByText('数据库名称创建后不可修改。')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
+    await waitFor(() => expect(api.postDbEdit).toHaveBeenCalledOnce());
+    expect(api.postDbEdit.mock.calls[0][0]).toMatchObject({
+      id: '7',
+      params: { database: 'sales' },
+    });
+  });
+
+  it('disables the MaxCompute project field when editing and keeps its value in the payload', async () => {
+    render(
+      <DatabaseForm
+        dbTypeList={options}
+        choiceDBType='maxcompute'
+        editValue='9'
+        initialParams={{
+          project: 'sales',
+          access_id: 'user',
+          access_key: '******',
+          endpoint: 'https://service.example/api',
+        }}
+        onCancel={vi.fn()}
+        onSuccess={vi.fn()}
+      />,
+    );
+    const input = screen.getByLabelText('项目名称') as HTMLInputElement;
+    expect(input.disabled).toBe(true);
+    expect(input.value).toBe('sales');
+    expect(screen.queryByText('项目名称创建后不可修改。')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
+    await waitFor(() => expect(api.postDbEdit).toHaveBeenCalledOnce());
+    expect(api.postDbEdit.mock.calls[0][0]).toMatchObject({
+      id: '9',
+      params: { project: 'sales' },
+    });
+  });
+
+  it('keeps the file path editable but warns that the file name must stay unchanged when editing', async () => {
+    render(
+      <DatabaseForm
+        dbTypeList={options}
+        choiceDBType='sqlite'
+        editValue='existing'
+        initialParams={{ path: '/data/sales.db', check_same_thread: false }}
+        onCancel={vi.fn()}
+        onSuccess={vi.fn()}
+      />,
+    );
+    const input = screen.getByLabelText('数据库文件路径') as HTMLInputElement;
+    expect(input.disabled).toBe(false);
+    expect(input.value).toBe('/data/sales.db');
+    expect(
+      screen.queryByText(
+        '填写 DB-GPT 服务所在机器可访问的文件路径。文件型数据源的数据源名称由文件名生成，编辑时请保持文件名不变。',
+      ),
+    ).not.toBeNull();
   });
 
   it('preserves false edit values and never changes the shared connector schema', async () => {
